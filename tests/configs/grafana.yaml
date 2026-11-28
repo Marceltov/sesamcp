@@ -1,0 +1,21 @@
+# mcp-login-proxy config for claude.ai's Grafana connector (#549, ADR-0228).
+# The form takes a Grafana service-account token; it goes to grafana-mcp-public
+# as X-Grafana-Service-Account-Token on every request, so Grafana judges it
+# and the token's role decides what Claude may do.
+#
+# The login check is one `initialize`, which mcp-grafana answers without asking
+# Grafana: a wrong token passes the form and fails on the first tool call
+# ("Invalid API key"). That is safe only because grafana-mcp-public holds no
+# token of its own: mcp-grafana treats a blank token as absent and falls back
+# to its environment's (measured 2026-11-19), and there it has none.
+service_name: Grafana
+upstream: http://grafana-mcp-public:8000/mcp
+fields:
+  - {name: token, label: Grafana service account token, type: password, required: true,
+     hint: "In Grafana: Administration, Service accounts, Add service account token. Its role decides what Claude may do."}
+login:
+  upstream: {}
+upstream_headers:
+  Authorization: "Bearer ${MCP_GRAFANA_PUBLIC_SERVER_TOKEN}"
+  X-Grafana-Service-Account-Token: "{token}"
+health: http://grafana-mcp-public:8000/healthz

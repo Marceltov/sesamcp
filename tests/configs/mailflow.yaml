@@ -1,0 +1,27 @@
+service_name: MailFlow
+upstream: http://mcp:8082/mcp
+fields:
+  - name: token
+    label: API token
+    type: password
+    required: true
+    autocomplete: "off"
+    icon: key
+    link: {text: Open MailFlow, url: "https://mail.example.org/"}
+    path: [Settings, Security, API tokens]
+    bullets: {label: Scopes, items: [read, organize, draft]}
+theme:
+  # MailFlow's logo purple; its UI accent #7c6af7 is too light under white text
+  light: {accent: "#5340d6", accent-hover: "#3f2fb0", focus: "#5340d6",
+          font: '"DM Sans", system-ui, sans-serif', font-heading: '"DM Sans", system-ui, sans-serif', logo-height: 2.4rem}
+  dark: {accent: "#9b82ff", accent-hover: "#b9a8ff", focus: "#9b82ff"}
+  logo: ${CONFIGS}/logo.svg   # /config/logo.svg in the deployment
+  logo_ratio: 1
+  logo_tint: false
+  logo_name: true
+favicon: https://mail.example.org/favicon.svg  # /favicon.ico: claude.ai shows the connector with MailFlow's icon
+login:
+  upstream: {}
+static_tokens: token
+upstream_headers: {Authorization: "Bearer {token}"}
+health: http://mcp:8082/health

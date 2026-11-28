@@ -1,0 +1,30 @@
+# mcp-login-proxy config for opencloud-mcp (docs/examples/opencloud-oidc.yaml upstream).
+# Sign-in at authentik; the access token of that sign-in creates an OpenCloud app
+# token (POST /auth-app/tokens), which goes to opencloud-mcp as Basic. ADR-0237.
+service_name: OpenCloud
+upstream: http://opencloud-mcp:8090/mcp
+login:
+  oidc:
+    # The global issuer: OpenCloud takes only tokens of https://auth.example.org/
+    # signed with its providers' key, so this provider shares both.
+    issuer: https://auth.example.org/
+    client_id: opencloud-mcp
+    client_secret: ${OIDC_CLIENT_SECRET}
+    name: Authentik
+    # `roles`: OpenCloud takes the user's role from it and refuses a token without one.
+    scopes: [openid, profile, email, roles]
+    # Everyone with an OpenCloud account is in one of these.
+    allowed_groups: [family, opencloud-admins]
+    credential:
+      request:
+        method: POST
+        # 90 days: then the connector asks for one new sign-in. The app token
+        # outlives an authentik account that is disabled (OpenCloud's own
+        # warning), so it should not live for years. Listed in OpenCloud under
+        # Settings, App tokens, as "Claude".
+        url: "https://opencloud.example.com/auth-app/tokens?expiry=2160h&label=Claude"
+        headers: {Authorization: "Bearer {access_token}", Accept: application/json}
+      token: token
+vars:
+  basic: {base64: "{user}:{token}"}
+upstream_headers: {Authorization: "Basic {basic}"}

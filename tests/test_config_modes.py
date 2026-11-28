@@ -1,0 +1,86 @@
+"""The service config beyond mcp-login-proxy's: openapi mode, a form and OIDC together, link once, verify."""
+
+from pathlib import Path
+
+import pytest
+
+from sesamcp.config import ConfigError, load_service_config
+
+CONFIGS = Path(__file__).parent / "configs"
+ENV = {"OIDC_CLIENT_SECRET": "s", "MCP_GRAFANA_PUBLIC_SERVER_TOKEN": "t", "CONFIGS": str(CONFIGS)}
+
+KEY_FIELD = "fields:\n  - {name: api_key, label: API key, type: password, required: true}\n"
+VERIFY = ("  verify:\n    request: {method: GET, url: 'http://app/api/me', headers: {Authorization: 'Bearer {api_key}'}}\n")
+OIDC = ("  oidc:\n    issuer: https://idp.example/\n    client_id: c\n    allowed_groups: [g]\n")
+
+
+def load(tmp_path, text, env=ENV):
+    path = tmp_path / "c.yaml"
+    path.write_text(text)
+    return load_service_config(path, env)
+
+
+@pytest.mark.parametrize("name", sorted(p.name for p in CONFIGS.glob("*.yaml")))
+def test_existing_proxy_configs_load(name):
+    service = load_service_config(CONFIGS / name, ENV)
+    assert service.upstream and service.openapi is None
+
+
+def test_openapi_or_upstream_exactly_one(tmp_path):
+    base = "service_name: App\n" + KEY_FIELD + "login:\n" + VERIFY
+    with pytest.raises(ConfigError, match="exactly one of upstream or openapi"):
+        load(tmp_path, base)
+    with pytest.raises(ConfigError, match="exactly one of upstream or openapi"):
+        load(tmp_path, base + "upstream: http://x/mcp\nopenapi: {api_url: http://app/api, spec: {url: http://app/openapi.json}}\n")
+    service = load(tmp_path, base + "openapi:\n  api_url: http://app/api\n  spec: {url: http://app/openapi.json}\n"
+                   "upstream_headers: {Authorization: 'Bearer {api_key}'}\n")
+    assert service.openapi.api_url == "http://app/api" and service.openapi.spec.wait == 60
+
+
+def test_openapi_spec_needs_a_source(tmp_path):
+    with pytest.raises(ConfigError, match="spec"):
+        load(tmp_path, "service_name: App\n" + KEY_FIELD + "login:\n" + VERIFY +
+             "openapi: {api_url: http://app/api, spec: {wait: 5}}\n")
+
+
+def test_openapi_mode_refuses_upstream_login(tmp_path):
+    with pytest.raises(ConfigError, match="login.upstream"):
+        load(tmp_path, "service_name: App\n" + KEY_FIELD + "login: {upstream: {}}\n"
+             "openapi: {api_url: http://app/api, spec: {url: http://app/s.json}}\n")
+
+
+def test_oidc_and_form_together(tmp_path):
+    service = load(tmp_path, "service_name: App\nupstream: http://x/mcp\n" + KEY_FIELD + "login:\n" + VERIFY + OIDC
+                   + "    link: true\nupstream_headers: {Authorization: 'Bearer {api_key}'}\n")
+    assert service.login.form_kind == "verify" and service.login.oidc.link
+
+
+def test_headers_use_only_what_every_way_gives(tmp_path):
+    # OIDC without link gives {user}; the form gives {api_key}: a header can't rely on api_key then.
+    with pytest.raises(ConfigError, match="api_key"):
+        load(tmp_path, "service_name: App\nupstream: http://x/mcp\n" + KEY_FIELD + "login:\n" + VERIFY + OIDC
+             + "upstream_headers: {Authorization: 'Bearer {api_key}'}\n")
+
+
+def test_link_needs_form_check(tmp_path):
+    with pytest.raises(ConfigError, match="link"):
+        load(tmp_path, "service_name: App\nupstream: http://x/mcp\nlogin:\n" + OIDC + "    link: true\n")
+
+
+def test_link_and_credential_exclude_each_other(tmp_path):
+    cred = "    credential: {request: {url: 'http://app/t', headers: {A: '{access_token}'}}, token: t}\n"
+    with pytest.raises(ConfigError, match="link"):
+        load(tmp_path, "service_name: App\nupstream: http://x/mcp\n" + KEY_FIELD + "login:\n" + VERIFY + OIDC
+             + "    link: true\n" + cred)
+
+
+def test_verify_login(tmp_path):
+    service = load(tmp_path, "service_name: App\nupstream: http://x/mcp\n" + KEY_FIELD + "login:\n" + VERIFY
+                   + "upstream_headers: {Authorization: 'Bearer {api_key}'}\n")
+    assert service.login.kind == "verify" and service.login.verify.request.method == "GET"
+
+
+def test_verify_uses_only_form_fields(tmp_path):
+    with pytest.raises(ConfigError, match="nope"):
+        load(tmp_path, "service_name: App\nupstream: http://x/mcp\n" + KEY_FIELD
+             + "login:\n  verify: {request: {url: 'http://app/{nope}'}}\n")
