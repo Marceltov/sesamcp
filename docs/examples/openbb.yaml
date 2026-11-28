@@ -1,5 +1,5 @@
 # OpenBB's MCP server (openbb-mcp), which has no login of its own. The form is checked against a
-# fixed list of users and argon2id hashes (make one with `mcp-login-proxy hash`), and requests go to
+# fixed list of users and argon2id hashes (make one with `sesamcp hash`), and requests go to
 # the upstream with nothing added.
 service_name: OpenBB
 upstream: ${OPENBB_MCP_URL}

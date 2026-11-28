@@ -1,0 +1,89 @@
+site_name: Sesamcp
+site_description: "An MCP server with real sign-in in front of any API: each person signs in as themselves, through your identity provider or with their own key."
+site_url: https://marceltov.github.io/sesamcp/
+repo_url: https://github.com/Marceltov/sesamcp
+repo_name: Marceltov/sesamcp
+edit_uri: edit/main/docs/
+copyright: Copyright &copy; 2026 Marcel Bruckner. <a href="https://github.com/Marceltov/sesamcp/blob/main/LICENSE">AGPL-3.0</a>, or a <a href="licensing/">commercial licence</a>
+
+exclude_docs: |
+  examples/
+
+nav:
+  - Home: index.md
+  - Start:
+      - Quick start: getting-started.md
+      - Showcase: showcase.md
+  - Guides:
+      - Sign-in: sign-in.md
+      - The service: service.md
+      - The library: library.md
+  - Reference:
+      - Configuration: configuration.md
+      - Security: security.md
+  - About:
+      - Licensing: licensing.md
+      - Contributing: contributing.md
+
+theme:
+  name: material
+  logo: assets/icon.svg
+  favicon: assets/icon.svg
+  font:
+    text: Atkinson Hyperlegible Next
+    code: Atkinson Hyperlegible Mono
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.instant
+    - navigation.footer
+    - navigation.top
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+    - content.action.edit
+
+extra_css:
+  - stylesheets/extra.css
+
+extra_javascript:
+  # Pinned: Material otherwise loads the newest Mermaid 11, whose markup its styles don't all match (javascripts/mermaid.js).
+  - https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js
+  - javascripts/mermaid.js
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
