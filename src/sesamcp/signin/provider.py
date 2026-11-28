@@ -14,6 +14,7 @@ server is refused here. The code redirect names this server in `iss` (RFC 9207).
 import asyncio
 import base64
 import binascii
+import hashlib
 import hmac
 import inspect
 import logging
@@ -77,7 +78,7 @@ class LoginOAuthProvider(OAuthProvider):
                  access_ttl: int = 3600, refresh_ttl: int = 30 * 24 * 3600, failed_login_delay: float = 1.0,
                  max_login_attempts: int = 5, oidc: OidcLogin | None = None,
                  theme: PageTheme | None = None, check_identity: CheckIdentity | None = None,
-                 form_group: str = "Use an API key or password instead"):
+                 form_group: str = "Use an API key or password instead", link: bool = False):
         super().__init__(base_url=base_url,
                          client_registration_options=ClientRegistrationOptions(enabled=True),
                          revocation_options=RevocationOptions(enabled=True))
@@ -86,6 +87,8 @@ class LoginOAuthProvider(OAuthProvider):
         self.fields = list(fields)
         if not oidc and not self.fields:
             raise ValueError("a form login needs at least one field (or pass oidc= to sign in at a provider)")
+        if link and not (oidc and self.fields):
+            raise ValueError("link=True needs oidc= and form fields: the form is how a key is linked once")
         if check_identity and not oidc:
             raise ValueError("check_identity needs oidc=: it checks who the provider signed in")
         self.oidc = oidc
@@ -95,6 +98,7 @@ class LoginOAuthProvider(OAuthProvider):
         # Without fields the provider is the only way in, and check_login checks its claims (as before).
         self.check_identity = check_identity or (None if self.fields else check_login)
         self.form_group = form_group
+        self.link = link
         self.token_prefix = token_prefix
         self.on_revoke = on_revoke
         self.verify_static = verify_static
@@ -189,7 +193,7 @@ class LoginOAuthProvider(OAuthProvider):
         if not pair:
             return
         await self._drop(*pair)
-        if self.on_revoke:
+        if self.on_revoke and not data["grant"].get("linked"):  # a linked key is the next sign-in's
             try:
                 await self.on_revoke(data["grant"])
             except Exception:  # the pair is gone already; a failed clean-up only leaves a stray credential
@@ -206,6 +210,8 @@ class LoginOAuthProvider(OAuthProvider):
             elif path != "/revoke":
                 routes.append(r)
         extra = [Route("/login/callback", self._callback, methods=["GET"])] if self.oidc else []
+        if self.link:
+            extra.append(Route("/login/link", self._link, methods=["POST"]))
         return [*routes, Route("/login", self._login, methods=["GET", "POST"]), *extra,
                 Route("/revoke", self._revoke, methods=["POST"])]
 
@@ -279,7 +285,7 @@ class LoginOAuthProvider(OAuthProvider):
             return login_page(service_name=self.service_name, fields=self.fields, pending_id=pending_id,
                               client_name=who.client_name, redirect_host=_host(redirect), error=error,
                               status=status, oidc_name=self.oidc.name if self.oidc else None, theme=self.theme,
-                              form_group=self.form_group)
+                              form_group=self.form_group, oidc_extra=RELINK_BOX if self.link else "")
         return params, who, page
 
     async def _check(self, values: dict, who: LoginClient) -> dict:
@@ -303,7 +309,7 @@ class LoginOAuthProvider(OAuthProvider):
             return page()
 
         if self.oidc_client and (not self.fields or form.get("way") == "oidc"):
-            return await self._to_provider(pending_id, page)
+            return await self._to_provider(pending_id, page, relink=form.get("relink") == "1")
 
         # Only declared fields, only text: a missing field is "", an uploaded file is dropped.
         values = {f.name: v if isinstance(v := form.get(f.name, ""), str) else "" for f in self.fields}
@@ -326,7 +332,7 @@ class LoginOAuthProvider(OAuthProvider):
     def _callback_url(self) -> str:
         return f"{str(self.base_url).rstrip('/')}/login/callback"
 
-    async def _to_provider(self, pending_id: str, page) -> Response:
+    async def _to_provider(self, pending_id: str, page, relink: bool = False) -> Response:
         """Send the browser to the provider. The state, PKCE verifier and nonce wait in the store, once."""
         state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         verifier, challenge = pkce_pair()
@@ -335,8 +341,8 @@ class LoginOAuthProvider(OAuthProvider):
                                                        redirect_uri=self._callback_url())
         except OidcError as e:
             return page(str(e), 502)
-        await self.store.put(state, {"pending_id": pending_id, "verifier": verifier, "nonce": nonce},
-                             collection="oidc", ttl=self.pending_ttl)
+        await self.store.put(state, {"pending_id": pending_id, "verifier": verifier, "nonce": nonce,
+                                     "relink": relink}, collection="oidc", ttl=self.pending_ttl)
         return RedirectResponse(url, status_code=303)
 
     async def _callback(self, request: Request) -> Response:
@@ -378,7 +384,81 @@ class LoginOAuthProvider(OAuthProvider):
         except Exception:
             log.exception("check_login failed")  # never log the claims
             return page(f"Could not reach {self.service_name}.", 502)
+        if grant is None:
+            return await self._linked_or_ask(data, claims, page)
         return await self._complete(data["pending_id"], params, grant)
+
+    # -- link once ------------------------------------------------------------------------------
+
+    async def _linked_or_ask(self, data: dict, claims: dict, page) -> Response:
+        """The provider knows who this is, the app has no credential for it: use the key linked to this
+        identity, or ask for it once (the form's fields, checked by check_login)."""
+        name = self.oidc.name
+        sub = claims.get("sub")
+        if not self.link or not isinstance(sub, str) or not sub:
+            what = "sent no account id (sub)" if self.link else f"gave no {self.service_name} login"
+            return self._dead_end(f"Sign-in at {name} not enough", f"{name} {what} for this account.", 403,
+                                  interrupted=False)
+        key = link_key(self.oidc.issuer, sub)
+        if not data.get("relink"):
+            linked = await self.store.get(key, collection="links")
+            if linked:
+                params = AuthorizationParams.model_validate(
+                    (await self.store.get(data["pending_id"], collection="pending"))["params"])
+                return await self._complete(data["pending_id"], params, linked["grant"])
+        linking_id = secrets.token_urlsafe(32)
+        user = claims.get("preferred_username") or claims.get("email") or sub
+        await self.store.put(linking_id, {"pending_id": data["pending_id"], "key": key, "user": str(user),
+                                          "attempts": 0}, collection="linking", ttl=self.pending_ttl)
+        return await self._link_page(linking_id, data["pending_id"], str(user))
+
+    async def _link_page(self, linking_id: str, pending_id: str, user: str, error: str = "",
+                         status: int = 200) -> Response:
+        pending = await self.store.get(pending_id, collection="pending")
+        if not pending or pending.get("done"):
+            return self._expired()
+        params, who, _ = await self._context(pending_id, pending)
+        return login_page(service_name=self.service_name, fields=self.fields, pending_id=linking_id,
+                          client_name=who.client_name, redirect_host=_host(str(params.redirect_uri)),
+                          error=error, status=status, theme=self.theme, action="/login/link",
+                          note=f"Signed in at {self.oidc.name} as {user}. Link your {self.service_name} login once: "
+                               f"from then on, signing in at {self.oidc.name} is enough.")
+
+    async def _link(self, request: Request) -> Response:
+        form = await request.form()
+        linking_id = form.get("id", "")
+        data = await self.store.get(linking_id, collection="linking") \
+            if isinstance(linking_id, str) and linking_id else None
+        pending = await self.store.get(data["pending_id"], collection="pending") if data else None
+        if not data or not pending:
+            return self._expired()
+        if pending.get("done"):
+            return self._already_done()
+        params, who, _ = await self._context(data["pending_id"], pending)
+        values = {f.name: v if isinstance(v := form.get(f.name, ""), str) else "" for f in self.fields}
+        try:
+            grant = await self._check(values, who)
+        except LoginRejected as rejected:
+            await asyncio.sleep(self.failed_login_delay)
+            attempts = data["attempts"] + 1
+            if attempts >= self.max_login_attempts:
+                await self.store.delete(linking_id, collection="linking")
+            else:
+                await self.store.put(linking_id, {**data, "attempts": attempts}, collection="linking",
+                                     ttl=self.pending_ttl)
+            return await self._link_page(linking_id, data["pending_id"], data["user"], str(rejected), 401)
+        except Exception:
+            log.exception("check_login failed")  # never log the form
+            return await self._link_page(linking_id, data["pending_id"], data["user"],
+                                         f"Could not reach {self.service_name}.", 502)
+        await self.store.delete(linking_id, collection="linking")
+        grant = {**grant, "linked": True}
+        await self.store.put(data["key"], {"grant": grant}, collection="links")
+        return await self._complete(data["pending_id"], params, grant)
+
+    async def unlink(self, issuer: str, sub: str) -> None:
+        """Forget the key linked to this identity: the next sign-in asks for one again."""
+        await self.store.delete(link_key(issuer, sub), collection="links")
 
     async def _complete(self, pending_id: str, params: AuthorizationParams, grant: dict) -> Response:
         """A login was accepted: one code for the client, and the pending login marked done."""
@@ -423,6 +503,15 @@ class LoginOAuthProvider(OAuthProvider):
     async def _drop(self, access: str, refresh: str) -> None:
         await self.store.delete(access, collection="access")
         await self.store.delete(refresh, collection="refresh")
+
+
+RELINK_BOX = ('<label class="relink"><input type="checkbox" name="relink" value="1"> '
+              'Link a different key</label>')
+
+
+def link_key(issuer: str, sub: str) -> str:
+    """Where the key linked to an identity is stored: the provider's issuer and the person's `sub`, hashed."""
+    return hashlib.sha256(f"{issuer}\n{sub}".encode()).hexdigest()
 
 
 def _host(url: str) -> str:
