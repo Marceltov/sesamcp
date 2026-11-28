@@ -1,0 +1,160 @@
+"""The library: an MCP server whose tools are generated from an API's OpenAPI spec, each call made with
+the signed-in person's own credential.
+
+    mcp = build_server(name="Pets MCP", service_name="Pets", spec=spec, api_url="http://pets/api",
+                       headers_for=lambda grant: {"Authorization": f"Bearer {grant['api_key']}"},
+                       toolsets={"pets"}, auth=provider, static_variable="api_key")
+    serve(mcp, resolve_auth_mode(os.environ))
+
+`auth` is a sesamcp.signin.LoginOAuthProvider (sesamcp.login.build_provider makes one from a config);
+without it the server takes the app's own token in the Authorization header (token mode).
+"""
+
+import os
+import sys
+import traceback
+from collections.abc import Callable, Collection, Mapping
+from urllib.parse import urlsplit
+
+import httpx2
+import uvicorn
+from fastmcp import FastMCP
+from pydantic import AnyHttpUrl
+from mcp.server.auth.routes import validate_issuer_url
+from mcp.types import Icon
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse, RedirectResponse, Response
+
+from sesamcp.signin import BearerPrefixMiddleware, LoginOAuthProvider
+from sesamcp.tools.auth import GrantAuth, TokenCaptureMiddleware
+from sesamcp.tools.describe import describer
+from sesamcp.tools.refusal import refusal_hook
+from sesamcp.tools.select import select_operations
+
+AUTH_MODES = ("token", "oauth", "both")
+HEALTH_PATH = "/health"
+FAVICON_PATH = "/favicon.ico"
+DEFAULT_HOST, DEFAULT_PORT, DEFAULT_PATH = "0.0.0.0", 8081, "/mcp"
+
+
+def build_server(*, name: str, service_name: str, spec: dict, headers_for: Callable[[dict], dict[str, str]],
+                 toolsets: set[str] | None, api_url: str | None = None, auth: LoginOAuthProvider | None = None,
+                 static_variable: str | None = None, never_exposed: tuple[str, ...] = (),
+                 replaced: tuple[str, ...] = (), normalize: Callable[[str, dict], dict] | None = None,
+                 toolset_prefix: str = "", guides: Mapping[str, str] = {},
+                 annotation_sets: Mapping[str, Collection[str]] = {}, instructions: str | None = None,
+                 icons: list[Icon] | None = None, favicon: str | None = None,
+                 extra: Callable[[FastMCP, httpx2.AsyncClient], None] | None = None,
+                 client: httpx2.AsyncClient | None = None, timeout: float = 60) -> FastMCP:
+    """One tool per selected operation (see tools.select), described by tools.describe; every call carries
+    `headers_for(grant)` and nothing the client sent. `extra(mcp, client)` adds hand-written tools (a
+    download, an upload) for the paths in `replaced`."""
+    if client is None:
+        if not api_url:
+            raise ValueError("build_server needs api_url or client")
+        client = httpx2.AsyncClient(base_url=api_url, timeout=timeout)
+    client.auth = GrantAuth(headers_for, static_variable)
+    prefix = urlsplit(str(client.base_url)).path.rstrip("/")
+    client.event_hooks = {**client.event_hooks,
+                          "response": [*client.event_hooks["response"], refusal_hook(service_name, prefix)]}
+    mcp = FastMCP.from_openapi(
+        openapi_spec=select_operations(spec, toolsets=toolsets, never_exposed=never_exposed, replaced=replaced,
+                                       normalize=normalize, prefix=toolset_prefix),
+        client=client, name=name, instructions=instructions, icons=icons, auth=auth,
+        # APIs don't always match their own spec: return the real answer instead of rejecting it.
+        validate_output=False,
+        # The client's headers carry the MCP login, never meant for the app.
+        forward_client_headers=False,
+        mcp_component_fn=describer(guides, **annotation_sets))
+    if extra:
+        extra(mcp, client)
+    register_routes(mcp, favicon)
+    return mcp
+
+
+def register_routes(mcp: FastMCP, favicon: str | None = None) -> None:
+    """/health without auth (container healthchecks), and /favicon.ico sent to the app's own icon:
+    claude.ai shows a connector with its server's favicon."""
+
+    @mcp.custom_route(HEALTH_PATH, methods=["GET"])
+    async def health(_: Request) -> Response:
+        return PlainTextResponse("ok")
+
+    @mcp.custom_route(FAVICON_PATH, methods=["GET"])
+    async def icon(_: Request) -> Response:
+        return RedirectResponse(favicon, status_code=302) if favicon else Response(status_code=404)
+
+
+def build_error_server(name: str, error: BaseException) -> FastMCP:
+    """A stand-in that reports a startup failure over a live connection instead of dying opaquely."""
+    summary = str(error).strip() or error.__class__.__name__
+    detail = "".join(traceback.format_exception(type(error), error, error.__traceback__)).strip()
+    mcp = FastMCP(name=f"{name} (startup failed)",
+                  instructions=(f"This {name} server FAILED TO START and exposes none of its tools.\n\n"
+                                f"Reason: {summary}\n\nFix the configuration and restart. Call the "
+                                "`startup_error` tool for the full error."))
+    register_routes(mcp)
+
+    @mcp.tool
+    def startup_error() -> str:
+        """Explain why this server failed to start."""
+        return f"The {name} server failed to start, so none of its tools are available.\n\n--- Full error ---\n{detail}"
+
+    return mcp
+
+
+def resolve_auth_mode(env: Mapping[str, str]) -> str:
+    """token / oauth / both from MCP_AUTH_MODE. Unset: `both` when MCP_BASE_URL and MCP_OAUTH_SECRET are set,
+    else `token` with a warning, so a deployment without them just works. An explicit oauth/both without
+    them is an error."""
+    mode = env.get("MCP_AUTH_MODE", "").strip().lower()
+    missing = [v for v in ("MCP_BASE_URL", "MCP_OAUTH_SECRET") if not env.get(v, "").strip()]
+    if not mode:
+        if missing:
+            print(f"OAuth disabled: {' and '.join(missing)} not set; accepting the app's own tokens only.",
+                  file=sys.stderr)
+            return "token"
+        return "both"
+    if mode not in AUTH_MODES:
+        raise RuntimeError(f"MCP_AUTH_MODE={mode!r} is invalid; use one of {', '.join(AUTH_MODES)}.")
+    if mode != "token" and missing:
+        raise RuntimeError(f"MCP_AUTH_MODE={mode} requires {' and '.join(missing)}.")
+    return mode
+
+
+def validate_base_url(url: str) -> str:
+    """MCP_BASE_URL as an OAuth issuer: HTTPS, or plain http for localhost only."""
+    base_url = url.strip().rstrip("/")
+    try:
+        validate_issuer_url(AnyHttpUrl(base_url))
+    except ValueError as e:
+        raise RuntimeError(f"MCP_BASE_URL={base_url!r} is not a valid OAuth issuer: {e} "
+                           "(plain http is only allowed for localhost).") from e
+    return base_url
+
+
+def build_http_app(mcp: FastMCP, mode: str, *, path: str = DEFAULT_PATH, allowed_hosts: list[str] | None = None,
+                   **http_app_args):
+    """FastMCP's app behind the gate of the auth mode. The Host allowlist is open unless `allowed_hosts`
+    is given: the server is reached by LAN address or through a reverse proxy, and the login is the gate."""
+    if allowed_hosts:
+        inner = mcp.http_app(path=path, allowed_hosts=allowed_hosts, **http_app_args)
+    else:
+        inner = mcp.http_app(path=path, host_origin_protection=False, **http_app_args)
+    if mode == "token":
+        return TokenCaptureMiddleware(inner)
+    if mode == "both":
+        return BearerPrefixMiddleware(inner)  # a raw token without `Bearer ` reaches verify_static too
+    return inner
+
+
+def serve(mcp: FastMCP, mode: str, env: Mapping[str, str] = os.environ) -> None:
+    """Serve over streamable HTTP with MCP_HOST, MCP_PORT, MCP_PATH and MCP_ALLOWED_HOSTS."""
+    host = env.get("MCP_HOST", DEFAULT_HOST)
+    port = int(env.get("MCP_PORT", DEFAULT_PORT))
+    path = env.get("MCP_PATH", DEFAULT_PATH)
+    hosts = [h.strip() for h in env.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    app = build_http_app(mcp, mode, path=path, allowed_hosts=hosts or None)
+    print(f"Serving {mcp.name} on http://{host}:{port}{path} (auth mode: {mode}; host protection "
+          f"{'ON: ' + ', '.join(hosts) if hosts else 'OFF'})", file=sys.stderr)
+    uvicorn.run(app, host=host, port=port)
