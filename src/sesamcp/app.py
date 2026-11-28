@@ -1,14 +1,20 @@
-"""Proxy mode: the sign-in, the auth gate on /mcp, /health and /favicon.ico in front of an MCP server.
+"""The service: what the config file describes, served with its sign-in.
 
-Everything about the upstream (the login page, how a login is checked, what is added to each request)
-comes from the config file; see config.py and login.py.
+- proxy mode (`upstream`): the sign-in, the auth gate on /mcp, /health and /favicon.ico in front of an
+  existing MCP server; every request is forwarded with the person's credential added.
+- openapi mode (`openapi`): tools generated from the app's spec (sesamcp.server), behind the same sign-in.
+
+Everything about the app (the login page, how a login is checked, what is added to each request) comes
+from the config file; see config.py and login.py.
 """
 
 import contextlib
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
+import httpx2
 from fastmcp.server.auth.middleware import RequireAuthMiddleware
 from mcp.server.auth.routes import build_resource_metadata_url
 from pydantic import AnyHttpUrl
@@ -21,11 +27,14 @@ from sesamcp.config import Config
 from sesamcp.credentials import headers_for
 from sesamcp.login import build_provider
 from sesamcp.proxy.forward import Forwarder
+from sesamcp.server import build_error_server, build_http_app, build_server
 from sesamcp.signin import BearerPrefixMiddleware
+from sesamcp.tools.select import resolve_toolsets
+from sesamcp.tools.spec import SpecSource, resolve_spec
 
 MCP_PATH = "/mcp"
 
-__all__ = ["MCP_PATH", "build_app", "build_provider", "build_proxy_app"]
+__all__ = ["MCP_PATH", "build_app", "build_openapi_app", "build_provider", "build_proxy_app", "build_service_app"]
 
 
 def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"),
@@ -69,3 +78,42 @@ def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"),
 
 
 build_app = build_proxy_app  # mcp-login-proxy's name
+
+
+def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, env: dict | None = None,
+                      api_transport: httpx2.AsyncBaseTransport | None = None,
+                      spec_transport: httpx2.BaseTransport | None = None,
+                      http_app_args: dict | None = None, **provider_overrides):
+    """Tools generated from the app's spec, behind the config's sign-in. A spec that can't be loaded
+    gives the error server instead, which says why over a live connection."""
+    service, openapi = config.service, config.service.openapi
+    name = openapi.name or f"{service.service_name} MCP"
+    http_app_args = http_app_args or {}
+    source = SpecSource(**openapi.spec.model_dump())
+    try:
+        spec, origin = resolve_spec(source, transport=spec_transport)
+    except Exception as e:  # noqa: BLE001 — every cause is shown by the error server
+        print(f"sesamcp: {e}", file=sys.stderr)
+        return build_http_app(build_error_server(name, e), "token", **http_app_args)
+    print(f"OpenAPI spec: {origin}", file=sys.stderr)
+    login_client = httpx.AsyncClient(timeout=30)
+    provider = build_provider(config, login_client, store_dir, **provider_overrides)
+    toolsets = resolve_toolsets(openapi.toolsets or (), (env or {}).get("MCP_TOOLSETS", ""))
+
+    def headers(grant: dict) -> dict[str, str]:
+        return {k.decode("latin-1"): v.decode("latin-1") for k, v in headers_for(service, grant)}
+
+    mcp = build_server(name=name, service_name=service.service_name, spec=spec, headers_for=headers,
+                       toolsets=toolsets, auth=provider, static_variable=service.static_tokens,
+                       never_exposed=tuple(openapi.never_exposed), toolset_prefix=openapi.toolset_prefix,
+                       guides=openapi.guides, instructions=service.instructions,
+                       favicon=str(service.favicon) if service.favicon else None,
+                       client=httpx2.AsyncClient(base_url=openapi.api_url, transport=api_transport, timeout=60))
+    return build_http_app(mcp, "both", path=MCP_PATH, **http_app_args)
+
+
+def build_service_app(config: Config, store_dir: Path = Path("/data/oauth"), **kwargs):
+    """Proxy or openapi mode, as the config says."""
+    if config.service.openapi:
+        return build_openapi_app(config, store_dir, **kwargs)
+    return build_proxy_app(config, store_dir, **kwargs)

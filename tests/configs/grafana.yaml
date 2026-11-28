@@ -1,4 +1,4 @@
-# mcp-login-proxy config for claude.ai's Grafana connector (#549, ADR-0228).
+# A proxy config for a Grafana MCP server: a service account token per person.
 # The form takes a Grafana service-account token; it goes to grafana-mcp-public
 # as X-Grafana-Service-Account-Token on every request, so Grafana judges it
 # and the token's role decides what Claude may do.

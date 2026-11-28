@@ -3,7 +3,7 @@
 service_name: OpenBB
 upstream: http://mcp:8001/mcp
 instructions: "OpenBB market data for the trading lab. Find an endpoint with search_tools, then call it with call_tool."
-# Sign-in through authentik at auth.example.com (#554, homelab#594): only the
+# Sign-in through authentik at auth.example.com: only the
 # group `trading` gets in, checked here and by the application's binding
 # (stacks/authentik/blueprints/openbb-mcp.yaml), so a mistake on one side alone
 # lets nobody else in. No `fields`: oidc refuses them.

@@ -117,6 +117,15 @@ class Verify(_Strict):
     request: HttpRequest
     error: str | None = None  # the JSON field of a refusal, looked up in `messages`
 
+    @model_validator(mode="before")
+    @classmethod
+    def _get_by_default(cls, data):
+        # checking a key reads (GET /api/me); exchange's POST default would be wrong here
+        request = data.get("request") if isinstance(data, dict) else None
+        if isinstance(request, dict) and "method" not in request:
+            data = {**data, "request": {**request, "method": "GET"}}
+        return data
+
 
 class Credential(_Strict):
     """After the sign-in, one request with the provider's access token ({access_token}) and the user name

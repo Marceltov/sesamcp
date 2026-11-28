@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
-      - run: uv run pytest -q --ignore=tests/live
+      - run: uv run pytest -q
   live:
     runs-on: ubuntu-latest
     steps:

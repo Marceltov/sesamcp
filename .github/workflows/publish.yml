@@ -1,6 +1,6 @@
 name: publish
 
-# Build the image and push it to GHCR as ghcr.io/<owner>/trilium-mcp-proxy (built-in GITHUB_TOKEN).
+# Build the image and push it to GHCR as ghcr.io/<owner>/sesamcp (built-in GITHUB_TOKEN).
 #
 #   push to main -> :main            (a testable image; latest is NOT moved)
 #   v* tag push  -> :1.2.3/:1.2/:1 + :latest, and a GitHub release
@@ -46,7 +46,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
 
-      # arm64 for the Raspberry Pi 4 that runs Grafana's front (homelab#549).
+      # arm64 too: small servers (a Raspberry Pi) run it.
       - uses: docker/setup-qemu-action@v3
 
       - uses: docker/setup-buildx-action@v3

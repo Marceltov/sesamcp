@@ -84,3 +84,9 @@ def test_verify_uses_only_form_fields(tmp_path):
     with pytest.raises(ConfigError, match="nope"):
         load(tmp_path, "service_name: App\nupstream: http://x/mcp\n" + KEY_FIELD
              + "login:\n  verify: {request: {url: 'http://app/{nope}'}}\n")
+
+
+def test_verify_defaults_to_get(tmp_path):
+    service = load(tmp_path, "service_name: App\nupstream: http://x/mcp\n" + KEY_FIELD
+                   + "login:\n  verify: {request: {url: 'http://app/api/me'}}\n")
+    assert service.login.verify.request.method == "GET"

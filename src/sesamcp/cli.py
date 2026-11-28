@@ -4,8 +4,9 @@ import getpass
 import logging
 import os
 import sys
+from pathlib import Path
 
-from sesamcp.config import ConfigError, load_config
+from sesamcp.config import ConfigError, load_config, load_service_config
 from sesamcp.login import hash_password
 
 
@@ -22,9 +23,27 @@ def hash_command() -> int:
     return 0
 
 
+def check_command(path: str) -> int:
+    """`sesamcp check <file>`: load a config the way the service does (with this environment)."""
+    try:
+        service = load_service_config(Path(path), os.environ)
+    except ConfigError as e:
+        print(f"sesamcp: {e}", file=sys.stderr)
+        return 1
+    mode = "openapi" if service.openapi else "proxy"
+    ways = [k for k in (service.login.form_kind, "oidc" if service.login.oidc else None) if k]
+    print(f"{path}: ok ({mode} mode, {service.service_name}, sign-in: {' + '.join(ways)})")
+    return 0
+
+
 def main() -> None:
     if sys.argv[1:] == ["hash"]:
         sys.exit(hash_command())
+    if sys.argv[1:2] == ["check"]:
+        if len(sys.argv) != 3:
+            print("usage: sesamcp check <config.yaml>", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(check_command(sys.argv[2]))
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
@@ -34,5 +53,9 @@ def main() -> None:
         sys.exit(1)
     import uvicorn
 
-    from sesamcp.app import build_proxy_app
-    uvicorn.run(build_proxy_app(config), host="0.0.0.0", port=config.port, log_level="warning")
+    from sesamcp.app import build_openapi_app, build_proxy_app
+    if config.service.openapi:
+        app = build_openapi_app(config, env=dict(os.environ))
+    else:
+        app = build_proxy_app(config)
+    uvicorn.run(app, host=os.environ.get("MCP_HOST", "0.0.0.0"), port=config.port, log_level="warning")

@@ -61,8 +61,8 @@ def test_other_kinds_still_need_fields(tmp_path):
 @pytest.mark.parametrize("claims, ok", [
     ({"preferred_username": "marcel", "groups": ["trading"]}, True),
     ({"preferred_username": "fabi", "groups": ["family", "trading"]}, True),
-    ({"preferred_username": "bille", "groups": ["family"]}, False),
-    ({"preferred_username": "bille"}, False),  # no groups claim: the profile scope wasn't granted
+    ({"preferred_username": "alex", "groups": ["family"]}, False),
+    ({"preferred_username": "alex"}, False),  # no groups claim: the profile scope wasn't granted
     ({"groups": ["trading"]}, False),  # no user name
 ])
 async def test_who_gets_in(claims, ok):
