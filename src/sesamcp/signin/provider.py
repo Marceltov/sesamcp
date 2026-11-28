@@ -61,6 +61,7 @@ class LoginClient:
 
 
 CheckLogin = Callable[..., Awaitable[dict]]  # (form) or (form, client: LoginClient) -> grant
+CheckIdentity = Callable[..., Awaitable[dict | None]]  # (claims) or (claims, client) -> grant (None: link, see link=)
 OnRevoke = Callable[[dict], Awaitable[None]]
 VerifyStatic = Callable[[str], Awaitable[dict | None]]
 
@@ -75,22 +76,25 @@ class LoginOAuthProvider(OAuthProvider):
                  verify_static: VerifyStatic | None = None, pending_ttl: int = 600, code_ttl: int = 300,
                  access_ttl: int = 3600, refresh_ttl: int = 30 * 24 * 3600, failed_login_delay: float = 1.0,
                  max_login_attempts: int = 5, oidc: OidcLogin | None = None,
-                 theme: PageTheme | None = None):
+                 theme: PageTheme | None = None, check_identity: CheckIdentity | None = None,
+                 form_group: str = "Use an API key or password instead"):
         super().__init__(base_url=base_url,
                          client_registration_options=ClientRegistrationOptions(enabled=True),
                          revocation_options=RevocationOptions(enabled=True))
         self.store = store
         self.service_name = service_name
         self.fields = list(fields)
-        if oidc and self.fields:
-            raise ValueError("a login with oidc= has no form fields: the provider asks who you are")
         if not oidc and not self.fields:
             raise ValueError("a form login needs at least one field (or pass oidc= to sign in at a provider)")
+        if check_identity and not oidc:
+            raise ValueError("check_identity needs oidc=: it checks who the provider signed in")
         self.oidc = oidc
         self.theme = theme
         self.oidc_client = OidcClient(oidc) if oidc else None
         self.check_login = check_login
-        self._check_wants_client = _takes_two_arguments(check_login)
+        # Without fields the provider is the only way in, and check_login checks its claims (as before).
+        self.check_identity = check_identity or (None if self.fields else check_login)
+        self.form_group = form_group
         self.token_prefix = token_prefix
         self.on_revoke = on_revoke
         self.verify_static = verify_static
@@ -274,11 +278,15 @@ class LoginOAuthProvider(OAuthProvider):
         def page(error: str = "", status: int = 200) -> Response:
             return login_page(service_name=self.service_name, fields=self.fields, pending_id=pending_id,
                               client_name=who.client_name, redirect_host=_host(redirect), error=error,
-                              status=status, oidc_name=self.oidc.name if self.oidc else None, theme=self.theme)
+                              status=status, oidc_name=self.oidc.name if self.oidc else None, theme=self.theme,
+                              form_group=self.form_group)
         return params, who, page
 
     async def _check(self, values: dict, who: LoginClient) -> dict:
-        return await (self.check_login(values, who) if self._check_wants_client else self.check_login(values))
+        return await self._call(self.check_login, values, who)
+
+    async def _call(self, fn: Callable, values: dict, who: LoginClient):
+        return await (fn(values, who) if _takes_two_arguments(fn) else fn(values))
 
     async def _login(self, request: Request) -> Response:
         form = await request.form() if request.method == "POST" else request.query_params
@@ -294,7 +302,7 @@ class LoginOAuthProvider(OAuthProvider):
         if request.method == "GET":
             return page()
 
-        if self.oidc_client:
+        if self.oidc_client and (not self.fields or form.get("way") == "oidc"):
             return await self._to_provider(pending_id, page)
 
         # Only declared fields, only text: a missing field is "", an uploaded file is dropped.
@@ -363,7 +371,7 @@ class LoginOAuthProvider(OAuthProvider):
             return self._dead_end(f"Sign-in at {name} failed", f"{e} Go back to your app and start the login again.",
                                   400, interrupted=False)
         try:
-            grant = await self._check(claims, who)
+            grant = await self._call(self.check_identity, claims, who)
         except LoginRejected as rejected:
             await asyncio.sleep(self.failed_login_delay)
             return page(str(rejected), 403)

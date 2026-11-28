@@ -132,9 +132,10 @@ def test_client_verifies_tls_with_truststore_unless_switched_off():
     assert off.http._transport._pool._ssl_context.verify_mode == ssl.CERT_NONE
 
 
-def test_fields_and_oidc_exclude_each_other(app_factory):
-    with pytest.raises(ValueError, match="no form fields"):
-        app_factory(fields=[LoginField("password", "Password")], oidc=LOGIN)
+def test_a_login_needs_a_way_in(app_factory):
+    # A form and a provider together are allowed since sesamcp (tests/signin/test_both_ways.py).
+    with pytest.raises(ValueError, match="needs oidc="):
+        app_factory(check_identity=allow_trading)
     with pytest.raises(ValueError, match="at least one field"):
         app_factory(fields=[])
 

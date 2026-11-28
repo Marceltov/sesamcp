@@ -61,7 +61,7 @@ def test_hint_and_group_render_as_a_collapsed_section():
     assert "<summary>Signed in through single sign-on?</summary>" in details
     assert 'name="token"' in details and 'name="username"' not in details
     assert "Paste the API token &lt;from My Profile&gt;." in details
-    assert html.index('name="username"') < html.index("<details>") < html.index("<button>")
+    assert html.index('name="username"') < html.index("<details>") < html.index("<button")
 
 
 def test_fields_of_one_group_share_one_section():

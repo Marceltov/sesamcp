@@ -228,18 +228,28 @@ def _inputs(fields: Sequence[LoginField]) -> str:
 
 def login_page(*, service_name: str, fields: Sequence[LoginField], pending_id: str, client_name: str,
                redirect_host: str, error: str = "", status: int = 200, oidc_name: str | None = None,
-               theme: PageTheme | None = None) -> HTMLResponse:
-    """Who is asking, where the code goes, and the form. With `oidc_name`, the form is one button that
-    continues at that provider."""
+               theme: PageTheme | None = None, form_group: str = "Use an API key or password instead",
+               oidc_extra: str = "") -> HTMLResponse:
+    """Who is asking, where the code goes, and the ways in. With `oidc_name` a button continues at that
+    provider; with fields a form follows (collapsed under `form_group` when there is a button too). Each
+    button names its way (`way=oidc` or `way=form`), so the server takes exactly the one pressed.
+    `oidc_extra` is markup placed before the provider's button (the "link a different key" box)."""
     err = f'<p class="error" role="alert">{escape(error)}</p>' if error else ""
-    inputs = _inputs(fields)
-    button = icon("log-in") + (f"Continue with {escape(oidc_name)}" if oidc_name else "Authorize")
+    hidden = f'<input type="hidden" name="id" value="{escape(pending_id)}">'
+    ways = ""
+    if oidc_name:
+        ways += (f'<form method="post">{hidden}{oidc_extra}<button name="way" value="oidc">'
+                 f'{icon("log-in")}Continue with {escape(oidc_name)}</button></form>')
+    if fields:
+        form = (f'<form method="post">{hidden}{_inputs(fields)}<button name="way" value="form">'
+                f'{icon("log-in")}Authorize</button></form>')
+        ways += (f'<details{" open" if error else ""}><summary>{escape(form_group)}</summary>{form}</details>'
+                 if oidc_name else form)
     return _page(service_name, "Sign in",
                  f'{err}<p class="consent"><b>{escape(client_name)}</b> wants access to your {escape(service_name)}. '
                  f'After login you will be sent to <b class="host">{escape(redirect_host)}</b>. '
                  '<span class="warn">Only continue if you started this.</span></p>'
-                 f'<form method="post"><input type="hidden" name="id" value="{escape(pending_id)}">'
-                 f"{inputs}<button>{button}</button></form>", status, theme)
+                 f"{ways}", status, theme)
 
 
 def dead_end_page(service_name: str, heading: str, what: str, status: int, *, interrupted: bool = True,
