@@ -291,3 +291,21 @@ def test_allowed_hosts_count_in_config_mode(tmp_path):
     with TestClient(app, base_url="https://mcp.example") as http:
         assert http.post("/mcp", json=body, headers={**head, "Host": "evil.example"}).status_code == 421
         assert http.post("/mcp", json=body, headers=head).status_code < 421
+
+
+async def test_a_name_the_running_release_lacks_is_only_logged(tmp_path, caplog):
+    import httpx2
+    import re as _re
+    from sesamcp import testing
+    from sesamcp.app import build_openapi_app
+    from sesamcp.config import Config
+    text = _re.sub(r"(?m)^  spec:.*$", "  spec: {version_url: 'http://a/v', template: 'http://s/{version}'}", OPENAPI)
+    service = load(tmp_path, text + "  open_world: [renamed, listPets]\nstatic_tokens: api_key\n")
+    spec = (CONFIGS.parent / "specs" / "petstore.json").read_text()
+    web = httpx2.MockTransport(lambda r: httpx2.Response(200, json={"version": "1"}) if r.url.path == "/v"
+                               else httpx2.Response(200, text=spec))
+    app = build_openapi_app(Config(service=service, base_url="https://mcp.example", oauth_secret="s"),
+                            store_dir=tmp_path / "oauth", spec_transport=web)
+    async with testing.client(app, "Bearer raw") as client:
+        assert "listPets" in {t.name for t in await client.list_tools()}
+    assert "renamed" in caplog.text

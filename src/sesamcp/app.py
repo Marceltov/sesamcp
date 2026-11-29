@@ -9,6 +9,7 @@ from the config file; see config.py and login.py.
 """
 
 import contextlib
+import logging
 import re
 import sys
 from pathlib import Path
@@ -39,6 +40,8 @@ from sesamcp.tools.spec import SpecSource, resolve_spec
 MCP_PATH = "/mcp"
 
 __all__ = ["MCP_PATH", "build_openapi_app", "build_provider", "build_proxy_app", "build_service_app"]
+
+log = logging.getLogger("sesamcp")
 
 
 def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"),
@@ -98,12 +101,17 @@ def spec_values(text: str, spec: dict) -> str:
     return re.sub(r"\{spec\.([\w.-]+)\}", value, text)
 
 
-def check_names(spec: dict, sets: dict[str, list[str]]) -> None:
-    """A misspelt operation in an annotation set would silently change nothing: refuse it."""
+def check_names(spec: dict, sets: dict[str, list[str]], *, ours: bool) -> None:
+    """A misspelt operation in an annotation set would silently change nothing: refuse it where the config
+    brings the spec. A spec the app brings changes with its releases, and one renamed operation must not
+    take every tool away: that is logged."""
     known = {op["operationId"] for item in spec["paths"].values() for op in item.values() if is_operation(op)}
     for where, names in sets.items():
         if unknown := sorted(set(names) - known):
-            raise ConfigError(f"openapi.{where} names {', '.join(unknown)}, which the spec does not have")
+            problem = f"openapi.{where} names {', '.join(unknown)}, which the spec does not have"
+            if ours:
+                raise ConfigError(problem)
+            log.warning(problem)
 
 
 def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, env: dict | None = None,
@@ -121,7 +129,7 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
         for overlay in openapi.overlays:
             spec = patched(spec, overlay)
         static_headers = {k: spec_values(v, spec) for k, v in openapi.headers.items()}
-        check_names(spec, openapi.annotation_sets)
+        check_names(spec, openapi.annotation_sets, ours=bool(openapi.spec.file))
     except Exception as e:  # noqa: BLE001 — every cause is shown by the error server
         print(f"sesamcp: {e}", file=sys.stderr)
         return build_http_app(build_error_server(name, e), "token", **http_app_args)
