@@ -79,3 +79,15 @@ def test_describer_uses_one_list_for_hint_and_note():
 async def test_403_names_where_to_widen():
     with pytest.raises(ToolError, match=r"widen it in Pets \(Settings, API keys\)"):
         await refusal_hook("Pets", "/api", permission_hint="Settings, API keys")(response(403))
+
+
+@pytest.mark.parametrize("guide,expected", [
+    ("Delete it for good.", "Delete it for good.\n\nDeletes permanently; this cannot be undone."),
+    ("Delete it. Cannot be undone.", "Delete it. Cannot be undone.")])
+def test_a_guide_for_a_delete_gets_the_note_once(guide, expected):
+    from types import SimpleNamespace
+    from sesamcp.tools.describe import tool_description
+    route = SimpleNamespace(method="DELETE", path="/pets/{id}", parameters=[])
+    assert tool_description(route, "deletePet", "", {"deletePet": guide}).endswith(expected)
+    kept = tool_description(route, "deletePet", "", {"deletePet": "Unlink it."}, not_destructive=("deletePet",))
+    assert kept.endswith("Unlink it.")

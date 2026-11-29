@@ -28,7 +28,7 @@ def tool_annotations(method: str, name: str, *, not_destructive: Collection[str]
 
 def tool_description(route, name: str, spec_text: str, guides: Mapping[str, str],
                      *, not_destructive: Collection[str] = ()) -> str:
-    """The endpoint, then a guide where there is one, else the spec's text and what the method implies."""
+    """The endpoint, then a guide where there is one, else the spec's text; a DELETE says it is final."""
     method = route.method.upper()
     parts = [f"{method} {route.path}"]
     if name in guides:
@@ -38,8 +38,8 @@ def tool_description(route, name: str, spec_text: str, guides: Mapping[str, str]
             parts.append(spec_text)
         if any(p.name == "cursor" for p in route.parameters):
             parts.append(CURSOR_NOTE)
-        if method == "DELETE" and name not in not_destructive:
-            parts.append(DELETE_NOTE)
+    if method == "DELETE" and name not in not_destructive and "cannot be undone" not in parts[-1].lower():
+        parts.append(DELETE_NOTE)
     return "\n\n".join(parts)
 
 
