@@ -1,6 +1,7 @@
 // Who is asking. A page request names its person by Better Auth's HttpOnly session cookie (accounts.ts); nothing else counts, a header a
 // proxy might set included. /mcp and /api/v1 check their own tokens (sesamcp/mcp, sesamcp/tokens).
-import { emailAllowed, type Auth, type SignInSettings } from "./accounts.js";
+import { emailAllowed } from "./allow.js";
+import type { Auth, SignInSettings } from "./accounts.js";
 
 /** A signed-in person: Better Auth's user id, and the verified address the app shows and records. */
 export type Person = { id: string; email: string };

@@ -1,7 +1,8 @@
 // An API token for a person named by address, for whoever runs the server (sesamcp's `token` command): the first token of an app
 // that nobody has signed in to yet, or one for a script, without a browser. Only for an address on the list, like a sign-in: a person not
 // there yet is made as their first sign-in would make them (address verified, since only the server's operator gets here).
-import { emailAllowed, type Auth, type SignInSettings } from "../signin/accounts.js";
+import { emailAllowed } from "../signin/allow.js";
+import type { Auth, SignInSettings } from "../signin/accounts.js";
 import { createApiToken, type ApiToken, type Scope } from "./index.js";
 
 export async function tokenForAddress(

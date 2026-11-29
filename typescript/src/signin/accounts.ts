@@ -26,6 +26,7 @@ import { emailOTP } from "better-auth/plugins/email-otp";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { ACCESS_TOKEN_SECONDS, DISABLED_PATHS, oauthPlugins } from "../mcp/oauth.js";
+import { emailAllowed } from "./allow.js";
 import { mailLanguage, smtpMailer, type MailTexts, type Mailer, type Smtp } from "./mail.js";
 
 /** A provider from <PREFIX>_OIDC_<NAME>_*: `issuer` is null for GitHub, Google and Apple, which Better Auth knows itself. */
@@ -69,11 +70,6 @@ export const API_TOKEN_DAYS = { default: 90, max: 365 };
 
 /** The resource an API token's permissions name: `{ api: ["read"] }` or `{ api: ["read", "write"] }`. */
 export const API_TOKEN_RESOURCE = "api";
-
-export function emailAllowed(allowed: string[], email: string): boolean {
-  const e = email.trim().toLowerCase();
-  return allowed.some((a) => (a.startsWith("@") ? e.endsWith(a) : e === a));
-}
 
 /**
  * Only a path of this instance: never another host (`//evil`, `/\evil`), so a link can't lead off the app. Control characters are refused

@@ -4,7 +4,8 @@
 // the same test server.
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { emailAllowed, openAuth, safeNext, type Auth } from "./accounts.js";
+import { openAuth, safeNext, type Auth } from "./accounts.js";
+import { emailAllowed } from "./allow.js";
 import { mailLanguage, type SignInMail } from "./mail.js";
 import { personOf, stillAllowed } from "./person.js";
 import { clientNameFor, refusedSignIn } from "./routes.js";

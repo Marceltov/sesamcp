@@ -4,7 +4,6 @@ export {
   ACCESS_TOKEN_SECONDS,
   API_TOKEN_DAYS,
   API_TOKEN_RESOURCE,
-  emailAllowed,
   MAIL_NOT_SENT,
   openAuth,
   safeNext,
@@ -20,3 +19,4 @@ export {
 export { mailLanguage, renderMail, smtpMailer, type MailTexts, type Mailer, type SignInMail, type Smtp } from "./mail.js";
 export { allowedPerson, personOf, stillAllowed, type Person } from "./person.js";
 export { apiResourceMetadataRoute, authServerMetadataRoute, clientNameFor, openIdConfigRoute, refusedSignIn, type RefusedSignIn } from "./routes.js";
+export { emailAllowed } from "./allow.js";
