@@ -17,6 +17,7 @@ import type { Who } from "../mcp/tools.js";
 import { openAuth, safeNext, type Auth, type SignInSettings } from "../signin/accounts.js";
 import type { MailTexts, SignInMail } from "../signin/mail.js";
 
+export { mcpAs } from "../mcp/route.js";
 export { checkPeers } from "./peers.js";
 
 export type FreshAuth = {
@@ -121,7 +122,7 @@ const setCookie = (c: Cookie) =>
  * the allowlist refuses answers 403; any other failure 500:
  *
  *     // app/api/test/sign-in/route.ts
- *     export const GET = testSignInRoute("UPLOAD", auth);
+ *     export const GET = testSignInRoute("MYAPP", auth);
  */
 export function testSignInRoute(prefix: string, getAuth: () => Auth | Promise<Auth>): ((req: Request) => Promise<Response>) | undefined {
   if (process.env.NODE_ENV === "production") return undefined;
