@@ -240,3 +240,37 @@ async def test_the_schema_says_extra_fields_are_allowed(body_app):
         tools = {t.name: t for t in await client.list_tools()}
     assert tools["updatePet"].input_schema["additionalProperties"] is True
     assert tools["readPet"].input_schema.get("additionalProperties") is not True
+
+
+# --- the mode says who gets in; nothing is open by accident ---
+
+def test_an_unknown_mode_is_refused(api):
+    with pytest.raises(ValueError, match="tokn"):
+        build_http_app(make(api), "tokn")
+
+
+@pytest.mark.parametrize("mode", ["oauth", "both"])
+def test_a_sign_in_mode_needs_a_provider(api, mode):
+    with pytest.raises(ValueError, match="no sign-in"):
+        build_http_app(make(api), mode)
+
+
+async def test_open_serves_without_a_login(api):
+    from fastmcp import FastMCP
+    from sesamcp import testing
+    from sesamcp.server import app_from_env
+    mcp = FastMCP("Docs")
+
+    @mcp.tool
+    def hello() -> str:
+        return "hi"
+    async with testing.client(app_from_env(mcp, "open", {}), "") as client:
+        assert (await client.call_tool("hello", {})).data == "hi"
+
+
+def test_open_refuses_a_server_with_a_sign_in(api, tmp_path):
+    from sesamcp.signin import LoginField, LoginOAuthProvider, build_store
+    provider = LoginOAuthProvider(base_url="https://x.example", store=build_store(tmp_path, secret="k", salt="t"),
+                                  service_name="Pets", fields=[LoginField("p", "P")], check_login=None, token_prefix="p_")
+    with pytest.raises(ValueError, match="has a sign-in"):
+        build_http_app(make(api, auth=provider), "open")

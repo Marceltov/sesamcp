@@ -150,10 +150,20 @@ def validate_base_url(url: str) -> str:
     return base_url
 
 
+# token: a raw Authorization header; oauth: the sign-in; both; open: a public server, no login.
+MODES = ("token", "oauth", "both", "open")
+
+
 def build_http_app(mcp: FastMCP, mode: str, *, path: str = DEFAULT_PATH, allowed_hosts: list[str] | None = None,
                    **http_app_args):
     """FastMCP's app behind the gate of the auth mode. The Host allowlist is open unless `allowed_hosts`
     is given: the server is reached by LAN address or through a reverse proxy, and the login is the gate."""
+    if mode not in MODES:
+        raise ValueError(f"unknown mode {mode!r}: one of {', '.join(MODES)}")
+    if mode in ("oauth", "both") and mcp.auth is None:
+        raise ValueError(f"mode {mode!r}, but the server has no sign-in: it would be open to everyone")
+    if mode == "open" and mcp.auth is not None:
+        raise ValueError("mode 'open', but the server has a sign-in")
     if allowed_hosts:
         inner = mcp.http_app(path=path, allowed_hosts=allowed_hosts, host_origin_protection=True, **http_app_args)
     else:
