@@ -6,7 +6,7 @@ from argon2 import PasswordHasher
 
 from sesamcp.config import ServiceConfig, load_service_config
 
-EXAMPLES = Path(__file__).parent.parent / "docs" / "examples"
+EXAMPLES = Path(__file__).parents[2] / "docs" / "examples"
 
 PASSWORDS = {"marcel": "marcel-pw", "fabi": "fabi-pw"}
 _HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)  # fast for tests, still argon2id
