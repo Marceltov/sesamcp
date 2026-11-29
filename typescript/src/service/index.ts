@@ -1,0 +1,162 @@
+// The service: what the config file describes, served with its sign-in. Everything about the app (the login page, how a login is checked,
+// what is added to each request) comes from the file.
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { allowedHosts, type Config, type Env } from "./config.js";
+import { headersFor } from "./credentials.js";
+import { loginHooks, type Log } from "./login.js";
+import { OAuth } from "./oauth.js";
+import { Forwarder } from "./proxy.js";
+import { Login } from "./signin.js";
+import { errorServer, openTools, type ToolServer } from "./tools.js";
+
+export { ConfigError, loadConfig, loadServiceConfig } from "./config.js";
+export type { Config, Env, Service } from "./config.js";
+
+export type Handler = (req: Request) => Promise<Response>;
+
+// What a login, a registration or a token request needs; /mcp and /upload have limits of their own.
+const MAX_FORM = 16 * 1024;
+
+const json = (status: number, body: object, headers: Record<string, string> = {}) => Response.json(body, { status, headers });
+const methodNotAllowed = () => json(405, { error: "method not allowed" });
+
+/** The service as a fetch-style handler; `dir` keeps auth.sqlite. */
+export async function openService(config: Config, dir: string, env: Env, log: Log): Promise<Handler> {
+  const { service: s, baseUrl: base } = config;
+  let tools: ToolServer | null = null;
+  if (s.openapi) {
+    try {
+      tools = await openTools(s, env, log);
+    } catch (e) {
+      log(`sesamcp: ${(e as Error).message}`);
+      return broken(errorServer(s.openapi.name ?? `${s.service_name} MCP`, e as Error));
+    }
+  }
+  const hooks = loginHooks(s, log);
+  const oauth = await OAuth.open(config, dir, hooks, log);
+  const login = new Login(s, oauth, hooks, log);
+  const forwarder = s.upstream ? new Forwarder(new URL(s.upstream), s.instructions, log) : null;
+  const hosts = s.openapi ? allowedHosts(env) : [];
+  const challenged = () => json(401, { error: "invalid_token", error_description: "sign in" }, { "www-authenticate": oauth.challenge() });
+
+  const health = async () => {
+    if (s.openapi) return new Response("ok");
+    if (!s.health) return json(200, { status: "ok" });
+    const ok = await fetch(s.health, { signal: AbortSignal.timeout(5000), redirect: "manual" }).then(
+      (r) => r.ok,
+      () => false,
+    );
+    return json(200, { status: "ok", upstream: ok ? "ok" : "unreachable" });
+  };
+
+  return async (req) => {
+    const { pathname } = new URL(req.url);
+    if (pathname === "/health") return health(); // a container's health check sends whatever Host it likes
+    if (hosts.length && !named(req.headers.get("host") ?? "", hosts)) return new Response("unknown host", { status: 421 });
+    if (pathname === "/favicon.ico")
+      return s.favicon ? new Response(null, { status: 302, headers: { location: s.favicon } }) : new Response(null, { status: 404 });
+
+    const upload = tools && pathname.startsWith("/upload/");
+    if (pathname === "/mcp" || upload) {
+      const origin = req.headers.get("origin");
+      if (origin !== null && origin !== base) return json(403, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "forbidden origin" } });
+      if (!(upload ? ["POST"] : ["GET", "POST", "DELETE"]).includes(req.method)) return methodNotAllowed();
+      const grant = await oauth.grantOf(req.headers.get("authorization"));
+      if (!grant) return challenged();
+      if (tools) return upload ? tools.upload(req, grant) : tools.mcp(withoutCredentials(req), grant);
+      return forwarder!.forward(req, headersFor(s, grant));
+    }
+    return (await oauth.route(req)) ?? (await login.route(req)) ?? json(404, { error: "not found" });
+  };
+}
+
+/** What the MCP library reads of a request never includes the login. */
+function withoutCredentials(req: Request): Request {
+  const out = new Request(req);
+  out.headers.delete("authorization");
+  return out;
+}
+
+/** `pets.example`, with any port, or the port it names. */
+const named = (host: string, hosts: string[]) => hosts.some((h) => h === host.toLowerCase() || h === host.toLowerCase().replace(/:\d+$/, ""));
+
+function broken(mcp: Handler): Handler {
+  return async (req) => {
+    const { pathname } = new URL(req.url);
+    if (pathname === "/health") return new Response("ok");
+    if (pathname !== "/mcp") return json(404, { error: "not found" });
+    return req.headers.get("authorization") ? mcp(req) : json(401, { error: "unauthorized" });
+  };
+}
+
+// -- over HTTP --------------------------------------------------------------------------------------------
+
+/** A request as fetch knows it, on the public address; aborted when the client goes away. */
+async function incoming(r: IncomingMessage, res: ServerResponse, base: string): Promise<Request | null> {
+  const headers = new Headers();
+  for (let i = 0; i < r.rawHeaders.length; i += 2) headers.append(r.rawHeaders[i]!, r.rawHeaders[i + 1]!);
+  const gone = new AbortController();
+  res.on("close", () => res.writableFinished || gone.abort());
+  const url = new URL(base + (r.url?.startsWith("/") ? r.url : "/"));
+  const init = { method: r.method ?? "GET", headers, signal: gone.signal };
+  if (init.method === "GET" || init.method === "HEAD") return new Request(url, init);
+  if (url.pathname === "/mcp" || url.pathname.startsWith("/upload/"))
+    return new Request(url, { ...init, body: Readable.toWeb(r) as ReadableStream, duplex: "half" } as RequestInit);
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of r as AsyncIterable<Buffer>) {
+    if ((size += chunk.length) > MAX_FORM) return null;
+    chunks.push(chunk);
+  }
+  return new Request(url, { ...init, body: Buffer.concat(chunks) });
+}
+
+async function outgoing(answer: Response, res: ServerResponse): Promise<void> {
+  res.statusCode = answer.status;
+  for (const [k, v] of answer.headers) if (k !== "set-cookie") res.setHeader(k, v);
+  const cookies = answer.headers.getSetCookie();
+  if (cookies.length) res.setHeader("set-cookie", cookies);
+  if (!answer.body) return void res.end();
+  res.flushHeaders(); // a stream's client sees its answer start, not its first event
+  await pipeline(Readable.fromWeb(answer.body as Parameters<typeof Readable.fromWeb>[0]), res);
+}
+
+export function httpServer(handler: Handler, base: string, log: Log): Server {
+  const answer = async (r: IncomingMessage, res: ServerResponse) => {
+    try {
+      const req = await incoming(r, res, base);
+      if (!req) {
+        res.setHeader("connection", "close");
+        await outgoing(json(413, { error: "too large" }), res);
+        r.destroy();
+        return;
+      }
+      await outgoing(await handler(req), res);
+    } catch (e) {
+      if (res.destroyed) return; // the client left
+      log(`${r.method} ${r.url?.split("?")[0]}: ${(e as Error).stack}`);
+      if (res.headersSent) res.destroy();
+      else await outgoing(json(500, { error: "internal error" }), res);
+    }
+  };
+  const server = createServer((r, res) => void answer(r, res));
+  server.requestTimeout = 0; // a large upload over a slow line
+  return server;
+}
+
+/** Serves the config's service, until the process is told to stop. */
+export async function serve(config: Config, env: Env, log: Log): Promise<void> {
+  const handler = await openService(config, env.SESAMCP_DATA?.trim() || "/data/oauth", env, log);
+  const server = httpServer(handler, config.baseUrl, log);
+  const host = env.MCP_HOST?.trim() || "0.0.0.0";
+  await new Promise<void>((up, fail) => server.on("error", fail).listen(config.port, host, up));
+  log(`Serving on http://${host}:${config.port}`);
+  const stop = () => {
+    server.close(() => process.exit(0));
+    server.closeAllConnections();
+  };
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+}

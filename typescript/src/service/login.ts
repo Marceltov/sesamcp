@@ -1,0 +1,208 @@
+// How a login is checked, from the config. The form (at most one check, or verify and exchange side by side):
+// - users: against a fixed list of argon2id hashes; the grant is the user's name.
+// - upstream: the form's values, rendered into the upstream headers, are tried with one initialize request.
+// - exchange: the form is sent to a login URL, and fields of the JSON answers become variables.
+// - verify: the form's values fill one request (e.g. GET /api/me with the key); a 2xx accepts them.
+// And, beside it or alone, oidc: an OpenID Connect provider says who it is (oidc.ts), and the person gets in when their name or one of their
+// groups is allowed. With `credential` the provider's access token buys the upstream's credential; with `link` the person links their key
+// through the form, once. Passwords and tokens from the form are never logged.
+import { randomBytes } from "node:crypto";
+import { formKind, formWays, grantNames, parseUsers, type HttpRequest, type Service, type Way } from "./config.js";
+import { computeVars, headersFor, isObject, pick, placeholders, render, renderJson, type Vars } from "./credentials.js";
+import { hashPassword, passwordMatches } from "./password.js";
+
+/** The app says no; the message is shown on the login page. */
+export class LoginRejected extends Error {}
+
+export type Grant = Vars;
+export type Log = (line: string) => void;
+
+const MAX_CLIENT_NAME = 64; // a client names itself; apps limit what a key may be called
+const TIMEOUT = 30_000;
+
+const INITIALIZE = {
+  jsonrpc: "2.0",
+  id: 0,
+  method: "initialize",
+  params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "sesamcp", version: "login-check" } },
+};
+
+type Answer = { status: number; ok: boolean; json: unknown };
+
+async function ask(url: string, init: RequestInit): Promise<Answer> {
+  const r = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT) });
+  const text = await r.text();
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    // No JSON: there is nothing to take from it.
+  }
+  return { status: r.status, ok: r.ok, json };
+}
+
+const send = (request: HttpRequest, vars: Vars): Promise<Answer> =>
+  ask(render(request.url, vars), {
+    method: request.method,
+    headers: {
+      ...(request.json ? { "content-type": "application/json" } : {}),
+      ...Object.fromEntries(Object.entries(request.headers).map(([k, v]) => [k, render(v, vars)])),
+    },
+    ...(request.json ? { body: JSON.stringify(renderJson(request.json, vars)) } : {}),
+  });
+
+/** What a grant keeps: only the names the upstream headers, vars and revoke use (plus the user name). */
+function kept(s: Service): Set<string> {
+  const used = new Set([...placeholders(s.upstream_headers), ...placeholders(s.vars), ...(s.revoke ? placeholders(s.revoke) : [])]);
+  const form = formKind(s.login);
+  const names = new Set([...grantNames(s), ...(form ? formWays(s).flatMap((w) => [...w]) : [])]);
+  return new Set([...[...names].filter((n) => used.has(n)), ...(form === "users" || s.login.oidc ? ["user"] : [])]);
+}
+
+/** The app's own words for a refusal. */
+function said(s: Service, json: unknown, paths: string[]): string | null {
+  for (const path of paths) {
+    const found = pick(json, path);
+    const text = Array.isArray(found) && found.every((t) => typeof t === "string") ? found.join(" ") : found;
+    if (typeof text === "string" && text.trim()) return `${s.service_name}: ${text.trim().slice(0, 300)}`;
+  }
+  return null;
+}
+
+function refusal(s: Service, r: Answer, way: Way): string {
+  const code = way.error ? pick(r.json, way.error) : undefined;
+  for (const key of [code, r.status])
+    if ((typeof key === "string" || typeof key === "number") && Object.hasOwn(s.messages, String(key))) return s.messages[String(key)]!;
+  return said(s, r.json, way.reason) ?? `The login was refused (HTTP ${r.status}).`;
+}
+
+const today = (): string => {
+  const d = new Date();
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+};
+
+export type Hooks = {
+  /** The form's check; null when the provider is the only way in. */
+  form: ((values: Vars, clientName: string) => Promise<Grant>) | null;
+  /** The provider's claims; a null grant means: allowed, and the key comes from the link. */
+  identity: (claims: Record<string, unknown>) => Promise<Grant | null>;
+  revoke: (grant: Grant) => Promise<void>;
+  /** The grant of a raw token in the Authorization header; null when the config takes none. */
+  raw: (token: string) => Grant | null;
+};
+
+export function loginHooks(s: Service, log: Log): Hooks {
+  const keep = kept(s);
+  const trimmed = (values: Vars): Vars => Object.fromEntries(Object.entries(values).filter(([k]) => keep.has(k)));
+  const labels = new Map(s.fields.map((f) => [f.name, f.label]));
+  const named = (names: string[]) => names.map((n) => labels.get(n)).join(", ");
+
+  const reach = async (call: () => Promise<Answer>, what: string): Promise<Answer> => {
+    try {
+      return await call();
+    } catch (e) {
+      log(`login check: ${what} is unreachable: ${(e as Error).name}`);
+      throw new LoginRejected("The service is unreachable, try again later.");
+    }
+  };
+  const step = async (request: HttpRequest, vars: Vars, way: Way): Promise<Answer> => {
+    const r = await reach(() => send(request, vars), "the login URL");
+    if (!r.ok) throw new LoginRejected(refusal(s, r, way));
+    return r;
+  };
+
+  const { verify, exchange, oidc } = s.login;
+  const byKey = async (values: Vars): Promise<Grant> => {
+    await step(verify!.request, values, verify!);
+    return trimmed(values);
+  };
+  const byExchange = async (values: Vars, clientName: string): Promise<Grant> => {
+    const vars: Vars = { ...values, client_name: clientName.slice(0, MAX_CLIENT_NAME), date: today(), random: randomBytes(2).toString("hex") };
+    for (const { request, take } of exchange!.steps) {
+      const r = await step(request, vars, exchange!);
+      for (const [name, path] of Object.entries(take)) {
+        const value = pick(r.json, path);
+        if ((typeof value !== "string" && typeof value !== "number") || value === "") throw new LoginRejected(`The login answer holds no '${path}'.`);
+        vars[name] = String(value);
+      }
+    }
+    return trimmed(vars);
+  };
+  const only = (values: Vars, names: string[]): Vars => Object.fromEntries(names.map((n) => [n, values[n] ?? ""]));
+  const missing = (values: Vars, names: string[]) => {
+    const empty = names.filter((n) => !values[n]?.trim());
+    if (empty.length) throw new LoginRejected(`Also fill in: ${named(empty)}.`);
+  };
+
+  const users = new Map(formKind(s.login) === "users" ? parseUsers(s.login.users ?? "") : []);
+  // Checked for an unknown user name, so it takes as long as a wrong password and doesn't reveal names.
+  const dummy = users.size ? hashPassword(randomBytes(16).toString("hex")) : null;
+
+  const checks: Record<string, (values: Vars, clientName: string) => Promise<Grant>> = {
+    users: async (values) => {
+      const name = (values.user ?? "").trim();
+      const hash = users.get(name);
+      const ok = await passwordMatches(hash ?? (await dummy)!, values.password ?? "");
+      if (!ok || !hash) throw new LoginRejected("Wrong user name or password.");
+      return { user: name };
+    },
+    upstream: async (values) => {
+      const headers = { accept: "application/json, text/event-stream", "content-type": "application/json", ...headersFor(s, values) };
+      const r = await reach(() => ask(s.upstream!, { method: "POST", headers, body: JSON.stringify(INITIALIZE) }), "the upstream");
+      if (!r.ok) throw new LoginRejected(`The service refused these credentials (HTTP ${r.status}).`);
+      return trimmed(values);
+    },
+    key: async (values, clientName) => {
+      if (!(verify && exchange)) return verify ? byKey(values) : byExchange(values, clientName);
+      const [key, password] = [verify, exchange].map((way) => way.fields.some((n) => values[n]?.trim()));
+      if (key === password) throw new LoginRejected(`Fill in either ${named(verify.fields)}, or ${named(exchange.fields)}.`);
+      if (key) {
+        missing(values, verify.fields);
+        // only this way's values: the other way's empty fields are no part of the grant
+        return byKey(only(values, verify.fields));
+      }
+      missing(
+        values,
+        exchange.fields.filter((n) => !exchange.optional.includes(n)),
+      );
+      return byExchange(only(values, exchange.fields), clientName);
+    },
+  };
+  const kind = formKind(s.login);
+  const check = kind && (checks[kind] ?? checks.key)!;
+
+  const needed = s.revoke ? [...placeholders(s.revoke)].filter((n) => !Object.hasOwn(s.vars, n)) : [];
+
+  return {
+    // text fields are trimmed (a pasted code), passwords never are
+    form: check
+      ? (form, clientName) => {
+          const values = s.fields.map((f) => [f.name, (f.trim ?? f.type !== "password") ? (form[f.name] ?? "").trim() : (form[f.name] ?? "")]);
+          return check(Object.fromEntries(values) as Vars, clientName);
+        }
+      : null,
+    async identity(claims) {
+      const claim = claims[oidc!.user_claim];
+      const user = typeof claim === "string" ? claim.trim() : "";
+      const groups = Array.isArray(claims.groups) ? claims.groups : [];
+      if (!user) throw new LoginRejected(`${oidc!.name} sent no ${oidc!.user_claim} for this account.`);
+      if (!oidc!.allowed_users.includes(user) && !oidc!.allowed_groups.some((g) => groups.includes(g)))
+        throw new LoginRejected(`${user} may not use ${s.service_name}.`);
+      if (oidc!.link) return null;
+      const { credential } = oidc!;
+      if (!credential) return { user };
+      const access = claims.access_token;
+      if (typeof access !== "string" || !access) throw new LoginRejected(`${oidc!.name} sent no access token to create the ${s.service_name} login.`);
+      const r = await reach(() => send(credential.request, { access_token: access, user }), "the credential URL");
+      if (!r.ok) throw new LoginRejected(`${s.service_name} refused to create a login for ${user} (HTTP ${r.status}).`);
+      const token = isObject(r.json) ? r.json[credential.token] : undefined;
+      if (typeof token !== "string" || !token) throw new LoginRejected(`The answer holds no '${credential.token}'.`);
+      return { user, [credential.variable]: token };
+    },
+    async revoke(grant) {
+      // a pasted key has no id to revoke: it stays the person's
+      if (s.revoke && needed.every((n) => Object.hasOwn(grant, n))) await send(s.revoke, computeVars(s.vars, grant));
+    },
+    raw: (token) => (s.static_tokens && token ? { [s.static_tokens]: token } : null), // the app decides whether it's valid
+  };
+}

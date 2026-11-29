@@ -1,0 +1,135 @@
+// The pages a person sees during login: the form, and the dead ends that explain a broken flow.
+import type { FormField, Theme } from "./config.js";
+import { icon, STYLE } from "./style.js";
+
+export const escape = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#x27;" })[c]!);
+
+const css = (vars: Record<string, string>) =>
+  Object.entries(vars)
+    .map(([k, v]) => `--${k}:${v}`)
+    .join(";");
+
+function themed(t: Theme): string {
+  let out = "";
+  if (Object.keys(t.light).length) out += `:root{${css(t.light)}}`;
+  if (Object.keys(t.dark).length) out += `@media (prefers-color-scheme:dark){:root{${css(t.dark)}}}`;
+  if (t.data) {
+    const mask = `url("${t.data}") left center/contain no-repeat`;
+    out += `.logo{aspect-ratio:${t.logo_ratio!.toFixed(4)}${t.logo_tint ? `;-webkit-mask:${mask};mask:${mask}` : ""}}`;
+  }
+  return out;
+}
+
+export type Look = { service: string; theme?: Theme | undefined };
+
+// Framing is denied so the form can't be clickjacked; nothing is cached, the page carries a login.
+const HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "x-frame-options": "DENY",
+  "cache-control": "no-store",
+  "referrer-policy": "no-referrer",
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'",
+};
+
+function page({ service, theme }: Look, eyebrow: string, inner: string, status: number): Response {
+  const name = escape(service);
+  let heading = name;
+  if (theme?.data) {
+    const logo = theme.logo_tint ? '<span class="logo" aria-hidden="true"></span>' : `<img class="logo" src="${theme.data}" alt="">`;
+    heading = theme.logo_name ? `<span class="brand">${logo}<span>${name}</span></span>` : `${logo}<span class="sr">${name}</span>`;
+  }
+  const body =
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+    `<title>${name} login</title><style>${STYLE}${theme ? themed(theme) : ""}</style></head><body>` +
+    `<main class="card"><p class="eyebrow">${escape(eyebrow)}</p><h1>${heading}</h1>${inner}</main></body></html>`;
+  return new Response(body, { status, headers: HEADERS });
+}
+
+function input(f: FormField, first: boolean): string {
+  const id = escape(`f-${f.name}`);
+  const about = [
+    f.hint && `<p class="hint" id="${id}-hint">${escape(f.hint)}</p>`,
+    f.path.length &&
+      `<p class="path" id="${id}-path">${icon("mouse-pointer-click")}${f.path.map((s) => `<span>${escape(s)}</span>`).join(icon("chevron-right"))}</p>`,
+    f.bullets &&
+      `<div class="bullets" id="${id}-bullets"><p>${icon("shield-check")}${escape(f.bullets.label)}</p><ul>${f.bullets.items.map((i) => `<li>${escape(i)}</li>`).join("")}</ul></div>`,
+  ].filter(Boolean);
+  const described = [f.hint && "hint", f.path.length && "path", f.bullets && "bullets"].filter(Boolean).map((p) => `${id}-${p}`);
+  const attrs = [
+    `id="${id}"`,
+    `name="${escape(f.name)}"`,
+    `type="${f.type}"`,
+    f.required && "required",
+    f.autocomplete && `autocomplete="${escape(f.autocomplete)}"`,
+    f.inputmode && `inputmode="${escape(f.inputmode)}"`,
+    described.length && `aria-describedby="${described.join(" ")}"`,
+    first && "autofocus",
+  ].filter(Boolean);
+  const link = f.link ? `<a href="${escape(f.link.url)}" target="_blank" rel="noopener noreferrer">${escape(f.link.text)}${icon("arrow-up-right")}</a>` : "";
+  const label = `<label for="${id}">${f.icon ? icon(f.icon) : ""}${escape(f.label)}</label>`;
+  return `<div class="field"><div class="head">${label}${link}</div>${about.join("")}<input ${attrs.join(" ")}></div>`;
+}
+
+/**
+ * Ungrouped fields in order, then one collapsed section per group, in order of first appearance. The first ungrouped field gets the focus;
+ * a field inside a closed section can't take it.
+ */
+function inputs(fields: FormField[]): string {
+  const groups = Map.groupBy(
+    fields.filter((f) => f.group),
+    (f) => f.group!,
+  );
+  const plain = fields.filter((f) => !f.group).map((f, i) => input(f, i === 0));
+  const folded = [...groups].map(([title, members]) => `<details><summary>${escape(title)}</summary>${members.map((f) => input(f, false)).join("")}</details>`);
+  return [...plain, ...folded].join("");
+}
+
+export type LoginPage = {
+  fields: FormField[];
+  id: string;
+  clientName: string;
+  redirectHost: string;
+  error?: string;
+  status?: number;
+  /** The provider's name: a button continues there, and the form folds under it. */
+  oidcName?: string | undefined;
+  /** Offers "Link a different key" before the provider's button. */
+  relink?: boolean | undefined;
+  action: string;
+  /** A sentence above the form. */
+  note?: string;
+};
+
+const RELINK = '<label class="relink"><input type="checkbox" name="relink" value="1"> Link a different key</label>';
+
+/** Who is asking, where the code goes, and the ways in. Each button names its way, so the server takes exactly the one pressed. */
+export function loginPage(look: Look, p: LoginPage): Response {
+  const hidden = `<input type="hidden" name="id" value="${escape(p.id)}">`;
+  const open = `<form method="post" action="${escape(p.action)}">${hidden}`;
+  const button = (way: string, text: string) => `<button name="way" value="${way}">${icon("log-in")}${escape(text)}</button></form>`;
+  let ways = p.oidcName ? `${open}${p.relink ? RELINK : ""}${button("oidc", `Continue with ${p.oidcName}`)}` : "";
+  if (p.fields.length) {
+    const form = `${open}${inputs(p.fields)}${button("form", "Authorize")}`;
+    ways += p.oidcName ? `<details${p.error ? " open" : ""}><summary>Use an API key or password instead</summary>${form}</details>` : form;
+  }
+  const inner =
+    (p.error ? `<p class="error" role="alert">${escape(p.error)}</p>` : "") +
+    `<p class="consent"><b>${escape(p.clientName)}</b> wants access to your ${escape(look.service)}. ` +
+    `After login you will be sent to <b class="host">${escape(p.redirectHost)}</b>. ` +
+    '<span class="warn">Only continue if you started this.</span></p>' +
+    (p.note ? `<p class="consent">${escape(p.note)}</p>` : "") +
+    ways;
+  return page(look, "Sign in", inner, p.status ?? 200);
+}
+
+/**
+ * A login that can't continue from here. The usual cause is the MCP client interrupting its own flow, so say that it isn't the server's
+ * fault and give the fix. With `interrupted: false` (the sign-in at a provider failed) only `what` is shown, which names the next step.
+ */
+export function deadEnd(look: Look, heading: string, what: string, status: number, interrupted = true): Response {
+  const steps =
+    '<div class="steps"><p><b>Why</b>Your app most likely interrupted its own login, for example by asking you to log in to the app itself ' +
+    "partway through, and then lost track of this one. Nothing is wrong with this server.</p><p><b>Fix</b>Go back to your app and use its " +
+    "Reconnect button, or remove the connector and add it again. Being logged in to the app first avoids the interruption.</p></div>";
+  return page(look, "Login can't continue", `<h2>${escape(heading)}</h2><p class="consent">${escape(what)}</p>${interrupted ? steps : ""}`, status);
+}

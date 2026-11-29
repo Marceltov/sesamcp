@@ -7,6 +7,7 @@
 | `MCP_BASE_URL` | required | Public URL of the server; also the OAuth issuer (`https`, or `http` only for localhost) |
 | `MCP_OAUTH_SECRET` | required | Encrypts the stored logins in `/data`; changing it logs every client out |
 | `SESAMCP_CONFIG` | `/config/sesamcp.yaml` | The config file |
+| `SESAMCP_DATA` | `/data/oauth` | Where the stored logins are kept |
 | `MCP_PORT` | `8081` | Port it listens on inside the container |
 | `MCP_TOOLSETS` | the file's `toolsets` | OpenAPI mode: `all`, a list, or `default,<more>` |
 | `LOG_LEVEL` | `INFO` | Python log level |

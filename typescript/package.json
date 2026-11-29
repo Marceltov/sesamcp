@@ -22,6 +22,10 @@
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
     },
+    "./service": {
+      "types": "./dist/service/index.d.ts",
+      "default": "./dist/service/index.js"
+    },
     "./cli": {
       "types": "./dist/cli.d.ts",
       "default": "./dist/cli.js"
@@ -67,6 +71,11 @@
     "type": "git",
     "url": "git+https://github.com/Marceltov/sesamcp.git",
     "directory": "typescript"
+  },
+  "dependencies": {
+    "jose": "6.2.18",
+    "json-p3": "3.0.3",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@better-auth/api-key": "1.7.23",

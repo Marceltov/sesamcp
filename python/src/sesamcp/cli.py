@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from sesamcp.config import ConfigError, load_config, load_service_config
+from sesamcp.config import FORM_KINDS, ConfigError, load_config, load_service_config
 from sesamcp.login import hash_password
 
 
@@ -31,7 +31,7 @@ def check_command(path: str) -> int:
         print(f"sesamcp: {e}", file=sys.stderr)
         return 1
     mode = "openapi" if service.openapi else "proxy"
-    ways = [k for k in (service.login.form_kind, "oidc" if service.login.oidc else None) if k]
+    ways = [k for k in (*FORM_KINDS, "oidc") if getattr(service.login, k) is not None]
     print(f"{path}: ok ({mode} mode, {service.service_name}, sign-in: {' + '.join(ways)})")
     return 0
 
@@ -54,5 +54,5 @@ def main() -> None:
     import uvicorn
 
     from sesamcp.app import build_service_app
-    app = build_service_app(config, env=dict(os.environ))
+    app = build_service_app(config, Path(os.environ.get("SESAMCP_DATA", "").strip() or "/data/oauth"), env=dict(os.environ))
     uvicorn.run(app, host=os.environ.get("MCP_HOST", "0.0.0.0"), port=config.port, log_level="warning")

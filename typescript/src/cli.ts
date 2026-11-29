@@ -1,25 +1,30 @@
 #!/usr/bin/env node
-// sesamcp's command for whoever runs an app's server. One command so far:
+// sesamcp's command:
 //
+//   sesamcp                 serves the config file's service (docs/configuration.md)
+//   sesamcp check <file>    loads a config the way the service does, with this environment
+//   sesamcp hash            reads a password twice without echo and prints its argon2id hash, for login.users
 //   sesamcp token --prefix MYAPP --token-prefix app_ --email ada@example.org --name "site build" --scope read [--days 365|none]
 //
-// makes an API token for a person on the allowed list (also one who never signed in) in the app's own auth.sqlite, from the app's own
-// settings (<PREFIX>_*, PUBLIC_URL and DATA_DIR in the environment, as the app reads them), and prints it once on stdout; everything
-// else goes to stderr. In a container: docker exec -u <the app's user> <container> node node_modules/sesamcp/dist/cli.js token …
+// The last one is for an app's server built on the library: it makes an API token for a person on the allowed list (also one who never
+// signed in) in the app's own auth.sqlite, from the app's own settings (<PREFIX>_*, PUBLIC_URL and DATA_DIR in the environment, as the
+// app reads them), and prints it once on stdout; everything else goes to stderr. In a container:
+// docker exec -u <the app's user> <container> node node_modules/sesamcp/dist/cli.js token …
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
+import { ConfigError, FORM_KINDS, loadConfig, loadServiceConfig } from "./service/config.js";
+import { hashPassword } from "./service/password.js";
 import { openAuth, signInFromEnv } from "./signin/accounts.js";
 import { tokenForAddress } from "./tokens/address.js";
 
-const USAGE =
+const TOKEN_USAGE =
   "usage: sesamcp token --prefix <ENV PREFIX> --token-prefix <e.g. app_> --email <address> --name <name> --scope read|read+write [--days <1-365>|none] [--file <auth.sqlite>]";
 
-async function main(argv: string[]): Promise<number> {
-  const [command, ...rest] = argv;
-  if (command !== "token") {
-    console.error(USAGE);
-    return 2;
-  }
+const USAGE = "usage: sesamcp [check <config.yaml> | hash | token …]";
+
+async function token(rest: string[]): Promise<number> {
   const { values: a } = parseArgs({
     args: rest,
     options: {
@@ -33,7 +38,7 @@ async function main(argv: string[]): Promise<number> {
     },
   });
   if (!a.prefix || !a["token-prefix"] || !a.email || !a.name || (a.scope !== "read" && a.scope !== "read+write")) {
-    console.error(USAGE);
+    console.error(TOKEN_USAGE);
     return 2;
   }
   const days = a.days === undefined ? undefined : a.days === "none" ? null : Number(a.days);
@@ -55,5 +60,59 @@ async function main(argv: string[]): Promise<number> {
   return 0;
 }
 
+function check(path: string): number {
+  const service = loadServiceConfig(path, process.env);
+  const ways = [...FORM_KINDS, "oidc" as const].filter((k) => service.login[k] !== undefined);
+  console.log(`${path}: ok (${service.openapi ? "openapi" : "proxy"} mode, ${service.service_name}, sign-in: ${ways.join(" + ")})`);
+  return 0;
+}
+
+/** A line from the terminal, without showing it. */
+function secret(prompt: string): Promise<string> {
+  const { stdin, stderr } = process;
+  stderr.write(prompt);
+  const lines = createInterface({ input: stdin, output: stdin.isTTY ? new Writable({ write: (_c, _e, done) => done() }) : undefined, terminal: stdin.isTTY });
+  return new Promise((done) => {
+    lines.once("line", (line) => {
+      lines.close();
+      stderr.write("\n");
+      done(line);
+    });
+    lines.once("close", () => done(""));
+  });
+}
+
+async function hash(): Promise<number> {
+  const password = await secret("Password: ");
+  const problem = !password ? "the password is empty" : (await secret("Again: ")) !== password ? "the passwords differ" : "";
+  if (problem) {
+    console.error(`sesamcp: ${problem}`);
+    return 1;
+  }
+  console.log(await hashPassword(password));
+  return 0;
+}
+
+/** The exit code, or null while the service runs. */
+async function main([command, ...rest]: string[]): Promise<number | null> {
+  try {
+    if (command === undefined) {
+      const { serve } = await import("./service/index.js");
+      await serve(loadConfig(process.env), process.env, (line) => console.error(line));
+      return null;
+    }
+    if (command === "check" && rest.length === 1) return check(rest[0]!);
+    if (command === "hash" && !rest.length) return await hash();
+    if (command === "token") return await token(rest);
+    console.error(USAGE);
+    return 2;
+  } catch (e) {
+    const known = e instanceof ConfigError || (command === undefined && "code" in (e as Error));
+    console.error(known ? `sesamcp: ${(e as Error).message}` : e);
+    return 1;
+  }
+}
+
 // The database stays open in openAuth: leave once the token is out.
-process.exit(await main(process.argv.slice(2)));
+const code = await main(process.argv.slice(2));
+if (code !== null) process.exit(code);

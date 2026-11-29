@@ -22,7 +22,7 @@ At start-up Sesamcp loads the spec (retrying while the app boots, up to `spec.wa
 upstream: http://trilium:8080/mcp
 ```
 
-For an MCP server that already exists but takes only a static token, or no login at all. Sesamcp answers the OAuth side, then streams every request through, with the person's credential in `upstream_headers`; event streams and long calls stay open. `instructions` is added to the server's `initialize` answer. Files written for mcp-login-proxy load unchanged.
+For an MCP server that already exists but takes only a static token, or no login at all. Sesamcp answers the OAuth side, then streams every request through, with the person's credential in `upstream_headers`; event streams and long calls stay open. `instructions` is added to the server's `initialize` answer. 
 
 ```mermaid
 flowchart LR
@@ -34,6 +34,8 @@ flowchart LR
 ```
 
 The token from the client stops at the gate; only `upstream_headers` go on.
+
+The service exists in Python and in TypeScript, and the same file describes it in both. The image is the Python one. The TypeScript one is the `sesamcp` command of the npm package, with the same settings and `SESAMCP_DATA` for its store; [ADR 1](adr/0001-two-languages-one-contract.md) lists where the two differ.
 
 ## Commands
 
@@ -50,4 +52,4 @@ The token from the client stops at the gate; only `upstream_headers` go on.
 | `/mcp` | the MCP server, behind the sign-in |
 | `/health` | no sign-in; in proxy mode with `health` set, it also says whether the upstream answers |
 | `/favicon.ico` | a redirect to `favicon`, so a client shows the app's icon |
-| `/.well-known/…`, `/register`, `/authorize`, `/token`, `/revoke`, `/login` | the OAuth side, found by clients on their own |
+| `/.well-known/…`, `/login`, and the endpoints the metadata names | the OAuth side, found by clients on their own |
