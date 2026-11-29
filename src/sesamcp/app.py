@@ -19,6 +19,7 @@ import httpx2
 import yaml
 from fastmcp.server.auth.middleware import RequireAuthMiddleware
 from mcp.server.auth.routes import build_resource_metadata_url
+from mcp.types import Icon
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -138,7 +139,8 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
                        max_file_bytes=openapi.max_file_bytes, max_upload_bytes=openapi.max_upload_bytes,
                        fetch_hosts=openapi.fetch_hosts, fetch_private=openapi.fetch_private,
                        guides=openapi.guides, annotation_sets=openapi.annotation_sets,
-                       instructions=service.instructions,
+                       instructions=service.instructions, permission_hint=service.permission_hint,
+                       icons=[Icon(src=str(i.src), mime_type=i.mime_type, sizes=i.sizes) for i in service.icons] or None,
                        favicon=str(service.favicon) if service.favicon else None,
                        client=httpx2.AsyncClient(base_url=openapi.api_url, transport=api_transport, timeout=60,
                                                  headers=static_headers))

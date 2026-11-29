@@ -24,9 +24,8 @@ def test_toolsets_default_all_and_extra():
     assert resolve_toolsets((), "") is None  # no default list: every operation
 
 
-def test_select_by_toolset_never_exposed_and_replaced():
-    kept = ops(select_operations(SPEC, toolsets={"pets", "admin", "files"}, never_exposed=("/admin",),
-                                 replaced=("/files/{id}",)))
+def test_select_by_toolset_and_never_exposed():
+    kept = ops(select_operations(SPEC, toolsets={"pets", "admin"}, never_exposed=("/admin",)))
     assert kept == {"listPets", "createPet", "getPet", "updatePet", "deletePet"}
 
 
@@ -48,12 +47,6 @@ def test_select_normalizes_union_bodies():
     spec = select_operations(SPEC, toolsets=None)
     schema = spec["paths"]["/pets"]["post"]["requestBody"]["content"]["application/json"]["schema"]
     assert "allOf" not in schema and "breed" in schema["properties"]
-
-
-def test_custom_normalize_runs_after():
-    seen = []
-    select_operations(SPEC, toolsets={"pets"}, normalize=lambda method, op: seen.append(op["operationId"]) or op)
-    assert "createPet" in seen
 
 
 def test_json_is_preferred_over_other_bodies():

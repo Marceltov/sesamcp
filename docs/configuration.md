@@ -27,6 +27,8 @@ A missing or invalid setting stops the container at startup with a message namin
 | `fields` | required with a form check, none with `oidc` alone | The login form: a list of `{name, label, type, required, autocomplete, hint, icon, link, path, bullets}` (below) |
 | `theme` | none | The upstream's design on the login pages (below) |
 | `favicon` | none | A URL `/favicon.ico` redirects to, e.g. the upstream app's own icon, for clients that show a connector with its domain's favicon |
+| `icons` | none | `openapi` only: `{src, mime_type, sizes}` entries clients may show for the connector |
+| `permission_hint` | none | `openapi` only: where in the app a person widens a permission, named when the app answers 403 |
 | `login` | required | At most one form check (`users`, `upstream`, `exchange`, `verify`; only `verify` and `exchange` go together) and optionally `oidc` (below) |
 | `messages` | none | For `exchange` and `verify`: an error code from the answer → the text shown on the form |
 | `revoke` | none | A request sent when a client revokes its login: `{method, url, headers, json}` |

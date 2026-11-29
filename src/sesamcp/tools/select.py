@@ -1,6 +1,6 @@
 """Which operations become tools, and the schema fixes that make a spec usable as tools."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 
 
 def toolset_of(path: str, prefix: str = "") -> str:
@@ -96,17 +96,16 @@ def is_operation(value) -> bool:
 
 
 def select_operations(spec: dict, *, toolsets: set[str] | None, never_exposed: tuple[str, ...] = (),
-                      replaced: tuple[str, ...] = (), normalize: Callable[[str, dict], dict] | None = None,
                       prefix: str = "") -> dict:
     """The spec trimmed to the operations that become tools.
 
-    Dropped: paths under `never_exposed`; paths in `replaced` (hand-written tools take their place);
+    Dropped: paths under `never_exposed`;
     toolsets not enabled; and PUT wherever the same path has PATCH (a full replace needs every field
     re-sent, the partial update does the same job without accidental resets). What remains has its
-    union bodies flattened, then goes through `normalize`."""
+    union bodies flattened."""
     paths = {}
     for path, item in spec["paths"].items():
-        if path.startswith(tuple(never_exposed)) or path in replaced:
+        if path.startswith(tuple(never_exposed)):
             continue
         if toolsets is not None and toolset_of(path, prefix) not in toolsets:
             continue
@@ -116,8 +115,6 @@ def select_operations(spec: dict, *, toolsets: set[str] | None, never_exposed: t
                 continue
             if is_operation(op):
                 op = normalize_union_body(method, prefer_json(method, op))
-                if normalize:
-                    op = normalize(method, op)
             kept[method] = op
         if any(is_operation(op) for op in kept.values()):
             paths[path] = kept

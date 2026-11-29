@@ -79,10 +79,3 @@ def test_describer_uses_one_list_for_hint_and_note():
 async def test_403_names_where_to_widen():
     with pytest.raises(ToolError, match=r"widen it in Pets \(Settings, API keys\)"):
         await refusal_hook("Pets", "/api", permission_hint="Settings, API keys")(response(403))
-
-
-async def test_a_raw_request_keeps_its_answer():
-    # a hand-written tool or route that returns the app's answer as data opts out
-    from sesamcp.tools.refusal import RAW
-    request = httpx2.Request("GET", "http://app/api/pets", extensions=RAW)
-    await refusal_hook("Pets", "/api")(httpx2.Response(403, json={"message": "no"}, request=request))

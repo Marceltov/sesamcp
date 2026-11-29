@@ -253,6 +253,13 @@ class OpenApi(_Strict):
                 "not_destructive": self.not_destructive, "open_world": self.open_world}
 
 
+class IconRef(_Strict):
+    """An icon clients show for the connector."""
+    src: AnyHttpUrl
+    mime_type: str | None = None
+    sizes: list[str] | None = None
+
+
 class ServiceConfig(_Strict):
     service_name: str
     upstream: str | None = None  # an MCP server to stand in front of
@@ -261,6 +268,8 @@ class ServiceConfig(_Strict):
     fields: list[FormField] = []  # the login form; none with login.oidc
     theme: Theme | None = None
     favicon: AnyHttpUrl | None = None  # /favicon.ico redirects here, e.g. the upstream app's own icon
+    icons: list[IconRef] = []  # openapi only: what clients show for the connector
+    permission_hint: str | None = None  # openapi only: where in the app a permission is widened
     login: Login
     messages: dict[str, str] = {}
     revoke: HttpRequest | None = None
@@ -273,6 +282,8 @@ class ServiceConfig(_Strict):
     def _one_target(self):
         if (self.upstream is None) == (self.openapi is None):
             raise ValueError("the config needs exactly one of upstream or openapi")
+        if self.upstream is not None and (self.icons or self.permission_hint):
+            raise ValueError("icons and permission_hint need openapi: a proxied server answers for itself")
         return self
 
 

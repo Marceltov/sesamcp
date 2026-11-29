@@ -43,20 +43,15 @@ DEFAULT_HOST, DEFAULT_PORT, DEFAULT_PATH = "0.0.0.0", 8081, "/mcp"
 def build_server(*, name: str, service_name: str, spec: dict, headers_for: Callable[[dict], dict[str, str]],
                  toolsets: set[str] | None, api_url: str | None = None, auth: LoginOAuthProvider | None = None,
                  static_variable: str | None = None, never_exposed: tuple[str, ...] = (),
-                 replaced: tuple[str, ...] = (), normalize: Callable[[str, dict], dict] | None = None,
                  toolset_prefix: str = "", guides: Mapping[str, str] = {},
                  annotation_sets: Mapping[str, Collection[str]] = {}, instructions: str | None = None,
                  icons: list[Icon] | None = None, favicon: str | None = None,
-                 extra: Callable[[FastMCP, httpx2.AsyncClient], None] | None = None,
                  client: httpx2.AsyncClient | None = None, timeout: float = 60,
                  permission_hint: str | None = None, max_file_bytes: int = MAX_FILE_BYTES,
                  max_upload_bytes: int = MAX_UPLOAD_BYTES, fetch_hosts: Collection[str] = (),
-                 fetch_private: bool = False, fetch_transport: httpx2.AsyncBaseTransport | None = None,
-                 describe: Callable | None = None) -> FastMCP:
+                 fetch_private: bool = False, fetch_transport: httpx2.AsyncBaseTransport | None = None) -> FastMCP:
     """One tool per selected operation (see tools.select), described by tools.describe; every call carries
-    `headers_for(grant)` and nothing the client sent. `extra(mcp, client)` adds hand-written tools (a
-    download, an upload) for the paths in `replaced`. `describe(route, component)` replaces the standard
-    describer (tools.describe) for a server with its own description rules."""
+    `headers_for(grant)` and nothing the client sent."""
     if client is None:
         if not api_url:
             raise ValueError("build_server needs api_url or client")
@@ -66,7 +61,7 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
     client.event_hooks = {**client.event_hooks,
                           "response": [*client.event_hooks["response"], refusal_hook(service_name, prefix, permission_hint),
                                        file_hook(max_file_bytes)]}
-    describe = describe or describer(guides, **annotation_sets)
+    describe = describer(guides, **annotation_sets)
 
     uploads: dict = {}
     fetcher = Fetcher(fetch_hosts, max_upload_bytes, fetch_private, fetch_transport) if fetch_hosts else None
@@ -80,16 +75,14 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
             answer_files(tool)
 
     mcp = FastMCP.from_openapi(
-        openapi_spec=select_operations(spec, toolsets=toolsets, never_exposed=never_exposed, replaced=replaced,
-                                       normalize=normalize, prefix=toolset_prefix),
+        openapi_spec=select_operations(spec, toolsets=toolsets, never_exposed=never_exposed,
+                                       prefix=toolset_prefix),
         client=client, name=name, instructions=instructions, icons=icons, auth=auth,
         # APIs don't always match their own spec: return the real answer instead of rejecting it.
         validate_output=False,
         # The client's headers carry the MCP login, never meant for the app.
         forward_client_headers=False,
         mcp_component_fn=component)
-    if extra:
-        extra(mcp, client)
     if uploads:
         register_upload_route(mcp, uploads, client.auth, client, max_upload_bytes)
     register_routes(mcp, favicon)

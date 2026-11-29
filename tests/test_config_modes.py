@@ -197,3 +197,37 @@ async def test_max_file_bytes_reaches_the_tools(tmp_path):
         lambda r: httpx2.Response(200, content=b"%PDF-1.7", headers={"content-type": "application/pdf"})))
     async with testing.client(app, "Bearer raw") as client:
         assert (await client.call_tool("listPets", {}, raise_on_error=False)).is_error
+
+
+def test_icons_and_permission_hint(tmp_path):
+    text = OPENAPI + "icons: [{src: 'https://app.example/logo.svg', mime_type: image/svg+xml, sizes: [any]}]\n"
+    service = load(tmp_path, text + "permission_hint: Settings, API keys\n")
+    assert str(service.icons[0].src) == "https://app.example/logo.svg"
+    with pytest.raises(ConfigError, match="icons"):
+        load(tmp_path, text.replace("image/svg+xml", "image/svg+xml, nope: 1"))
+    with pytest.raises(ConfigError, match="src"):
+        load(tmp_path, OPENAPI + "icons: [{src: 'javascript:alert(1)'}]\n")
+
+
+@pytest.mark.parametrize("key", ["icons: [{src: 'https://a.example/l.svg'}]", "permission_hint: x"])
+def test_icons_and_hint_are_for_openapi_mode(tmp_path, key):
+    proxy = "service_name: A\nupstream: http://a/mcp\nlogin: {upstream: {}}\nfields: [{name: k, label: K}]\n"
+    load(tmp_path, proxy)
+    with pytest.raises(ConfigError, match="openapi"):
+        load(tmp_path, proxy + key + "\n")
+
+
+async def test_the_client_sees_the_icons_and_a_403_names_the_place(tmp_path):
+    import httpx2
+    from sesamcp import testing
+    extra = "icons: [{src: 'https://app.example/logo.svg', mime_type: image/svg+xml}]\npermission_hint: Settings here\n"
+    app = openapi_app(tmp_path, extra, httpx2.MockTransport(lambda r: httpx2.Response(403, json={})))
+    from starlette.testclient import TestClient
+    with TestClient(app, base_url="https://mcp.example") as http:
+        r = http.post("/mcp", headers={"Accept": "application/json, text/event-stream", "Authorization": "Bearer raw"},
+                      json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                          "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}})
+    assert "https://app.example/logo.svg" in r.text
+    app = openapi_app(tmp_path, extra, httpx2.MockTransport(lambda r: httpx2.Response(403, json={})))
+    async with testing.client(app, "Bearer raw") as client:
+        assert "Settings here" in str(await client.call_tool("listPets", {}, raise_on_error=False))

@@ -29,13 +29,13 @@ serve(mcp, resolve_auth_mode(os.environ))
 | Part | Where | Does |
 |---|---|---|
 | `resolve_spec` | `sesamcp.tools.spec` | a URL, a file, or the app's version filled into a release URL, with a bundled fallback |
-| `select_operations` | `sesamcp.tools.select` | toolsets, `never_exposed`, `replaced` (your own tools take the path), PUT dropped where PATCH exists, union bodies flattened |
+| `select_operations` | `sesamcp.tools.select` | toolsets, `never_exposed`, PUT dropped where PATCH exists, union bodies flattened |
 | `describer` | `sesamcp.tools.describe` | `GET /path` first, your guide or the spec's text, read-only/destructive/idempotent hints, no output schema |
 | `refusal_hook` | `sesamcp.tools.refusal` | the app's 401 as "sign in again", its 403 as "your login lacks this permission" |
 | `GrantAuth` | `sesamcp.tools.auth` | every call carries `headers_for(grant)`; the client's own headers never reach the app |
 | `build_error_server` | `sesamcp.server` | a stand-in that explains a failed start over a live connection |
 
-`extra=lambda mcp, client: ...` adds hand-written tools that share the same client, and so the same credential.
+A hand-written tool next to the generated ones is added to the server `build_server` returns. Pass your own `client=` to share it, and so the same credential.
 
 ## The sign-in
 

@@ -147,12 +147,10 @@ def test_validate_base_url():
         validate_base_url("http://mcp.example")
 
 
-def test_describe_override(api):
-    def describe(route, component):
-        component.description = f"custom {component.name}"
-    with TestClient(build_http_app(make(api, describe=describe), "token", json_response=True, stateless_http=True),
-                    base_url=BASE) as http:
-        assert tools(http, "k1")["listPets"]["description"] == "custom listPets"
+@pytest.mark.parametrize("name", ["describe", "extra", "replaced", "normalize"])
+def test_there_is_no_way_around_the_config(api, name):
+    with pytest.raises(TypeError, match=name):
+        make(api, **{name: None})
 
 
 def test_only_bearer_is_stripped():
