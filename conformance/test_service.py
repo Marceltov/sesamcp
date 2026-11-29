@@ -1,8 +1,10 @@
 """The service: what a config file promises, in both modes, whatever language runs it."""
 
 import base64
+import contextlib
 import copy
 import json
+import sqlite3
 import time
 
 import httpx
@@ -182,6 +184,17 @@ def test_the_access_token_revokes_the_connection_too(pets, backend):
     assert len(backend.to("/api/keys/7")) == 1
 
 
+def test_a_token_stands_on_its_connection(pets, request):
+    """Not only on the stored login. Seen from inside, as revoking over HTTP ends both."""
+    if request.config.getoption("--target") != "typescript":
+        return
+    t = pets.connect(api_key="key-ada")
+    assert pets.rpc("tools/list", token=t.access).status_code == 200
+    with contextlib.closing(sqlite3.connect(pets.log.parent / "data" / "auth.sqlite")) as db, db:
+        assert db.execute('delete from "oauthConsent" where clientId = ?', [t.client_id]).rowcount == 1
+    assert pets.rpc("tools/list", token=t.access).status_code == 401
+
+
 def test_another_client_cannot_revoke(pets, backend):
     t = pets.connect(email="ada", password="pw")
     other = pets.new_client()
@@ -301,6 +314,17 @@ def test_the_provider_says_who_it_is(alone, backend):
     assert backend.to("/mcp")[-1]["headers"]["x-user"] == "ada"
     backend.person = {"sub": "sub-eve", "preferred_username": "eve", "groups": []}
     assert alone.connect("oidc")
+
+
+def test_a_round_at_the_provider_is_used_once(alone):
+    browser, page, _, _ = alone.open()
+    r = alone.post(browser, page, "oidc")
+    while not r.headers["location"].startswith(f"{alone.base}/login/callback"):
+        r = browser.get(httpx.URL(r.url).join(r.headers["location"]))
+    back = httpx.URL(r.headers["location"])
+    assert browser.get(back.copy_remove_param("code").copy_add_param("error", "access_denied")).status_code == 400
+    again = browser.get(back)
+    assert again.status_code == 400 and "location" not in again.headers
 
 
 @pytest.mark.parametrize("person, says", [
