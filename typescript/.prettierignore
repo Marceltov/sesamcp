@@ -2,3 +2,4 @@
 docs/**/*.md
 site/
 package-lock.json
+dist/

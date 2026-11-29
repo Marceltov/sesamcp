@@ -10,6 +10,7 @@ export {
   safeNext,
   signInFromEnv,
   signInMethods,
+  signInSettingsOf,
   type Auth,
   type OpenAuthOptions,
   type Provider,
