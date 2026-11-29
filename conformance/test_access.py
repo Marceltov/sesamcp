@@ -102,3 +102,15 @@ def test_a_code_not_yet_traded_dies_with_its_connection(server, ada):
         server.call(ada.access, "revoke_connection", id=mine["id"])
         r = server.trade(client_id, verifier, back["code"])
         assert r.status_code in (400, 401) or server.rpc("tools/list", token=r.json()["access_token"]).status_code == 401
+
+
+def test_connecting_again_revives_no_old_token(server, ada):
+    import time
+    old = server.tokens()
+    mine = next(c for c in connections(server, ada) if c["client_id"] == old.client_id)
+    server.call(ada.access, "revoke_connection", id=mine["id"])
+    time.sleep(1.1)  # a token says when it was issued in whole seconds
+    new = server.tokens(client_id=old.client_id)
+    assert server.rpc("tools/list", token=new.access).status_code == 200
+    assert server.rpc("tools/list", token=old.access).status_code == 401
+    assert server.refresh(old).status_code in (400, 401)

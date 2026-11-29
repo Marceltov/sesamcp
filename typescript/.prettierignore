@@ -1,0 +1,4 @@
+# MkDocs Markdown: Python-Markdown needs nested lists and admonition bodies indented by four spaces, which Prettier rewrites.
+docs/**/*.md
+site/
+package-lock.json

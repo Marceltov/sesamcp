@@ -51,7 +51,8 @@ class TypescriptTarget:
         signed = browser.post(f"{base}/api/auth/sign-in/email-otp", headers={"origin": base},
                               json={"email": person, "otp": mail.read_text(), "oauth_query": query})
         consent = httpx.URL(base).join(signed.json()["url"])
-        assert consent.path == "/consent", consent
+        if consent.path != "/consent":
+            return str(consent)  # this person allowed this client before
         agreed = browser.post(f"{base}/api/auth/oauth2/consent", headers={"origin": base},
                               json={"accept": True, "oauth_query": consent.query.decode()})
         return agreed.json()["url"]

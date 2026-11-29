@@ -1,0 +1,90 @@
+{
+  "name": "sesamcp",
+  "version": "0.2.0",
+  "description": "Per-person sign-in for MCP servers: Better Auth as the OAuth server, API tokens, the MCP endpoint and tools with guidance, for any fetch-style server.",
+  "license": "AGPL-3.0-only",
+  "author": "Marcel Bruckner",
+  "type": "module",
+  "exports": {
+    "./signin": {
+      "types": "./dist/signin/index.d.ts",
+      "default": "./dist/signin/index.js"
+    },
+    "./tokens": {
+      "types": "./dist/tokens/index.d.ts",
+      "default": "./dist/tokens/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp/index.d.ts",
+      "default": "./dist/mcp/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    }
+  },
+  "bin": {
+    "sesamcp": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@better-auth/api-key": "1.7.21",
+    "@better-auth/cimd": "1.7.21",
+    "@better-auth/core": "1.7.21",
+    "@better-auth/mcp": "1.7.21",
+    "@better-auth/oauth-provider": "1.7.21",
+    "@better-auth/passkey": "1.7.21",
+    "@modelcontextprotocol/server": "2.4.0",
+    "better-auth": "1.7.21",
+    "better-sqlite3": "13.0.3",
+    "kysely": "0.29.8",
+    "nodemailer": "10.5.0",
+    "zod": "4.6.7"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Marceltov/sesamcp.git",
+    "directory": "typescript"
+  },
+  "devDependencies": {
+    "@better-auth/api-key": "1.7.21",
+    "@better-auth/cimd": "1.7.21",
+    "@better-auth/core": "1.7.21",
+    "@better-auth/mcp": "1.7.21",
+    "@better-auth/oauth-provider": "1.7.21",
+    "@better-auth/passkey": "1.7.21",
+    "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.6",
+    "@types/nodemailer": "^8.0.2",
+    "better-auth": "1.7.21",
+    "better-sqlite3": "13.0.3",
+    "eslint": "^10.15.0",
+    "eslint-config-prettier": "^10.1.8",
+    "kysely": "0.29.8",
+    "nodemailer": "10.5.0",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^5.1.1",
+    "zod": "4.6.7"
+  },
+  "allowScripts": {
+    "better-sqlite3": false
+  },
+  "homepage": "https://sesamcp.marceltov.de/"
+}

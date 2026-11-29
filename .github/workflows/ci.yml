@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 jobs:
   python:
     defaults:
@@ -28,11 +29,30 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        target: [python]
+        target: [python, typescript]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
         working-directory: python
+      - uses: actions/setup-node@v4
+        if: matrix.target == 'typescript'
+        with:
+          node-version: 26
+      - run: npm ci && npm run build
+        if: matrix.target == 'typescript'
+        working-directory: typescript
       - run: uv run pytest -q --target ${{ matrix.target }}
         working-directory: conformance
+  typescript:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npm run format:check && npm run lint && npm run typecheck && npm test

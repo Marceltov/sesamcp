@@ -97,8 +97,13 @@ def test_refresh_rotates(server):
     assert new.status_code == 200
     assert new.json()["refresh_token"] != t.refresh and new.json()["access_token"] != t.access
     assert server.rpc("tools/list", token=new.json()["access_token"]).status_code == 200
+    # A client whose answer got lost may ask again for a moment and gets the same successor (ADR 0001); never a second one.
     again = server.refresh(t)
-    assert again.status_code in (400, 401) and again.json()["error"] == "invalid_grant"
+    if again.status_code == 200:
+        assert again.json()["refresh_token"] == new.json()["refresh_token"]
+    else:
+        assert again.status_code in (400, 401) and again.json()["error"] == "invalid_grant"
+    assert server.refresh(t, client_id=server.new_client()).status_code in (400, 401)
 
 
 def test_a_refresh_token_belongs_to_its_client(server):

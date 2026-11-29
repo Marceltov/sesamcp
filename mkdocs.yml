@@ -8,6 +8,7 @@ copyright: Copyright &copy; 2026 Marcel Bruckner. <a href="https://github.com/Ma
 
 exclude_docs: |
   examples/
+  adr/
 
 nav:
   - Home: index.md
