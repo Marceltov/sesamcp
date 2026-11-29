@@ -119,3 +119,22 @@ def select_operations(spec: dict, *, toolsets: set[str] | None, never_exposed: t
         if any(is_operation(op) for op in kept.values()):
             paths[path] = kept
     return {**spec, "paths": paths}
+
+
+def without_headers(spec: dict, names: Collection[str]) -> dict:
+    """The spec without the header parameters `names`: this server sends them, so they are nothing a model
+    fills in."""
+    names = {n.lower() for n in names}
+    shared = (spec.get("components") or {}).get("parameters") or {}
+
+    def keep(param: dict) -> bool:
+        param = shared.get(str(param["$ref"]).rsplit("/", 1)[-1], param) if "$ref" in param else param
+        return param.get("in") != "header" or str(param.get("name", "")).lower() not in names
+
+    def trimmed(node):
+        if isinstance(node, dict) and isinstance(node.get("parameters"), list):
+            node = {**node, "parameters": [p for p in node["parameters"] if keep(p)]}
+        return node
+    paths = {path: {k: trimmed(v) for k, v in trimmed(item).items()} for path, item in spec["paths"].items()
+             if isinstance(item, dict)}
+    return {**spec, "paths": paths}

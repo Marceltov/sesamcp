@@ -380,3 +380,26 @@ fields: [{name: k, label: K}]
         transport=httpx.MockTransport(lambda r: (seen.append(j.loads(r.content)), httpx.Response(200, json={"t": "x"}))[1])))
     await hooks.check_login({"k": "x"}, LoginClient(client_id="c", client_name="n" * 500, redirect_uri="https://a/cb"))
     assert seen[0]["name"] == "n" * 64
+
+
+async def test_headers_sesamcp_sends_are_no_parameters_of_a_tool(tmp_path):
+    import httpx2
+    import json as j
+    from sesamcp import testing
+    spec = j.loads((CONFIGS.parent / "specs" / "petstore.json").read_text())
+    spec.setdefault("components", {})["parameters"] = {"Who": {"name": "x-api-TOKEN", "in": "header", "required": True, "schema": {"type": "string"}}}
+    spec["paths"]["/pets"]["get"]["parameters"] = [
+        *spec["paths"]["/pets"]["get"].get("parameters", []), {"$ref": "#/components/parameters/Who"},
+        {"name": "X-Static", "in": "header", "schema": {"type": "string"}},
+        {"name": "Authorization", "in": "header", "schema": {"type": "string"}},
+        {"name": "X-Other", "in": "header", "schema": {"type": "string"}},
+        {"name": "x-static", "in": "query", "schema": {"type": "string"}}]
+    spec["paths"]["/pets"]["parameters"] = [{"$ref": "#/components/parameters/Who"}]
+    (tmp_path / "s.json").write_text(j.dumps(spec))
+    import re as _re
+    text = _re.sub(r"(?m)^  spec:.*$", "  spec: {file: s.json}", OPENAPI).replace("{Authorization: 'Bearer {api_key}'}\nopenapi", "{X-Api-Token: '{api_key}'}\nopenapi")
+    app = openapi_app(tmp_path, "  headers: {X-Static: a}\n", httpx2.MockTransport(lambda r: httpx2.Response(200, json=[])), text)
+    async with testing.client(app, "Bearer raw") as client:
+        tool = {t.name: t for t in await client.list_tools()}["listPets"]
+    names = set(tool.input_schema["properties"])
+    assert "X-Other" in names and "x-static" in names and not names & {"x-api-TOKEN", "X-Static", "Authorization"}

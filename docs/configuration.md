@@ -80,7 +80,7 @@ theme:
 | `guides` | none | `operationId` → a description that replaces the spec's |
 | `read_only`, `destructive`, `not_destructive`, `open_world` | none | Operation IDs whose hint differs from the HTTP method's. Every DELETE is destructive and says it cannot be undone, unless it is in `not_destructive` |
 | `overlays` | none | Spec patches as [OpenAPI Overlay 1.0](https://spec.openapis.org/overlay/v1.0.0.html) files, relative to the config file, applied in order |
-| `headers` | none | Sent with every call. `{spec.info.version}` is a value of the spec; `{value, match}` takes only the part of it the pattern's group captures; a header that carries the credential is refused |
+| `headers` | none | Sent with every call. A header parameter of the spec that `headers` or `upstream_headers` sends is no parameter of the tools. `{spec.info.version}` is a value of the spec; `{value, match}` takes only the part of it the pattern's group captures; a header that carries the credential is refused |
 | `max_file_bytes` | 10 MiB | The largest file a tool returns ([files](#files)) |
 | `max_upload_bytes` | 50 MiB | The largest file a tool or the upload route takes |
 | `fetch_hosts` | none | A list, or one comma-separated text (`${FETCH_HOSTS:-}`). Hosts an upload's `url` may name; without them there is no `url` |

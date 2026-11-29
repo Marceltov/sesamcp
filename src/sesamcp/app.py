@@ -34,7 +34,7 @@ from sesamcp.proxy.forward import Forwarder
 from sesamcp.server import allowed_hosts, build_error_server, build_http_app, build_server
 from sesamcp.signin import BearerPrefixMiddleware
 from sesamcp.tools.overlay import OverlayError, apply_overlay
-from sesamcp.tools.select import is_operation, resolve_toolsets
+from sesamcp.tools.select import is_operation, resolve_toolsets, without_headers
 from sesamcp.tools.spec import SpecSource, resolve_spec
 
 MCP_PATH = "/mcp"
@@ -136,6 +136,7 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
             spec = patched(spec, overlay)
         static_headers = {k: spec_values(v, spec) for k, v in openapi.headers.items()}
         check_names(spec, openapi.annotation_sets, ours=bool(openapi.spec.file))
+        spec = without_headers(spec, {*service.upstream_headers, *static_headers, "Authorization"})
     except Exception as e:  # noqa: BLE001 — every cause is shown by the error server
         print(f"sesamcp: {e}", file=sys.stderr)
         return build_http_app(build_error_server(name, e), "token", **http_app_args)
