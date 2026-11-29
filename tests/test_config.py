@@ -23,7 +23,7 @@ def env(tmp_path):
     def make(yaml: str, **extra) -> dict:
         path = tmp_path / "proxy.yaml"
         path.write_text(textwrap.dedent(yaml))
-        return {"MCP_PROXY_CONFIG": str(path), "MCP_BASE_URL": "https://proxy.example/", "MCP_OAUTH_SECRET": "s",
+        return {"SESAMCP_CONFIG": str(path), "MCP_BASE_URL": "https://proxy.example/", "MCP_OAUTH_SECRET": "s",
                 "USERS": f"marcel:{HASH}", **extra}
     return make
 
@@ -31,15 +31,26 @@ def env(tmp_path):
 def test_minimal_users_config_loads(env):
     config = load_config(env(USERS))
     assert isinstance(config, Config)
-    assert config.proxy.login.kind == "users"
-    assert config.proxy.token_prefix == "mlpx_"
-    assert config.proxy.store_salt == "mcp-login-proxy-oauth"
+    assert config.service.login.kind == "users"
     assert config.base_url == "https://proxy.example"
     assert config.port == 8081
 
 
+def test_mcp_proxy_config_is_ignored(env, monkeypatch):
+    e = env(USERS)
+    e["MCP_PROXY_CONFIG"] = e.pop("SESAMCP_CONFIG")
+    with pytest.raises(ConfigError, match="/config/sesamcp.yaml"):
+        load_config(e)
+
+
+@pytest.mark.parametrize("key", ["token_prefix", "store_salt"])
+def test_prefix_and_salt_are_not_settings(env, key):
+    with pytest.raises(ConfigError, match=key):
+        load_config(env(USERS + f"{key}: x\n"))
+
+
 def test_env_reference_is_substituted(env):
-    assert load_config(env(USERS)).proxy.login.users == f"marcel:{HASH}"
+    assert load_config(env(USERS)).service.login.users == f"marcel:{HASH}"
 
 
 def test_unset_env_reference_is_an_error(env):
@@ -77,7 +88,7 @@ def test_unknown_placeholder_is_an_error(env):
 def test_users_mode_can_reference_only_the_user(env):
     with pytest.raises(ConfigError, match="password"):
         load_config(env(USERS + 'upstream_headers: {X-Pass: "{password}"}\n'))
-    assert load_config(env(USERS + 'upstream_headers: {X-User: "{user}"}\n')).proxy.upstream_headers
+    assert load_config(env(USERS + 'upstream_headers: {X-User: "{user}"}\n')).service.upstream_headers
 
 
 def test_known_placeholders_are_accepted(env):
@@ -85,7 +96,7 @@ def test_known_placeholders_are_accepted(env):
         vars: {basic: {base64: "{user}:{password}"}}
         upstream_headers: {Authorization: "Basic {basic}"}
         """)
-    assert load_config(env(yaml)).proxy.upstream_headers == {"Authorization": "Basic {basic}"}
+    assert load_config(env(yaml)).service.upstream_headers == {"Authorization": "Basic {basic}"}
 
 
 def test_users_must_be_argon2id(env):
@@ -111,7 +122,7 @@ def test_missing_required_names_it(env, name):
 
 def test_missing_config_file_names_it(env, tmp_path):
     with pytest.raises(ConfigError, match="nothere.yaml"):
-        load_config({**env(USERS), "MCP_PROXY_CONFIG": str(tmp_path / "nothere.yaml")})
+        load_config({**env(USERS), "SESAMCP_CONFIG": str(tmp_path / "nothere.yaml")})
 
 
 def test_base_url_must_be_valid_issuer(env):
@@ -149,7 +160,7 @@ def test_theme_and_field_extras_load(env, tmp_path):
     yaml = TOKEN_FORM.replace("LINK", "https://mail.example.org/") + (
         f"theme: {{light: {{accent: '#5340d6'}}, dark: {{accent: '#9b82ff'}}, logo: {logo}, logo_ratio: 1, "
         "logo_tint: false, logo_name: true}\n")
-    proxy = load_config(env(yaml)).proxy
+    proxy = load_config(env(yaml)).service
     theme = proxy.theme.page_theme
     assert theme.light == {"accent": "#5340d6"} and theme.logo.startswith("data:image/svg+xml;base64,")
     assert not theme.logo_tint and theme.logo_name

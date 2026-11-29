@@ -15,13 +15,13 @@ from starlette.testclient import TestClient
 from tests.examples import openbb, opencloud
 from tests.examples import trilium as trilium_example
 from sesamcp import cli as app_module
-from sesamcp.app import build_app
+from sesamcp.app import build_proxy_app
 from sesamcp.config import Config
 from tests.test_app import BASE, REDIRECT, mcp, start_login
 
 
 def client_for(proxy, tmp_path):
-    app = build_app(Config(service=proxy, base_url=BASE, oauth_secret="s"), store_dir=tmp_path / "oauth",
+    app = build_proxy_app(Config(service=proxy, base_url=BASE, oauth_secret="s"), store_dir=tmp_path / "oauth",
                     failed_login_delay=0)
     return TestClient(app, base_url=BASE)
 
@@ -70,7 +70,7 @@ def test_wrong_password_is_refused_on_the_form(openbb_client):
 
 def test_raw_token_is_401(openbb_client):
     assert mcp(openbb_client, "some-raw-token").status_code == 401
-    assert mcp(openbb_client, "Bearer mlpx_made-up").status_code == 401
+    assert mcp(openbb_client, "Bearer sesamcp_made-up").status_code == 401
 
 
 def test_opencloud_login_checks_upstream_and_forwards_basic(trilium, tmp_path):
@@ -83,27 +83,13 @@ def test_opencloud_login_checks_upstream_and_forwards_basic(trilium, tmp_path):
         assert echoed["headers"]["authorization"] == "Basic YWxpY2U6dDBr"
 
 
-def test_token_from_old_store_still_works(trilium, tmp_path):
-    """A login made through trilium-mcp-proxy 0.1.3 (its salt, prefix and grant) works after the move."""
-    url, _ = trilium
-
-    async def old_check(form):
-        return {"etapi_token": "etapi-from-old"}
-    old = LoginOAuthProvider(base_url=BASE, store=build_store(tmp_path / "oauth", secret="s",
-                                                               salt="trilium-mcp-proxy-oauth"),
-                             service_name="Trilium Notes",
-                             fields=[LoginField("password", "Trilium password", type="password", required=True)],
-                             check_login=old_check, token_prefix="tmpx_", failed_login_delay=0)
-    with TestClient(Starlette(routes=old.get_routes(mcp_path="/mcp")), base_url=BASE) as c:
-        tokens = tokens_from(c, form_login(c, password="pw"))
-    assert tokens["access_token"].startswith("tmpx_")
-    with client_for(trilium_example(url), tmp_path) as c:
-        echoed = mcp(c, f"Bearer {tokens['access_token']}").json()
-    assert echoed["headers"]["authorization"] == "etapi-from-old"
+def test_tokens_start_with_sesamcp(trilium, tmp_path):
+    with client_for(trilium_example(trilium[0]), tmp_path) as c:
+        assert tokens_from(c, form_login(c, password="pw"))["access_token"].startswith("sesamcp_")
 
 
 def test_hash_command_prints_a_verifiable_hash(monkeypatch, capsys):
-    monkeypatch.setattr("sys.argv", ["mcp-login-proxy", "hash"])
+    monkeypatch.setattr("sys.argv", ["sesamcp", "hash"])
     monkeypatch.setattr("getpass.getpass", lambda prompt="": "s3cret")
     with pytest.raises(SystemExit) as exit_:
         app_module.main()
@@ -114,7 +100,7 @@ def test_hash_command_prints_a_verifiable_hash(monkeypatch, capsys):
 
 def test_hash_command_refuses_mismatch(monkeypatch):
     answers = iter(["one", "two"])
-    monkeypatch.setattr("sys.argv", ["mcp-login-proxy", "hash"])
+    monkeypatch.setattr("sys.argv", ["sesamcp", "hash"])
     monkeypatch.setattr("getpass.getpass", lambda prompt="": next(answers))
     with pytest.raises(SystemExit) as exit_:
         app_module.main()

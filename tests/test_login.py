@@ -4,7 +4,7 @@ from sesamcp.signin import LoginRejected
 
 import sesamcp.login as login
 from tests.examples import openbb, opencloud, trilium
-from sesamcp.login import WRONG_USER_OR_PASSWORD, build_hooks, grant_variables, upstream_headers
+from sesamcp.login import WRONG_USER_OR_PASSWORD, build_hooks, grant_variables, headers_for
 
 BASIC_ALICE = "Basic YWxpY2U6dDBr"  # alice:t0k
 
@@ -123,10 +123,10 @@ async def test_static_token_strips_bearer():
 
 
 def test_upstream_headers_rendered_from_grant():
-    assert upstream_headers(opencloud("http://oc"), {"user": "alice", "token": "t0k"}) == [
+    assert headers_for(opencloud("http://oc"), {"user": "alice", "token": "t0k"}) == [
         (b"authorization", BASIC_ALICE.encode())]
-    assert upstream_headers(openbb("http://up"), {"user": "marcel"}) == []
-    assert upstream_headers(trilium_config("http://t"), {"etapi_token": "e"}) == [(b"authorization", b"e")]
+    assert headers_for(openbb("http://up"), {"user": "marcel"}) == []
+    assert headers_for(trilium_config("http://t"), {"etapi_token": "e"}) == [(b"authorization", b"e")]
 
 
 def test_grant_keeps_only_what_is_used():

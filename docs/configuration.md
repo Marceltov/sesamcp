@@ -6,7 +6,7 @@
 |---|---|---|
 | `MCP_BASE_URL` | required | Public URL of the server; also the OAuth issuer (`https`, or `http` only for localhost) |
 | `MCP_OAUTH_SECRET` | required | Encrypts the stored logins in `/data`; changing it logs every client out |
-| `SESAMCP_CONFIG` | `/config/proxy.yaml` | The config file (`MCP_PROXY_CONFIG` is read too) |
+| `SESAMCP_CONFIG` | `/config/sesamcp.yaml` | The config file |
 | `MCP_PORT` | `8081` | Port it listens on inside the container |
 | `MCP_TOOLSETS` | the file's `toolsets` | OpenAPI mode: `all`, a list, or `default,<more>` |
 | `LOG_LEVEL` | `INFO` | Python log level |
@@ -34,8 +34,6 @@ A missing or invalid setting stops the container at startup with a message namin
 | `vars` | none | Derived variables: `{name: {base64: "<template>"}}` |
 | `upstream_headers` | none | Headers added to each request to the app, e.g. `{Authorization: "Basic {basic}"}`. The client's own `Authorization` is never forwarded. With two ways in, they may use only what both give |
 | `health` | none | A URL `/health` checks; without it `/health` only says Sesamcp runs |
-| `token_prefix` | `mlpx_` | Prefix of the OAuth tokens (mcp-login-proxy's default, so its logins stay valid) |
-| `store_salt` | `mcp-login-proxy-oauth` | Salt for the store's encryption key |
 
 Text fields are trimmed before they're used; password fields are passed exactly as typed.
 
@@ -160,7 +158,3 @@ Mount a volume at `/data`. It holds the OAuth store (registered clients, tokens 
 | `/favicon.ico` | A redirect to `favicon`; 404 without it |
 | `/health` | `{"status": "ok"}`, plus `"upstream": "ok" \| "unreachable"` with `health` set; no login needed |
 | `/.well-known/…`, `/authorize`, `/token`, `/register`, `/revoke` and the login page | The OAuth endpoints MCP clients find and use on their own |
-
-## Moving from mcp-login-proxy
-
-Change the image to `ghcr.io/marceltov/sesamcp` and keep everything else: the config file, `MCP_PROXY_CONFIG`, `MCP_BASE_URL`, `MCP_OAUTH_SECRET` and the `/data` volume. The defaults of `token_prefix` and `store_salt` are mcp-login-proxy's, so every existing login keeps working.

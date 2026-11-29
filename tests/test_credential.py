@@ -11,7 +11,7 @@ from starlette.testclient import TestClient
 
 from tests.examples import example
 from tests.fake_oidc import CLIENT_ID, CLIENT_SECRET, ISSUER, FakeProvider
-from sesamcp.app import build_app, build_provider
+from sesamcp.app import build_proxy_app, build_provider
 from sesamcp.config import Config, ConfigError, load_config
 from sesamcp.login import build_hooks, grant_variables
 from tests.test_app import BASE, REDIRECT, mcp, start_login
@@ -89,7 +89,7 @@ def test_the_provider_is_asked_for_the_access_token(tmp_path):
 def load(tmp_path, yaml):
     path = tmp_path / "proxy.yaml"
     path.write_text(textwrap.dedent(yaml))
-    return load_config({"MCP_PROXY_CONFIG": str(path), "MCP_BASE_URL": BASE, "MCP_OAUTH_SECRET": "s", **ENV})
+    return load_config({"SESAMCP_CONFIG": str(path), "MCP_BASE_URL": BASE, "MCP_OAUTH_SECRET": "s", **ENV})
 
 
 def test_the_request_may_use_only_the_access_token_and_user(tmp_path):
@@ -106,7 +106,7 @@ def test_the_request_may_use_only_the_access_token_and_user(tmp_path):
     """
     with pytest.raises(ConfigError, match=r"login.oidc.credential.request uses \{password\}"):
         load(tmp_path, yaml)
-    assert load(tmp_path, yaml.replace("&p={password}", "")).proxy.login.oidc.credential.token == "token"
+    assert load(tmp_path, yaml.replace("&p={password}", "")).service.login.oidc.credential.token == "token"
 
 
 class AppTokensThenReal(httpx.AsyncBaseTransport):
@@ -129,7 +129,7 @@ def test_whole_flow_signs_in_once_and_forwards_the_app_token(trilium, tmp_path, 
     monkeypatch.setattr(OidcClient, "__init__",
                         lambda self, login, transport=None: real_init(self, login, transport=httpx.MockTransport(idp.handler)))
     seen = []
-    app = build_app(Config(service=opencloud_oidc(trilium[0]), base_url=BASE, oauth_secret="s"), store_dir=tmp_path / "oauth",
+    app = build_proxy_app(Config(service=opencloud_oidc(trilium[0]), base_url=BASE, oauth_secret="s"), store_dir=tmp_path / "oauth",
                     transport=AppTokensThenReal(seen), failed_login_delay=0)
     with TestClient(app, base_url=BASE) as c:
         client_id, pending, verifier = start_login(c)

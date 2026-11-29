@@ -39,7 +39,7 @@ The token from the client stops at the gate; only `upstream_headers` go on.
 
 | Command | Does |
 |---|---|
-| `sesamcp` | serves `SESAMCP_CONFIG` (default `/config/proxy.yaml`) |
+| `sesamcp` | serves `SESAMCP_CONFIG` (default `/config/sesamcp.yaml`) |
 | `sesamcp check <file>` | loads a config as the service would, says which mode and which ways in |
 | `sesamcp hash` | asks for a password twice and prints its argon2id hash, for `login.users` |
 

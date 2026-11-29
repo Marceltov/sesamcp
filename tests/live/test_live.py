@@ -68,5 +68,5 @@ def test_oauth_sign_in_with_the_form(http):
     code = httpx.URL(r.headers["location"]).params["code"]
     token = http.post("/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT,
                                       "client_id": client_id, "code_verifier": verifier}).json()["access_token"]
-    assert token.startswith("mlpx_")
+    assert token.startswith("sesamcp_")
     assert "Tom" in str(call(http, session(http, f"Bearer {token}"), "listPets"))

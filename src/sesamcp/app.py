@@ -34,7 +34,7 @@ from sesamcp.tools.spec import SpecSource, resolve_spec
 
 MCP_PATH = "/mcp"
 
-__all__ = ["MCP_PATH", "build_app", "build_openapi_app", "build_provider", "build_proxy_app", "build_service_app"]
+__all__ = ["MCP_PATH", "build_openapi_app", "build_provider", "build_proxy_app", "build_service_app"]
 
 
 def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"),
@@ -75,9 +75,6 @@ def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"),
                             Route("/favicon.ico", favicon), Route(MCP_PATH, gate, methods=["GET", "POST", "DELETE"])],
                     middleware=provider.get_middleware(), lifespan=lifespan)
     return BearerPrefixMiddleware(app)
-
-
-build_app = build_proxy_app  # mcp-login-proxy's name
 
 
 def check_names(spec: dict, sets: dict[str, list[str]]) -> None:

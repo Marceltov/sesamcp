@@ -27,6 +27,7 @@ from starlette.responses import PlainTextResponse, RedirectResponse, Response
 
 from sesamcp.signin import BearerPrefixMiddleware, LoginOAuthProvider
 from sesamcp.tools.auth import GrantAuth, TokenCaptureMiddleware
+from sesamcp.tools.body import pass_undeclared
 from sesamcp.tools.describe import describer
 from sesamcp.tools.refusal import refusal_hook
 from sesamcp.tools.select import select_operations
@@ -60,6 +61,12 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
     prefix = urlsplit(str(client.base_url)).path.rstrip("/")
     client.event_hooks = {**client.event_hooks,
                           "response": [*client.event_hooks["response"], refusal_hook(service_name, prefix, permission_hint)]}
+    describe = describe or describer(guides, **annotation_sets)
+
+    def component(route, tool) -> None:
+        describe(route, tool)
+        pass_undeclared(route, tool)
+
     mcp = FastMCP.from_openapi(
         openapi_spec=select_operations(spec, toolsets=toolsets, never_exposed=never_exposed, replaced=replaced,
                                        normalize=normalize, prefix=toolset_prefix),
@@ -68,7 +75,7 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
         validate_output=False,
         # The client's headers carry the MCP login, never meant for the app.
         forward_client_headers=False,
-        mcp_component_fn=describe or describer(guides, **annotation_sets))
+        mcp_component_fn=component)
     if extra:
         extra(mcp, client)
     register_routes(mcp, favicon)
@@ -137,10 +144,9 @@ def validate_base_url(url: str) -> str:
 
 
 def build_http_app(mcp: FastMCP, mode: str, *, path: str = DEFAULT_PATH, allowed_hosts: list[str] | None = None,
-                   schemes: tuple[str, ...] = (), **http_app_args):
+                   **http_app_args):
     """FastMCP's app behind the gate of the auth mode. The Host allowlist is open unless `allowed_hosts`
-    is given: the server is reached by LAN address or through a reverse proxy, and the login is the gate.
-    `schemes` are further Authorization schemes `both` mode reads as a raw token (Paperless's `Token`)."""
+    is given: the server is reached by LAN address or through a reverse proxy, and the login is the gate."""
     if allowed_hosts:
         inner = mcp.http_app(path=path, allowed_hosts=allowed_hosts, host_origin_protection=True, **http_app_args)
     else:
@@ -148,7 +154,7 @@ def build_http_app(mcp: FastMCP, mode: str, *, path: str = DEFAULT_PATH, allowed
     if mode == "token":
         app = TokenCaptureMiddleware(inner)
     elif mode == "both":
-        app = BearerPrefixMiddleware(inner, schemes)  # a raw token without `Bearer ` reaches verify_static too
+        app = BearerPrefixMiddleware(inner)  # a raw token without `Bearer ` reaches verify_static too
     else:
         app = inner
     return HealthMiddleware(app)

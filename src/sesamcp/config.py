@@ -1,9 +1,9 @@
 """Configuration of the service: a few environment variables, and one YAML file for everything else.
 
-The file (SESAMCP_CONFIG or MCP_PROXY_CONFIG, default /config/proxy.yaml) says what sesamcp stands in
+The file (SESAMCP_CONFIG, default /config/sesamcp.yaml) says what sesamcp stands in
 front of (`upstream`, an MCP server, or `openapi`, an API described by a spec), what the login page asks,
 how a login is checked, and what is added to each request to the app. `${NAME}` in it is replaced from the
-environment when it's loaded, so secrets stay out of the file. mcp-login-proxy's files load unchanged.
+environment when it's loaded, so secrets stay out of the file.
 See docs/configuration.md.
 """
 
@@ -186,7 +186,7 @@ class Login(_Strict):
 
     @property
     def kind(self) -> Literal["users", "upstream", "exchange", "verify", "oidc"]:
-        """The form's check, or "oidc" when there is no form (mcp-login-proxy's meaning)."""
+        """The form's check, or "oidc" when there is no form."""
         return self.form_kind or "oidc"
 
 
@@ -246,17 +246,12 @@ class ServiceConfig(_Strict):
     vars: dict[str, dict[str, str]] = {}
     upstream_headers: dict[str, str] = {}
     health: str | None = None
-    token_prefix: str = "mlpx_"
-    store_salt: str = "mcp-login-proxy-oauth"
 
     @model_validator(mode="after")
     def _one_target(self):
         if (self.upstream is None) == (self.openapi is None):
             raise ValueError("the config needs exactly one of upstream or openapi")
         return self
-
-
-ProxyConfig = ServiceConfig  # mcp-login-proxy's name
 
 
 @dataclass(frozen=True)
@@ -266,9 +261,6 @@ class Config:
     oauth_secret: str  # MCP_OAUTH_SECRET: encrypts the OAuth store
     port: int = 8081
 
-    @property
-    def proxy(self) -> ServiceConfig:  # mcp-login-proxy's name
-        return self.service
 
 
 def parse_users(raw: str) -> dict[str, str]:
@@ -363,7 +355,7 @@ def _check(proxy: ServiceConfig) -> None:
         for name, hashed in users.items():
             if not hashed.startswith("$argon2id$"):
                 raise ConfigError(f"login.users: the hash for {name!r} is not argon2id "
-                                  "(make one with `mcp-login-proxy hash`)")
+                                  "(make one with `sesamcp hash`)")
     known = grant_names(proxy)
     for name, definition in proxy.vars.items():
         if len(definition) != 1 or next(iter(definition)) not in VAR_FUNCTIONS:
@@ -397,7 +389,7 @@ def load_service_config(path: Path, env: Mapping[str, str]) -> ServiceConfig:
     try:
         text = path.read_text()
     except OSError as e:
-        raise ConfigError(f"can't read the config file {path} (MCP_PROXY_CONFIG): {e.strerror}") from None
+        raise ConfigError(f"can't read the config file {path} (SESAMCP_CONFIG): {e.strerror}") from None
     try:
         data = yaml.safe_load(_substitute(text, env))
     except yaml.YAMLError as e:
@@ -411,12 +403,9 @@ def load_service_config(path: Path, env: Mapping[str, str]) -> ServiceConfig:
     return proxy
 
 
-load_proxy_config = load_service_config  # mcp-login-proxy's name
-
-
 def load_config(env: Mapping[str, str] = os.environ) -> Config:
     base_url = _required(env, "MCP_BASE_URL", "the proxy's public URL, which is also the OAuth issuer, "
-                         "e.g. https://mcp-login-proxy.example").rstrip("/")
+                         "e.g. https://mcp.example.com").rstrip("/")
     try:
         validate_issuer_url(AnyHttpUrl(base_url))
     except ValueError as e:
@@ -429,6 +418,5 @@ def load_config(env: Mapping[str, str] = os.environ) -> Config:
         port = int(raw_port)
     except ValueError:
         raise ConfigError(f"MCP_PORT must be an integer, got {raw_port!r}") from None
-    path = Path(env.get("SESAMCP_CONFIG", "").strip() or env.get("MCP_PROXY_CONFIG", "").strip()
-                or "/config/proxy.yaml")
+    path = Path(env.get("SESAMCP_CONFIG", "").strip() or "/config/sesamcp.yaml")
     return Config(service=load_service_config(path, env), base_url=base_url, oauth_secret=secret, port=port)

@@ -30,8 +30,9 @@ from sesamcp.config import Config, HttpRequest, ServiceConfig, grant_names, pars
 from sesamcp.credentials import compute_vars, headers_for, placeholders, render, render_json
 from sesamcp.signin import LoginOAuthProvider, LoginRejected, OidcLogin, build_store
 
+TOKEN_PREFIX, STORE_SALT = "sesamcp_", "sesamcp-oauth"
+
 log = logging.getLogger("sesamcp")
-ProxyConfig = ServiceConfig
 
 _HASHER = PasswordHasher()
 # Checked for an unknown user name, so it takes as long as a wrong password and doesn't reveal names.
@@ -56,7 +57,7 @@ class LoginHooks:
     link: bool = False
 
 
-def grant_variables(proxy: ProxyConfig) -> set[str]:
+def grant_variables(proxy: ServiceConfig) -> set[str]:
     """What a grant keeps: only the names the upstream headers, vars and revoke use (plus the user name)."""
     used = placeholders(proxy.upstream_headers) | placeholders(proxy.vars)
     if proxy.revoke:
@@ -69,16 +70,13 @@ def grant_variables(proxy: ProxyConfig) -> set[str]:
     return keep | {"user"} if proxy.login.form_kind == "users" or proxy.login.oidc else keep
 
 
-upstream_headers = headers_for  # mcp-login-proxy's name
-
-
-def form_values(proxy: ProxyConfig, form: dict) -> dict[str, str]:
+def form_values(proxy: ServiceConfig, form: dict) -> dict[str, str]:
     """The form's values by field; text fields are trimmed (a pasted code), passwords never are."""
     return {f.name: (v if f.type == "password" else v.strip())
             for f in proxy.fields for v in [form.get(f.name, "")]}
 
 
-def _refusal(proxy: ProxyConfig, r: httpx.Response, field: str | None) -> str:
+def _refusal(proxy: ServiceConfig, r: httpx.Response, field: str | None) -> str:
     code = None
     if field:
         try:
@@ -118,7 +116,7 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str])
     if proxy.login.form_kind == "upstream":
         async def check_login(form: dict) -> dict:
             values = form_values(proxy, form)
-            headers = [(k.decode(), v.decode()) for k, v in upstream_headers(proxy, values)]
+            headers = [(k.decode(), v.decode()) for k, v in headers_for(proxy, values)]
             try:
                 r = await client.post(proxy.upstream, json=INITIALIZE, headers=[
                     ("accept", "application/json, text/event-stream"), *headers])
@@ -207,7 +205,7 @@ def _identity_check(proxy: ServiceConfig, client: httpx.AsyncClient):
 def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient) -> LoginHooks:
     keep = grant_variables(proxy)
     check_identity = _identity_check(proxy, client) if proxy.login.oidc else None
-    # Without a form the provider is the only way in, and check_login is its check (mcp-login-proxy's meaning).
+    # Without a form the provider is the only way in, and check_login is its check.
     check_login = _form_check(proxy, client, keep) if proxy.login.form_kind else check_identity
 
     on_revoke = None
@@ -230,15 +228,15 @@ def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient) -> LoginHooks:
 
 
 def build_provider(config: Config, client: httpx.AsyncClient, store_dir: Path, **overrides) -> LoginOAuthProvider:
-    """The sign-in for this config: its form, its provider, or both, with the store keyed by store_salt."""
+    """The sign-in for this config: its form, its provider, or both."""
     service = config.service
     hooks = build_hooks(service, client)
     args = dict(base_url=config.base_url,
-                store=build_store(store_dir, secret=config.oauth_secret, salt=service.store_salt),
+                store=build_store(store_dir, secret=config.oauth_secret, salt=STORE_SALT),
                 service_name=service.service_name,
                 fields=[f.to_login_field() for f in service.fields],
                 check_login=hooks.check_login, on_revoke=hooks.on_revoke,
-                verify_static=hooks.verify_static, token_prefix=service.token_prefix,
+                verify_static=hooks.verify_static, token_prefix=TOKEN_PREFIX,
                 theme=service.theme.page_theme if service.theme else None)
     if oidc := service.login.oidc:
         args["oidc"] = OidcLogin(issuer=oidc.issuer, client_id=oidc.client_id, client_secret=oidc.client_secret,

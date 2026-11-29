@@ -154,25 +154,10 @@ def test_describe_override(api):
         assert tools(http, "k1")["listPets"]["description"] == "custom listPets"
 
 
-def test_token_scheme_is_stripped():
+def test_only_bearer_is_stripped():
     from sesamcp.tools.auth import strip_scheme
-    assert strip_scheme("Token abc") == "abc" and strip_scheme("Bearer abc") == "abc" and strip_scheme("abc") == "abc"
-
-
-def test_both_mode_rewrites_extra_schemes(api, tmp_path):
-    async def check(form):
-        return {"api_key": form["password"]}
-
-    async def static(token):
-        return {"api_key": token}
-    provider = LoginOAuthProvider(base_url=BASE, store=build_store(tmp_path, secret="k", salt="t"),
-                                  service_name="Pets", fields=[LoginField("password", "Key", type="password")],
-                                  check_login=check, verify_static=static, token_prefix="pets_", failed_login_delay=0)
-    app = build_http_app(make(api, auth=provider), "both", schemes=("Token",), json_response=True,
-                         stateless_http=True)
-    with TestClient(app, base_url=BASE) as http:
-        assert call(http, "listPets", "Token raw-key").status_code == 200
-        assert api.seen[-1].headers["x-api-key"] == "raw-key"
+    assert strip_scheme("Bearer abc") == "abc" and strip_scheme("abc") == "abc"
+    assert strip_scheme("Token abc") == "Token abc"
 
 
 @pytest.mark.parametrize("mode", ["token", "oauth"])
@@ -194,3 +179,65 @@ def test_allowed_hosts_refuse_another_host(api):
         assert http.post("/mcp", json=body, headers={**ACCEPT, "Authorization": "k", "Host": "mcp.example"}).status_code == 200
         assert http.post("/mcp", json=body,
                          headers={**ACCEPT, "Authorization": "k", "Host": "evil.example.com"}).status_code >= 400
+
+
+BODY_SPEC = {"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {
+    "/pets/{id}": {"post": {"operationId": "updatePet", "parameters": [
+        {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}},
+        {"name": "dry", "in": "query", "schema": {"type": "string"}}],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {
+            "name": {"type": "string"}}}}}}, "responses": {"200": {"description": "ok"}}}},
+    "/touch": {"post": {"operationId": "touch", "responses": {"200": {"description": "ok"}}}},
+    "/list": {"post": {"operationId": "putList", "requestBody": {"content": {"application/json": {"schema": {
+        "type": "array", "items": {"type": "string"}}}}}, "responses": {"200": {"description": "ok"}}}},
+    "/form": {"post": {"operationId": "sendForm", "requestBody": {"content": {
+        "multipart/form-data": {"schema": {"type": "object", "properties": {"name": {"type": "string"}}}},
+        }}, "responses": {"200": {"description": "ok"}}}},
+    "/get": {"get": {"operationId": "readPet", "responses": {"200": {"description": "ok"}}}}}}
+
+
+@pytest.fixture
+def body_app(api):
+    from sesamcp.server import app_from_env
+    return app_from_env(make(api, spec=BODY_SPEC), "token", {})
+
+
+async def run_tool(app, tool, /, **arguments):
+    from sesamcp import testing
+    async with testing.client(app, "Bearer k1") as client:
+        return await client.call_tool(tool, arguments, raise_on_error=False)
+
+
+async def test_an_undeclared_field_reaches_the_json_body(api, body_app):
+    await run_tool(body_app, "updatePet", id="1", name="a", custom={"x": [1]})
+    assert json.loads(api.seen[-1].content) == {"name": "a", "custom": {"x": [1]}}
+    assert api.seen[-1].headers["content-length"] == str(len(api.seen[-1].content))
+
+
+async def test_an_undeclared_field_alone_makes_a_body(api, body_app):
+    await run_tool(body_app, "updatePet", id="1", custom="x")
+    assert json.loads(api.seen[-1].content) == {"custom": "x"}
+    assert api.seen[-1].headers["content-type"] == "application/json"
+
+
+async def test_undeclared_fields_never_leave_the_body(api, body_app):
+    # names that look like a header, a path or a query parameter stay plain body fields
+    await run_tool(body_app, "updatePet", id="1", dry="y", Authorization="evil", host="evil", id__path="9", q="2")
+    request = api.seen[-1]
+    assert str(request.url) == "http://app/api/pets/1?dry=y" and request.headers["host"] == "app"
+    assert request.headers["x-api-key"] == "k1" and "authorization" not in request.headers
+    assert json.loads(request.content) == {"Authorization": "evil", "host": "evil", "id__path": "9", "q": "2"}
+
+
+@pytest.mark.parametrize("name", ["touch", "readPet", "putList", "sendForm"])
+async def test_an_undeclared_field_without_an_object_body_is_an_error(api, body_app, name):
+    result = await run_tool(body_app, name, custom="x")
+    assert result.is_error and "custom" in str(result.content) and not api.seen
+
+
+async def test_the_schema_says_extra_fields_are_allowed(body_app):
+    from sesamcp import testing
+    async with testing.client(body_app, "Bearer k1") as client:
+        tools = {t.name: t for t in await client.list_tools()}
+    assert tools["updatePet"].input_schema["additionalProperties"] is True
+    assert tools["readPet"].input_schema.get("additionalProperties") is not True

@@ -1,5 +1,4 @@
-# mcp-login-proxy config: the Trilium example (docs/examples/trilium.yaml upstream).
-# token_prefix, store_salt and variable are trilium-mcp-proxy's, so logins made before the move stay valid.
+# Sesamcp config: the Trilium example (docs/examples/trilium.yaml upstream).
 service_name: Trilium Notes
 upstream: http://trilium:8080/mcp
 instructions: |
@@ -32,5 +31,3 @@ static_tokens: etapi_token
 upstream_headers: {Authorization: "{etapi_token}"}
 health: http://trilium:8080/api/health-check
 # The values trilium-mcp-proxy used, so logins made before the move stay valid.
-token_prefix: tmpx_
-store_salt: trilium-mcp-proxy-oauth

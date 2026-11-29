@@ -10,9 +10,9 @@ from starlette.testclient import TestClient
 
 from tests.examples import example
 from tests.fake_oidc import CLIENT_ID, CLIENT_SECRET, ISSUER, FakeProvider
-from sesamcp.app import build_app
+from sesamcp.app import build_proxy_app
 from sesamcp.config import Config, ConfigError, load_config
-from sesamcp.login import build_hooks, upstream_headers
+from sesamcp.login import build_hooks, headers_for
 from tests.test_app import BASE, REDIRECT, mcp, start_login
 
 ENV = dict(OIDC_ISSUER=ISSUER, OIDC_CLIENT_ID=CLIENT_ID, OIDC_CLIENT_SECRET=CLIENT_SECRET)
@@ -25,7 +25,7 @@ def authentik(url="http://up"):
 def load(tmp_path, yaml):
     path = tmp_path / "proxy.yaml"
     path.write_text(textwrap.dedent(yaml))
-    return load_config({"MCP_PROXY_CONFIG": str(path), "MCP_BASE_URL": BASE, "MCP_OAUTH_SECRET": "s", **ENV})
+    return load_config({"SESAMCP_CONFIG": str(path), "MCP_BASE_URL": BASE, "MCP_OAUTH_SECRET": "s", **ENV})
 
 
 OIDC = """
@@ -75,12 +75,12 @@ async def test_who_gets_in(claims, ok):
 
 
 async def test_allowed_users_without_group(tmp_path):
-    proxy = load(tmp_path, OIDC.replace("allowed_groups: [trading]", "allowed_users: [marcel]")).proxy
+    proxy = load(tmp_path, OIDC.replace("allowed_groups: [trading]", "allowed_users: [marcel]")).service
     assert await build_hooks(proxy, httpx.AsyncClient()).check_login({"preferred_username": "marcel"}) == {"user": "marcel"}
 
 
 def test_user_header_upstream():
-    assert upstream_headers(authentik(), {"user": "marcel"}) == [(b"x-forwarded-user", b"marcel")]
+    assert headers_for(authentik(), {"user": "marcel"}) == [(b"x-forwarded-user", b"marcel")]
 
 
 def test_whole_flow_through_a_fake_provider(trilium, tmp_path, monkeypatch):
@@ -88,7 +88,7 @@ def test_whole_flow_through_a_fake_provider(trilium, tmp_path, monkeypatch):
     real_init = OidcClient.__init__
     monkeypatch.setattr(OidcClient, "__init__",
                         lambda self, login, transport=None: real_init(self, login, transport=httpx.MockTransport(idp.handler)))
-    app = build_app(Config(service=authentik(trilium[0]), base_url=BASE, oauth_secret="s"), store_dir=tmp_path / "oauth",
+    app = build_proxy_app(Config(service=authentik(trilium[0]), base_url=BASE, oauth_secret="s"), store_dir=tmp_path / "oauth",
                     failed_login_delay=0)
     with TestClient(app, base_url=BASE) as c:
         assert mcp(c, "").status_code == 401

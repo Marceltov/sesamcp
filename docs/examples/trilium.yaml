@@ -28,5 +28,3 @@ static_tokens: etapi_token
 upstream_headers: {Authorization: "{etapi_token}"}
 health: ${TRILIUM_URL}/api/health-check
 # The values trilium-mcp-proxy used, so logins made before the move stay valid.
-token_prefix: tmpx_
-store_salt: trilium-mcp-proxy-oauth

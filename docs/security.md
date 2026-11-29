@@ -13,7 +13,7 @@ The client never sees what was typed, the provider's tokens, or the credential S
 
 ## What is stored
 
-In `/data`, encrypted with a key derived from `MCP_OAUTH_SECRET` and `store_salt`: the registered clients, and for each login its tokens and the variables the calls to the app need.
+In `/data`, encrypted with a key derived from `MCP_OAUTH_SECRET`: the registered clients, and for each login its tokens and the variables the calls to the app need.
 
 | Way in | A login keeps |
 |---|---|

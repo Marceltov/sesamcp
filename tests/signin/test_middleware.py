@@ -29,13 +29,6 @@ async def test_websocket_scope_passes_through():
     assert await run(scope) is scope
 
 
-async def test_listed_schemes_become_bearer():
-    seen = {}
-
-    async def app(scope, receive, send):
-        seen["scope"] = scope
-    for value in (b"Token abc", b"token abc"):
-        await BearerPrefixMiddleware(app, schemes=("Token",))(http((b"authorization", value)), None, None)
-        assert seen["scope"]["headers"] == [(b"authorization", b"Bearer abc")]
-    await BearerPrefixMiddleware(app, schemes=("Token",))(http((b"authorization", b"Basic xyz")), None, None)
-    assert seen["scope"]["headers"] == [(b"authorization", b"Basic xyz")]
+async def test_another_scheme_is_never_rewritten():
+    scope = http((b"authorization", b"Token abc"))
+    assert (await run(scope))["headers"] == [(b"authorization", b"Token abc")]

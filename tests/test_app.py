@@ -8,7 +8,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sesamcp import cli as app_module
-from sesamcp.app import build_app
+from sesamcp.app import build_proxy_app
 from tests.examples import trilium as trilium_example
 from sesamcp.config import Config
 
@@ -23,7 +23,7 @@ def make_client(trilium, tmp_path):
     def make(trilium_url=url, transport=None):
         proxy = trilium_example(trilium_url).model_copy(update={"instructions": "House rules."})
         config = Config(service=proxy, base_url=BASE, oauth_secret="s")
-        app = build_app(config, store_dir=tmp_path / "oauth", transport=transport, failed_login_delay=0)
+        app = build_proxy_app(config, store_dir=tmp_path / "oauth", transport=transport, failed_login_delay=0)
         return TestClient(app, base_url=BASE)
     return make
 
@@ -64,7 +64,7 @@ def mcp(http, authorization, body=None):
 
 def test_oauth_login_then_forward(client):
     tokens = login(client)
-    assert tokens["access_token"].startswith("tmpx_")
+    assert tokens["access_token"].startswith("sesamcp_")
     r = mcp(client, f"Bearer {tokens['access_token']}")
     assert r.status_code == 200 and r.json()["headers"]["authorization"] == "etapi-1"
     assert tokens["access_token"] not in r.text
@@ -150,7 +150,7 @@ def test_initialize_gets_instructions_through_the_app(client, trilium):
 
 
 def test_main_exits_on_missing_config(monkeypatch, capsys):
-    monkeypatch.setattr("sys.argv", ["mcp-login-proxy"])
+    monkeypatch.setattr("sys.argv", ["sesamcp"])
     for name in ("MCP_BASE_URL", "MCP_OAUTH_SECRET"):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(SystemExit) as exit_:
