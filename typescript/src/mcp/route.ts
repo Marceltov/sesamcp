@@ -27,7 +27,7 @@ export type McpContext = {
 } & (
   | { signIn: SignInSettings; person?: undefined }
   // An app with accounts of its own (oauthPlugins): who a token's user id is, null for one who is gone or may no longer sign in.
-  | { signIn: Pick<SignInSettings, "baseUrl" | "jwksUrl">; person: (id: string) => Promise<Person | null> }
+  | { signIn: Pick<SignInSettings, "baseUrl"> & Partial<Pick<SignInSettings, "jwksUrl">>; person: (id: string) => Promise<Person | null> }
 );
 
 /** The MCP protocol version the endpoint speaks. */
