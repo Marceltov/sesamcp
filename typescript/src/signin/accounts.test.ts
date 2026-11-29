@@ -440,7 +440,7 @@ test("sessionNeverBecomesAJwt", async () => {
   const cookie = cookieOf(signedIn as Response);
   expect((await fetch(`${h.base}/api/auth/token`, { headers: { cookie } })).status).toBe(404);
   const session = await fetch(`${h.base}/api/auth/get-session`, { headers: { cookie } });
-  expect((await session.json())?.user?.email).toBe("ada@example.com");
+  expect(((await session.json()) as { user?: { email: string } }).user?.email).toBe("ada@example.com");
   expect(session.headers.get("set-auth-jwt")).toBeNull();
 });
 

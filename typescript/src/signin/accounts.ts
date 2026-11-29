@@ -84,7 +84,7 @@ export function emailAllowed(allowed: string[], email: string): boolean {
  * too: browsers strip a tab or newline, and `/<TAB>/evil` would become `//evil`.
  */
 export function safeNext(next: unknown): string {
-  if (typeof next !== "string" || /[\u0000-\u001f\u007f]/.test(next)) return "/";
+  if (typeof next !== "string" || /\p{Cc}/u.test(next)) return "/";
   return next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
 }
 
