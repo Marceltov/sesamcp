@@ -83,6 +83,14 @@ def normalize_union_body(method: str, op: dict) -> dict:
                                   "content": {**content, "application/json": {**body, "schema": flat}}}}
 
 
+def prefer_json(method: str, op: dict) -> dict:
+    """Where JSON is among the bodies an operation offers, only JSON: FastMCP sends the first one listed."""
+    content = (op.get("requestBody") or {}).get("content") or {}
+    if "application/json" not in content or len(content) == 1:
+        return op
+    return {**op, "requestBody": {**op["requestBody"], "content": {"application/json": content["application/json"]}}}
+
+
 def is_operation(value) -> bool:
     return isinstance(value, dict) and "operationId" in value
 
@@ -107,7 +115,7 @@ def select_operations(spec: dict, *, toolsets: set[str] | None, never_exposed: t
             if method == "put" and "patch" in item:
                 continue
             if is_operation(op):
-                op = normalize_union_body(method, op)
+                op = normalize_union_body(method, prefer_json(method, op))
                 if normalize:
                     op = normalize(method, op)
             kept[method] = op

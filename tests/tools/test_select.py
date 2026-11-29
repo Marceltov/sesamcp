@@ -54,3 +54,12 @@ def test_custom_normalize_runs_after():
     seen = []
     select_operations(SPEC, toolsets={"pets"}, normalize=lambda method, op: seen.append(op["operationId"]) or op)
     assert "createPet" in seen
+
+
+def test_json_is_preferred_over_other_bodies():
+    body = {"content": {"multipart/form-data": {"schema": {}}, "application/json": {"schema": {"type": "object"}}}}
+    spec = {"paths": {"/a": {"post": {"operationId": "a", "requestBody": body}}}}
+    from sesamcp.tools.select import select_operations
+    out = select_operations(spec, toolsets=None)
+    assert list(out["paths"]["/a"]["post"]["requestBody"]["content"]) == ["application/json"]
+    assert len(body["content"]) == 2

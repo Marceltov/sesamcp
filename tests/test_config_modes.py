@@ -125,3 +125,59 @@ async def test_an_unknown_operation_in_a_set_is_named(tmp_path):
                             store_dir=tmp_path / "oauth")
     async with testing.client(app, "Bearer raw") as client:
         assert "delletePet" in str(await client.call_tool("startup_error", {}))
+
+
+def openapi_app(tmp_path, extra, transport=None, text=OPENAPI):
+    from sesamcp.app import build_openapi_app
+    from sesamcp.config import Config
+    service = load(tmp_path, text + extra + "static_tokens: api_key\n")
+    return build_openapi_app(Config(service=service, base_url="https://mcp.example", oauth_secret="s"),
+                             store_dir=tmp_path / "oauth", api_transport=transport)
+
+
+async def test_overlays_change_the_tools(tmp_path):
+    from sesamcp import testing
+    (tmp_path / "o.yaml").write_text("overlay: 1.0.0\ninfo: {title: o, version: '1'}\nactions:\n"
+                                     "  - {target: \"$.paths['/pets'].get\", update: {operationId: allPets}}\n")
+    async with testing.client(openapi_app(tmp_path, "  overlays: [o.yaml]\n"), "Bearer raw") as client:
+        names = {t.name for t in await client.list_tools()}
+    assert "allPets" in names and "listPets" not in names
+
+
+async def test_a_broken_overlay_is_named(tmp_path):
+    from sesamcp import testing
+    (tmp_path / "o.yaml").write_text("overlay: 1.0.0\nactions: [{target: '$['}]\n")
+    async with testing.client(openapi_app(tmp_path, "  overlays: [o.yaml]\n"), "Bearer raw") as client:
+        assert "o.yaml" in str(await client.call_tool("startup_error", {}))
+
+
+async def test_headers_on_every_call_with_a_value_from_the_spec(tmp_path):
+    import httpx2
+    from sesamcp import testing
+    seen = []
+
+    def api(request):
+        seen.append(request)
+        return httpx2.Response(200, json=[])
+    app = openapi_app(tmp_path, "  headers: {X-Requested-With: XMLHttpRequest, Accept: 'application/json; version={spec.info.version}'}\n",
+                      httpx2.MockTransport(api))
+    async with testing.client(app, "Bearer raw") as client:
+        await client.call_tool("listPets", {})
+    import json as j
+    version = j.loads((CONFIGS.parent / "specs" / "petstore.json").read_text())["info"]["version"]
+    assert seen[0].headers["x-requested-with"] == "XMLHttpRequest"
+    assert seen[0].headers["accept"] == f"application/json; version={version}"
+    assert seen[0].headers["authorization"] == "Bearer raw"
+
+
+@pytest.mark.parametrize("name", ["Authorization", "authorization"])
+def test_a_static_header_may_not_hide_the_credential(tmp_path, name):
+    with pytest.raises(ConfigError, match="authorization"):
+        load(tmp_path, OPENAPI + f"  headers: {{{name}: x}}\n")
+
+
+async def test_an_unknown_spec_value_is_named(tmp_path):
+    from sesamcp import testing
+    app = openapi_app(tmp_path, "  headers: {X-V: '{spec.info.nope}'}\n")
+    async with testing.client(app, "Bearer raw") as client:
+        assert "spec.info.nope" in str(await client.call_tool("startup_error", {}))

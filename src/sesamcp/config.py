@@ -236,6 +236,8 @@ class OpenApi(_Strict):
     toolset_prefix: str = ""  # stripped before taking the first segment, e.g. /api/
     never_exposed: list[str] = []  # path prefixes that never become tools
     guides: dict[str, str] = {}  # operationId -> description replacing the spec's
+    overlays: list[Path] = []  # OpenAPI Overlay 1.x files patching the spec, relative to this config file
+    headers: dict[str, str] = {}  # on every call; `{spec.info.version}` is a value of the spec
     read_only: list[str] = []  # operations that only read although their method says otherwise (a POST search)
     destructive: list[str] = []  # operations that destroy although their method doesn't say so (a POST action)
     not_destructive: list[str] = []  # a DELETE that only detaches, a PUT that only adds
@@ -391,6 +393,10 @@ def _check(proxy: ServiceConfig) -> None:
         if shared := sorted(set(parts["verify"]) & set(parts["exchange"])):
             raise ConfigError(f"login.verify and login.exchange both use {', '.join(shared)}: which one the person "
                               "meant must show in the fields they filled")
+    if proxy.openapi:
+        clash = {h.lower() for h in proxy.openapi.headers} & ({h.lower() for h in proxy.upstream_headers} | {"authorization"})
+        if clash:
+            raise ConfigError(f"openapi.headers sets {', '.join(sorted(clash))}, which carries the person's credential")
     known = grant_names(proxy)
     for name, definition in proxy.vars.items():
         if len(definition) != 1 or next(iter(definition)) not in VAR_FUNCTIONS:
@@ -442,6 +448,9 @@ def load_service_config(path: Path, env: Mapping[str, str]) -> ServiceConfig:
     except yaml.YAMLError as e:
         raise ConfigError(f"{path} is not valid YAML: {e}") from None
     try:
+        openapi = data.get("openapi") if isinstance(data, dict) else None
+        if isinstance(openapi, dict) and isinstance(openapi.get("overlays"), list):
+            openapi["overlays"] = [str(path.parent / str(p)) for p in openapi["overlays"]]
         proxy = ServiceConfig.model_validate(data or {})
     except ValidationError as e:
         problems = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'file'}: {err['msg']}" for err in e.errors())

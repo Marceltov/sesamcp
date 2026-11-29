@@ -9,12 +9,14 @@ from the config file; see config.py and login.py.
 """
 
 import contextlib
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 import httpx2
+import yaml
 from fastmcp.server.auth.middleware import RequireAuthMiddleware
 from mcp.server.auth.routes import build_resource_metadata_url
 from pydantic import AnyHttpUrl
@@ -24,11 +26,12 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from sesamcp.config import Config, ConfigError
-from sesamcp.credentials import headers_for
+from sesamcp.credentials import headers_for, pick
 from sesamcp.login import build_provider
 from sesamcp.proxy.forward import Forwarder
 from sesamcp.server import build_error_server, build_http_app, build_server
 from sesamcp.signin import BearerPrefixMiddleware
+from sesamcp.tools.overlay import OverlayError, apply_overlay
 from sesamcp.tools.select import is_operation, resolve_toolsets
 from sesamcp.tools.spec import SpecSource, resolve_spec
 
@@ -77,6 +80,23 @@ def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"),
     return BearerPrefixMiddleware(app)
 
 
+def patched(spec: dict, overlay: Path) -> dict:
+    try:
+        return apply_overlay(spec, yaml.safe_load(overlay.read_text()))
+    except (OSError, yaml.YAMLError, OverlayError) as e:
+        raise ConfigError(f"overlay {overlay.name}: {e}") from None
+
+
+def spec_values(text: str, spec: dict) -> str:
+    """`{spec.info.version}` filled from the loaded spec."""
+    def value(m: re.Match) -> str:
+        try:
+            return str(pick(spec, m.group(1)))
+        except KeyError:
+            raise ConfigError(f"openapi.headers: the spec holds no {{spec.{m.group(1)}}}") from None
+    return re.sub(r"\{spec\.([\w.-]+)\}", value, text)
+
+
 def check_names(spec: dict, sets: dict[str, list[str]]) -> None:
     """A misspelt operation in an annotation set would silently change nothing: refuse it."""
     known = {op["operationId"] for item in spec["paths"].values() for op in item.values() if is_operation(op)}
@@ -97,6 +117,9 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
     source = SpecSource(**openapi.spec.model_dump())
     try:
         spec, origin = resolve_spec(source, transport=spec_transport)
+        for overlay in openapi.overlays:
+            spec = patched(spec, overlay)
+        static_headers = {k: spec_values(v, spec) for k, v in openapi.headers.items()}
         check_names(spec, openapi.annotation_sets)
     except Exception as e:  # noqa: BLE001 — every cause is shown by the error server
         print(f"sesamcp: {e}", file=sys.stderr)
@@ -115,7 +138,8 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
                        guides=openapi.guides, annotation_sets=openapi.annotation_sets,
                        instructions=service.instructions,
                        favicon=str(service.favicon) if service.favicon else None,
-                       client=httpx2.AsyncClient(base_url=openapi.api_url, transport=api_transport, timeout=60))
+                       client=httpx2.AsyncClient(base_url=openapi.api_url, transport=api_transport, timeout=60,
+                                                 headers=static_headers))
     return build_http_app(mcp, "both", path=MCP_PATH, **http_app_args)
 
 
