@@ -17,7 +17,7 @@ def test_annotations_by_method():
     assert get.read_only_hint and not get.destructive_hint and get.idempotent_hint
     assert tool_annotations("DELETE", "deletePet").destructive_hint
     assert tool_annotations("PUT", "adoptPet").destructive_hint
-    assert not tool_annotations("PUT", "adoptPet", non_destructive={"adoptPet"}).destructive_hint
+    assert not tool_annotations("PUT", "adoptPet", not_destructive={"adoptPet"}).destructive_hint
     post = tool_annotations("POST", "createPet", open_world={"createPet"})
     assert not post.read_only_hint and not post.idempotent_hint and post.open_world_hint
     assert tool_annotations("POST", "search", read_only={"search"}).read_only_hint
@@ -54,11 +54,26 @@ async def test_other_status_passes():
     assert await refusal_hook("Pets")(response(404)) is None
 
 
-def test_delete_note_only_for_deletions():
-    # a DELETE that detaches or removes a link is not a permanent deletion
-    assert "cannot be undone" not in tool_description(route("delete", "/b/{id}/tags"), "detachTags", "", {})
-    assert "cannot be undone" in tool_description(route("delete", "/d/{id}/"), "documents_destroy", "", {})
-    assert "cannot be undone" in tool_description(route("delete", "/b/{id}"), "deleteBookmark", "", {})
+def test_every_delete_gets_hint_and_note_whatever_its_name():
+    assert tool_annotations("DELETE", "removeX").destructive_hint
+    assert "cannot be undone" in tool_description(route("delete", "/x/{id}"), "removeX", "", {})
+
+
+def test_a_delete_listed_as_not_destructive_gets_neither():
+    assert not tool_annotations("DELETE", "deleteTagLink", not_destructive={"deleteTagLink"}).destructive_hint
+    assert "cannot be undone" not in tool_description(route("delete", "/x/{id}"), "deleteTagLink", "", {},
+                                                      not_destructive={"deleteTagLink"})
+
+
+def test_describer_uses_one_list_for_hint_and_note():
+    from types import SimpleNamespace as NS
+    from fastmcp.server.providers.openapi import OpenAPITool
+    from sesamcp.tools.describe import describer
+    for names, expected in (((), True), (("detachTags",), False)):
+        tool = OpenAPITool.model_construct(name="detachTags", description="Detach.")
+        describer(not_destructive=names)(route("delete", "/b/{id}/tags"), tool)
+        assert tool.annotations.destructive_hint is expected
+        assert ("cannot be undone" in tool.description) is expected
 
 
 async def test_403_names_where_to_widen():

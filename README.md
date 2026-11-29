@@ -6,7 +6,7 @@
 - **Link once:** an account at your provider is tied to the app's own key, asked for one time.
 - **A library and a service:** `sesamcp.server.build_server` for a server of your own in Python, or the image `ghcr.io/marceltov/sesamcp` with one YAML file.
 
-Docs: [quick start](https://marceltov.github.io/sesamcp/getting-started/), [sign-in](https://marceltov.github.io/sesamcp/sign-in/), [configuration](https://marceltov.github.io/sesamcp/configuration/), [showcase](https://marceltov.github.io/sesamcp/showcase/).
+Docs: [quick start](https://sesamcp.marceltov.de/getting-started/), [sign-in](https://sesamcp.marceltov.de/sign-in/), [configuration](https://sesamcp.marceltov.de/configuration/), [showcase](https://sesamcp.marceltov.de/showcase/).
 
 ```bash
 docker run --rm -v ./sesamcp.yaml:/c.yaml ghcr.io/marceltov/sesamcp sesamcp check /c.yaml
@@ -14,6 +14,6 @@ docker run --rm -v ./sesamcp.yaml:/c.yaml ghcr.io/marceltov/sesamcp sesamcp chec
 
 ## Licence
 
-[GNU Affero General Public License v3.0](https://github.com/Marceltov/sesamcp/blob/main/LICENSE), or a [commercial licence](https://marceltov.github.io/sesamcp/licensing/) for closed products. Outside contributions need the [CLA](https://github.com/Marceltov/sesamcp/blob/main/CLA.md).
+[GNU Affero General Public License v3.0](https://github.com/Marceltov/sesamcp/blob/main/LICENSE), or a [commercial licence](https://sesamcp.marceltov.de/licensing/) for closed products. Outside contributions need the [CLA](https://github.com/Marceltov/sesamcp/blob/main/CLA.md).
 
 Sesamcp grew out of mcp-login-oauth and mcp-login-proxy, which it replaces.

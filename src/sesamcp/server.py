@@ -169,13 +169,24 @@ class HealthMiddleware:
         await self.app(scope, receive, send)
 
 
-def serve(mcp: FastMCP, mode: str, env: Mapping[str, str] = os.environ, schemes: tuple[str, ...] = ()) -> None:
-    """Serve over streamable HTTP with MCP_HOST, MCP_PORT, MCP_PATH and MCP_ALLOWED_HOSTS."""
-    host = env.get("MCP_HOST", DEFAULT_HOST)
-    port = int(env.get("MCP_PORT", DEFAULT_PORT))
-    path = env.get("MCP_PATH", DEFAULT_PATH)
-    hosts = [h.strip() for h in env.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
-    app = build_http_app(mcp, mode, path=path, allowed_hosts=hosts or None, schemes=schemes)
-    print(f"Serving {mcp.name} on http://{host}:{port}{path} (auth mode: {mode}; host protection "
-          f"{'ON: ' + ', '.join(hosts) if hosts else 'OFF'})", file=sys.stderr)
+def allowed_hosts(env: Mapping[str, str]) -> list[str]:
+    return [h.strip() for h in env.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+
+
+def app_from_env(mcp: FastMCP, mode: str, env: Mapping[str, str] = os.environ):
+    """The app production serves, with MCP_PATH and MCP_ALLOWED_HOSTS. Tests run this same app (sesamcp.testing)."""
+    return build_http_app(mcp, mode, path=env.get("MCP_PATH", DEFAULT_PATH), allowed_hosts=allowed_hosts(env) or None)
+
+
+def run(app, env: Mapping[str, str] = os.environ) -> None:
+    """Serve an app on MCP_HOST and MCP_PORT."""
+    host, port = env.get("MCP_HOST", DEFAULT_HOST), int(env.get("MCP_PORT", DEFAULT_PORT))
+    hosts = allowed_hosts(env)
+    print(f"Serving on http://{host}:{port} (host protection {'ON: ' + ', '.join(hosts) if hosts else 'OFF'})",
+          file=sys.stderr)
     uvicorn.run(app, host=host, port=port)
+
+
+def serve(mcp: FastMCP, mode: str, env: Mapping[str, str] = os.environ) -> None:
+    """Build the app from the environment and serve it."""
+    run(app_from_env(mcp, mode, env), env)

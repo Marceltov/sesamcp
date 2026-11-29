@@ -1,6 +1,6 @@
 site_name: Sesamcp
 site_description: "An MCP server with real sign-in in front of any API: each person signs in as themselves, through your identity provider or with their own key."
-site_url: https://marceltov.github.io/sesamcp/
+site_url: https://sesamcp.marceltov.de/
 repo_url: https://github.com/Marceltov/sesamcp
 repo_name: Marceltov/sesamcp
 edit_uri: edit/main/docs/

@@ -220,6 +220,15 @@ class OpenApi(_Strict):
     toolset_prefix: str = ""  # stripped before taking the first segment, e.g. /api/
     never_exposed: list[str] = []  # path prefixes that never become tools
     guides: dict[str, str] = {}  # operationId -> description replacing the spec's
+    read_only: list[str] = []  # operations that only read although their method says otherwise (a POST search)
+    destructive: list[str] = []  # operations that destroy although their method doesn't say so (a POST action)
+    not_destructive: list[str] = []  # a DELETE that only detaches, a PUT that only adds
+    open_world: list[str] = []  # operations that reach beyond the app (it fetches a URL, sends mail)
+
+    @property
+    def annotation_sets(self) -> dict[str, list[str]]:
+        return {"read_only": self.read_only, "destructive": self.destructive,
+                "not_destructive": self.not_destructive, "open_world": self.open_world}
 
 
 class ServiceConfig(_Strict):

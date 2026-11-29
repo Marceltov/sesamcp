@@ -9,23 +9,25 @@ CURSOR_NOTE = "Paginated: pass the result's `nextCursor` as `cursor` for the nex
 DELETE_NOTE = "Deletes permanently; this cannot be undone."
 
 
-def tool_annotations(method: str, name: str, *, non_destructive: Collection[str] = (),
+def tool_annotations(method: str, name: str, *, not_destructive: Collection[str] = (),
                      read_only: Collection[str] = (), destructive: Collection[str] = (),
                      open_world: Collection[str] = ()) -> ToolAnnotations:
-    """GET reads. DELETE is destructive and idempotent, and so is PUT (it replaces) unless it only adds.
+    """GET reads. DELETE is destructive and idempotent, and so is PUT (it replaces), unless `not_destructive`
+    lists it (a DELETE that only detaches, a PUT that only adds).
     PATCH is an idempotent edit. POST creates. The sets name the operations the method gets wrong
     (a POST search reads, a POST action destroys) and the ones that reach beyond the app."""
     method = method.upper()
     reads = method == "GET" or name in read_only
     return ToolAnnotations(
         read_only_hint=reads,
-        destructive_hint=not reads and (name in destructive or method == "DELETE"
-                                       or (method == "PUT" and name not in non_destructive)),
+        destructive_hint=not reads and (name in destructive
+                                       or (method in ("DELETE", "PUT") and name not in not_destructive)),
         idempotent_hint=reads or method in ("DELETE", "PUT", "PATCH"),
         open_world_hint=name in open_world)
 
 
-def tool_description(route, name: str, spec_text: str, guides: Mapping[str, str]) -> str:
+def tool_description(route, name: str, spec_text: str, guides: Mapping[str, str],
+                     *, not_destructive: Collection[str] = ()) -> str:
     """The endpoint, then a guide where there is one, else the spec's text and what the method implies."""
     method = route.method.upper()
     parts = [f"{method} {route.path}"]
@@ -36,8 +38,8 @@ def tool_description(route, name: str, spec_text: str, guides: Mapping[str, str]
             parts.append(spec_text)
         if any(p.name == "cursor" for p in route.parameters):
             parts.append(CURSOR_NOTE)
-        if method == "DELETE" and any(w in name.lower() for w in ("delete", "destroy")):
-            parts.append(DELETE_NOTE)  # not for a DELETE that detaches or unlinks
+        if method == "DELETE" and name not in not_destructive:
+            parts.append(DELETE_NOTE)
     return "\n\n".join(parts)
 
 
@@ -49,7 +51,8 @@ def describer(guides: Mapping[str, str] = {}, **annotation_sets: Collection[str]
         if not isinstance(component, OpenAPITool):
             return
         component.description = tool_description(route, component.name, (component.description or "").strip(),
-                                                  guides)
+                                                  guides,
+                                                  not_destructive=annotation_sets.get("not_destructive", ()))
         component.annotations = tool_annotations(route.method, component.name, **annotation_sets)
         component.output_schema = None
     return describe

@@ -23,13 +23,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from sesamcp.config import Config
+from sesamcp.config import Config, ConfigError
 from sesamcp.credentials import headers_for
 from sesamcp.login import build_provider
 from sesamcp.proxy.forward import Forwarder
 from sesamcp.server import build_error_server, build_http_app, build_server
 from sesamcp.signin import BearerPrefixMiddleware
-from sesamcp.tools.select import resolve_toolsets
+from sesamcp.tools.select import is_operation, resolve_toolsets
 from sesamcp.tools.spec import SpecSource, resolve_spec
 
 MCP_PATH = "/mcp"
@@ -80,6 +80,14 @@ def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"),
 build_app = build_proxy_app  # mcp-login-proxy's name
 
 
+def check_names(spec: dict, sets: dict[str, list[str]]) -> None:
+    """A misspelt operation in an annotation set would silently change nothing: refuse it."""
+    known = {op["operationId"] for item in spec["paths"].values() for op in item.values() if is_operation(op)}
+    for where, names in sets.items():
+        if unknown := sorted(set(names) - known):
+            raise ConfigError(f"openapi.{where} names {', '.join(unknown)}, which the spec does not have")
+
+
 def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, env: dict | None = None,
                       api_transport: httpx2.AsyncBaseTransport | None = None,
                       spec_transport: httpx2.BaseTransport | None = None,
@@ -92,6 +100,7 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
     source = SpecSource(**openapi.spec.model_dump())
     try:
         spec, origin = resolve_spec(source, transport=spec_transport)
+        check_names(spec, openapi.annotation_sets)
     except Exception as e:  # noqa: BLE001 — every cause is shown by the error server
         print(f"sesamcp: {e}", file=sys.stderr)
         return build_http_app(build_error_server(name, e), "token", **http_app_args)
@@ -106,7 +115,8 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
     mcp = build_server(name=name, service_name=service.service_name, spec=spec, headers_for=headers,
                        toolsets=toolsets, auth=provider, static_variable=service.static_tokens,
                        never_exposed=tuple(openapi.never_exposed), toolset_prefix=openapi.toolset_prefix,
-                       guides=openapi.guides, instructions=service.instructions,
+                       guides=openapi.guides, annotation_sets=openapi.annotation_sets,
+                       instructions=service.instructions,
                        favicon=str(service.favicon) if service.favicon else None,
                        client=httpx2.AsyncClient(base_url=openapi.api_url, transport=api_transport, timeout=60))
     return build_http_app(mcp, "both", path=MCP_PATH, **http_app_args)

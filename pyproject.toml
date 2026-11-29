@@ -33,7 +33,7 @@ classifiers = [
 ]
 
 [project.urls]
-Documentation = "https://marceltov.github.io/sesamcp/"
+Documentation = "https://sesamcp.marceltov.de/"
 Source = "https://github.com/Marceltov/sesamcp"
 Issues = "https://github.com/Marceltov/sesamcp/issues"
 

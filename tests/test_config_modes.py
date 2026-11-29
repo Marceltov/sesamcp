@@ -90,3 +90,38 @@ def test_verify_defaults_to_get(tmp_path):
     service = load(tmp_path, "service_name: App\nupstream: http://x/mcp\n" + KEY_FIELD
                    + "login:\n  verify: {request: {url: 'http://app/api/me'}}\n")
     assert service.login.verify.request.method == "GET"
+
+
+OPENAPI = ("service_name: App\n" + KEY_FIELD + "login:\n" + VERIFY + "upstream_headers: {Authorization: 'Bearer {api_key}'}\n"
+           "openapi:\n  api_url: http://app/api\n  spec: {file: " + str(CONFIGS.parent / "specs" / "petstore.json") + "}\n")
+
+
+def test_annotation_sets_in_the_config(tmp_path):
+    openapi = load(tmp_path, OPENAPI + "  not_destructive: [deletePet]\n  read_only: [createPet]\n"
+                   "  destructive: [createPet]\n  open_world: [listPets]\n").openapi
+    assert openapi.not_destructive == ["deletePet"] and openapi.open_world == ["listPets"]
+
+
+async def test_annotation_sets_reach_the_tools(tmp_path):
+    from sesamcp import testing
+    text = OPENAPI + "  not_destructive: [deletePet]\n  open_world: [listPets]\nstatic_tokens: api_key\n"
+    from sesamcp.app import build_openapi_app
+    from sesamcp.config import Config
+    app = build_openapi_app(Config(service=load(tmp_path, text), base_url="https://mcp.example", oauth_secret="s"),
+                            store_dir=tmp_path / "oauth")
+    async with testing.client(app, "Bearer raw") as client:
+        tools = {t.name: t for t in await client.list_tools()}
+    assert tools["deletePet"].annotations.destructive_hint is False
+    assert "cannot be undone" not in tools["deletePet"].description
+    assert tools["listPets"].annotations.open_world_hint is True
+
+
+async def test_an_unknown_operation_in_a_set_is_named(tmp_path):
+    from sesamcp import testing
+    from sesamcp.app import build_openapi_app
+    from sesamcp.config import Config
+    service = load(tmp_path, OPENAPI + "  not_destructive: [delletePet]\nstatic_tokens: api_key\n")
+    app = build_openapi_app(Config(service=service, base_url="https://mcp.example", oauth_secret="s"),
+                            store_dir=tmp_path / "oauth")
+    async with testing.client(app, "Bearer raw") as client:
+        assert "delletePet" in str(await client.call_tool("startup_error", {}))
