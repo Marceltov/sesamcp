@@ -181,3 +181,19 @@ async def test_an_unknown_spec_value_is_named(tmp_path):
     app = openapi_app(tmp_path, "  headers: {X-V: '{spec.info.nope}'}\n")
     async with testing.client(app, "Bearer raw") as client:
         assert "spec.info.nope" in str(await client.call_tool("startup_error", {}))
+
+
+def test_max_file_bytes(tmp_path):
+    assert load(tmp_path, OPENAPI).openapi.max_file_bytes == 10 * 1024 * 1024
+    assert load(tmp_path, OPENAPI + "  max_file_bytes: 5\n").openapi.max_file_bytes == 5
+    with pytest.raises(ConfigError, match="max_file_bytes"):
+        load(tmp_path, OPENAPI + "  max_file_bytes: 0\n")
+
+
+async def test_max_file_bytes_reaches_the_tools(tmp_path):
+    import httpx2
+    from sesamcp import testing
+    app = openapi_app(tmp_path, "  max_file_bytes: 5\n", httpx2.MockTransport(
+        lambda r: httpx2.Response(200, content=b"%PDF-1.7", headers={"content-type": "application/pdf"})))
+    async with testing.client(app, "Bearer raw") as client:
+        assert (await client.call_tool("listPets", {}, raise_on_error=False)).is_error

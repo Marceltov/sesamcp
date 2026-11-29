@@ -238,6 +238,7 @@ class OpenApi(_Strict):
     guides: dict[str, str] = {}  # operationId -> description replacing the spec's
     overlays: list[Path] = []  # OpenAPI Overlay 1.x files patching the spec, relative to this config file
     headers: dict[str, str] = {}  # on every call; `{spec.info.version}` is a value of the spec
+    max_file_bytes: int = Field(10 * 1024 * 1024, gt=0)  # a larger file is an error, not an answer
     read_only: list[str] = []  # operations that only read although their method says otherwise (a POST search)
     destructive: list[str] = []  # operations that destroy although their method doesn't say so (a POST action)
     not_destructive: list[str] = []  # a DELETE that only detaches, a PUT that only adds

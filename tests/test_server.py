@@ -33,7 +33,8 @@ def headers_for(grant: dict) -> dict[str, str]:
 
 
 def make(api, **kw):
-    client = httpx2.AsyncClient(base_url="http://app/api", transport=httpx2.MockTransport(api.handler))
+    client = kw.pop("client", None) or httpx2.AsyncClient(base_url="http://app/api",
+                                                          transport=httpx2.MockTransport(api.handler))
     args = dict(name="Pets MCP", service_name="Pets", spec=SPEC, headers_for=headers_for, toolsets=None,
                 static_variable="api_key", client=client, never_exposed=("/admin",))
     return build_server(**{**args, **kw})

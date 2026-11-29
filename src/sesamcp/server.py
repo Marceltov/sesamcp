@@ -29,6 +29,7 @@ from sesamcp.signin import BearerPrefixMiddleware, LoginOAuthProvider
 from sesamcp.tools.auth import GrantAuth, TokenCaptureMiddleware
 from sesamcp.tools.body import pass_undeclared
 from sesamcp.tools.describe import describer
+from sesamcp.tools.files import MAX_FILE_BYTES, answer_files, file_hook
 from sesamcp.tools.refusal import refusal_hook
 from sesamcp.tools.select import select_operations
 
@@ -47,7 +48,7 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
                  icons: list[Icon] | None = None, favicon: str | None = None,
                  extra: Callable[[FastMCP, httpx2.AsyncClient], None] | None = None,
                  client: httpx2.AsyncClient | None = None, timeout: float = 60,
-                 permission_hint: str | None = None,
+                 permission_hint: str | None = None, max_file_bytes: int = MAX_FILE_BYTES,
                  describe: Callable | None = None) -> FastMCP:
     """One tool per selected operation (see tools.select), described by tools.describe; every call carries
     `headers_for(grant)` and nothing the client sent. `extra(mcp, client)` adds hand-written tools (a
@@ -60,12 +61,14 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
     client.auth = GrantAuth(headers_for, static_variable)
     prefix = urlsplit(str(client.base_url)).path.rstrip("/")
     client.event_hooks = {**client.event_hooks,
-                          "response": [*client.event_hooks["response"], refusal_hook(service_name, prefix, permission_hint)]}
+                          "response": [*client.event_hooks["response"], refusal_hook(service_name, prefix, permission_hint),
+                                       file_hook(max_file_bytes)]}
     describe = describe or describer(guides, **annotation_sets)
 
     def component(route, tool) -> None:
         describe(route, tool)
         pass_undeclared(route, tool)
+        answer_files(tool)
 
     mcp = FastMCP.from_openapi(
         openapi_spec=select_operations(spec, toolsets=toolsets, never_exposed=never_exposed, replaced=replaced,
