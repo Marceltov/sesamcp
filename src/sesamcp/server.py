@@ -46,10 +46,12 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
                  icons: list[Icon] | None = None, favicon: str | None = None,
                  extra: Callable[[FastMCP, httpx2.AsyncClient], None] | None = None,
                  client: httpx2.AsyncClient | None = None, timeout: float = 60,
-                 permission_hint: str | None = None) -> FastMCP:
+                 permission_hint: str | None = None,
+                 describe: Callable | None = None) -> FastMCP:
     """One tool per selected operation (see tools.select), described by tools.describe; every call carries
     `headers_for(grant)` and nothing the client sent. `extra(mcp, client)` adds hand-written tools (a
-    download, an upload) for the paths in `replaced`."""
+    download, an upload) for the paths in `replaced`. `describe(route, component)` replaces the standard
+    describer (tools.describe) for a server with its own description rules."""
     if client is None:
         if not api_url:
             raise ValueError("build_server needs api_url or client")
@@ -66,7 +68,7 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
         validate_output=False,
         # The client's headers carry the MCP login, never meant for the app.
         forward_client_headers=False,
-        mcp_component_fn=describer(guides, **annotation_sets))
+        mcp_component_fn=describe or describer(guides, **annotation_sets))
     if extra:
         extra(mcp, client)
     register_routes(mcp, favicon)
@@ -135,9 +137,10 @@ def validate_base_url(url: str) -> str:
 
 
 def build_http_app(mcp: FastMCP, mode: str, *, path: str = DEFAULT_PATH, allowed_hosts: list[str] | None = None,
-                   **http_app_args):
+                   schemes: tuple[str, ...] = (), **http_app_args):
     """FastMCP's app behind the gate of the auth mode. The Host allowlist is open unless `allowed_hosts`
-    is given: the server is reached by LAN address or through a reverse proxy, and the login is the gate."""
+    is given: the server is reached by LAN address or through a reverse proxy, and the login is the gate.
+    `schemes` are further Authorization schemes `both` mode reads as a raw token (Paperless's `Token`)."""
     if allowed_hosts:
         inner = mcp.http_app(path=path, allowed_hosts=allowed_hosts, **http_app_args)
     else:
@@ -145,17 +148,17 @@ def build_http_app(mcp: FastMCP, mode: str, *, path: str = DEFAULT_PATH, allowed
     if mode == "token":
         return TokenCaptureMiddleware(inner)
     if mode == "both":
-        return BearerPrefixMiddleware(inner)  # a raw token without `Bearer ` reaches verify_static too
+        return BearerPrefixMiddleware(inner, schemes)  # a raw token without `Bearer ` reaches verify_static too
     return inner
 
 
-def serve(mcp: FastMCP, mode: str, env: Mapping[str, str] = os.environ) -> None:
+def serve(mcp: FastMCP, mode: str, env: Mapping[str, str] = os.environ, schemes: tuple[str, ...] = ()) -> None:
     """Serve over streamable HTTP with MCP_HOST, MCP_PORT, MCP_PATH and MCP_ALLOWED_HOSTS."""
     host = env.get("MCP_HOST", DEFAULT_HOST)
     port = int(env.get("MCP_PORT", DEFAULT_PORT))
     path = env.get("MCP_PATH", DEFAULT_PATH)
     hosts = [h.strip() for h in env.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
-    app = build_http_app(mcp, mode, path=path, allowed_hosts=hosts or None)
+    app = build_http_app(mcp, mode, path=path, allowed_hosts=hosts or None, schemes=schemes)
     print(f"Serving {mcp.name} on http://{host}:{port}{path} (auth mode: {mode}; host protection "
           f"{'ON: ' + ', '.join(hosts) if hosts else 'OFF'})", file=sys.stderr)
     uvicorn.run(app, host=host, port=port)

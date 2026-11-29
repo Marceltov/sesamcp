@@ -144,3 +144,32 @@ def test_validate_base_url():
     assert validate_base_url("http://localhost:8000") == "http://localhost:8000"
     with pytest.raises(RuntimeError, match="not a valid OAuth issuer"):
         validate_base_url("http://mcp.example")
+
+
+def test_describe_override(api):
+    def describe(route, component):
+        component.description = f"custom {component.name}"
+    with TestClient(build_http_app(make(api, describe=describe), "token", json_response=True, stateless_http=True),
+                    base_url=BASE) as http:
+        assert tools(http, "k1")["listPets"]["description"] == "custom listPets"
+
+
+def test_token_scheme_is_stripped():
+    from sesamcp.tools.auth import strip_scheme
+    assert strip_scheme("Token abc") == "abc" and strip_scheme("Bearer abc") == "abc" and strip_scheme("abc") == "abc"
+
+
+def test_both_mode_rewrites_extra_schemes(api, tmp_path):
+    async def check(form):
+        return {"api_key": form["password"]}
+
+    async def static(token):
+        return {"api_key": token}
+    provider = LoginOAuthProvider(base_url=BASE, store=build_store(tmp_path, secret="k", salt="t"),
+                                  service_name="Pets", fields=[LoginField("password", "Key", type="password")],
+                                  check_login=check, verify_static=static, token_prefix="pets_", failed_login_delay=0)
+    app = build_http_app(make(api, auth=provider), "both", schemes=("Token",), json_response=True,
+                         stateless_http=True)
+    with TestClient(app, base_url=BASE) as http:
+        assert call(http, "listPets", "Token raw-key").status_code == 200
+        assert api.seen[-1].headers["x-api-key"] == "raw-key"

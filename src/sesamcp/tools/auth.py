@@ -15,9 +15,9 @@ OPEN_PATHS = ("/health", "/favicon.ico")
 
 
 def strip_scheme(value: str) -> str:
-    """The bare token from an Authorization value: clients send it raw or with `Bearer `."""
+    """The bare token from an Authorization value: clients send it raw, or with `Bearer ` or `Token `."""
     scheme, _, rest = value.strip().partition(" ")
-    return rest.strip() if scheme.lower() == "bearer" else value.strip()
+    return rest.strip() if scheme.lower() in ("bearer", "token") else value.strip()
 
 
 class GrantAuth(httpx2.Auth):
