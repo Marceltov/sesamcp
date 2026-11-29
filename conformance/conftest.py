@@ -1,0 +1,90 @@
+"""Starts the example server of one language and knows how a person signs in there; everything else is in wire.py and the tests."""
+
+import contextlib
+import os
+import re
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from wire import Server
+
+HERE = Path(__file__).parent
+ROOT = HERE.parent
+
+
+def pytest_addoption(parser):
+    parser.addoption("--target", choices=["python", "typescript"], required=True)
+
+
+class PythonTarget:
+    command = ["uv", "run", "--project", str(ROOT / "python"), "--python", "3.12", "python", str(HERE / "targets" / "server.py")]
+
+    def __init__(self, data: Path):
+        pass
+
+    def sign_in(self, browser: httpx.Client, page: str, person: str) -> str | None:
+        """From the page /authorize sent the browser to, to the URL the client gets back; None when the person is refused."""
+        form = browser.post(page.split("?")[0], data={"id": httpx.URL(page).params["id"], "email": person, "password": "pw"})
+        return form.headers["location"] if form.status_code == 302 else None
+
+
+class TypescriptTarget:
+    command = ["node", str(HERE / "targets" / "server.mjs")]
+
+    def __init__(self, data: Path):
+        self.data = data
+
+    def sign_in(self, browser: httpx.Client, page: str, person: str) -> str | None:
+        url = httpx.URL(page)
+        base = f"{url.scheme}://{url.netloc.decode()}"
+        query, mail = url.query.decode(), self.data / f"{person}.code"
+        mail.unlink(missing_ok=True)
+        browser.post(f"{base}/api/auth/email-otp/send-verification-otp", headers={"origin": base},
+                     json={"email": person, "type": "sign-in", "oauth_query": query})
+        if not mail.exists():
+            return None
+        signed = browser.post(f"{base}/api/auth/sign-in/email-otp", headers={"origin": base},
+                              json={"email": person, "otp": mail.read_text(), "oauth_query": query})
+        consent = httpx.URL(base).join(signed.json()["url"])
+        assert consent.path == "/consent", consent
+        agreed = browser.post(f"{base}/api/auth/oauth2/consent", headers={"origin": base},
+                              json={"accept": True, "oauth_query": consent.query.decode()})
+        return agreed.json()["url"]
+
+
+TARGETS = {"python": PythonTarget, "typescript": TypescriptTarget}
+
+
+@pytest.fixture(scope="session")
+def server(request, tmp_path_factory):
+    data = tmp_path_factory.mktemp("data")
+    target = TARGETS[request.config.getoption("--target")](data)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    base = f"http://localhost:{port}"
+    log = (data / "server.log").open("w")
+    proc = subprocess.Popen(target.command, stdout=log, stderr=subprocess.STDOUT,
+                            env={**os.environ, "PORT": str(port), "PUBLIC_URL": base, "DATA_DIR": str(data)})
+    try:
+        for _ in range(300):
+            with contextlib.suppress(httpx.HTTPError):
+                if httpx.get(f"{base}/health").status_code == 200:
+                    break
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        else:
+            pytest.exit("the example server did not start:\n" + (data / "server.log").read_text())
+        if proc.poll() is not None:
+            pytest.exit("the example server stopped:\n" + (data / "server.log").read_text())
+        yield Server(base, target.sign_in, data / "server.log")
+    finally:
+        proc.terminate()
+        proc.wait(10)
+        log.close()

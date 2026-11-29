@@ -42,6 +42,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
+from sesamcp.access import Access
 from sesamcp.signin.oidc import OidcClient, OidcError, OidcLogin, pkce_pair
 from sesamcp.signin.pages import LoginField, PageTheme, dead_end_page, login_page
 
@@ -79,7 +80,8 @@ class LoginOAuthProvider(OAuthProvider):
                  access_ttl: int = 3600, refresh_ttl: int = 30 * 24 * 3600, failed_login_delay: float = 1.0,
                  max_login_attempts: int = 5, oidc: OidcLogin | None = None,
                  theme: PageTheme | None = None, check_identity: CheckIdentity | None = None,
-                 form_group: str = "Use an API key or password instead", link: bool = False):
+                 form_group: str = "Use an API key or password instead", link: bool = False,
+                 access: Access | None = None):
         super().__init__(base_url=base_url,
                          client_registration_options=ClientRegistrationOptions(enabled=True),
                          revocation_options=RevocationOptions(enabled=True))
@@ -100,6 +102,7 @@ class LoginOAuthProvider(OAuthProvider):
         self.check_identity = check_identity or (None if self.fields else check_login)
         self.form_group = form_group
         self.link = link
+        self.access = access
         self.token_prefix = token_prefix
         self.on_revoke = on_revoke
         self.verify_static = verify_static
@@ -140,6 +143,8 @@ class LoginOAuthProvider(OAuthProvider):
         if not data:
             raise TokenError("invalid_grant", "Authorization code not found or already used.")
         await self.store.delete(authorization_code.code, collection="codes")
+        if not await self._stands(data["grant"]):
+            raise TokenError("invalid_grant", "This connection was revoked.")
         return await self._issue(client.client_id, authorization_code.scopes, data["grant"],
                                  authorization_code.resource)
 
@@ -160,6 +165,8 @@ class LoginOAuthProvider(OAuthProvider):
         if not self._for_us(data.get("resource")):
             # Bound to another server, or to our old URL (base URL changed): make the client log in again.
             raise TokenError("invalid_grant", "Refresh token was issued for another resource.")
+        if not await self._stands(data["grant"]):
+            raise TokenError("invalid_grant", "This connection was revoked.")
         if not set(scopes) <= set(refresh_token.scopes):
             raise TokenError("invalid_scope", "Requested scopes exceed the original grant.")
         await self._drop(data["access"], refresh_token.token)  # rotate: the old pair dies, the grant lives on
@@ -168,7 +175,7 @@ class LoginOAuthProvider(OAuthProvider):
 
     async def load_access_token(self, token: str) -> AccessToken | None:
         data = await self.store.get(token, collection="access")
-        if not data or not self._for_us(data.get("resource")):
+        if not data or not self._for_us(data.get("resource")) or not await self._stands(data["grant"]):
             return None
         return AccessToken(token=token, client_id=data["client_id"], scopes=data["scopes"],
                            expires_at=data["expires_at"], resource=data.get("resource"),
@@ -476,6 +483,10 @@ class LoginOAuthProvider(OAuthProvider):
         # Keep a short-lived marker instead of deleting, so a replayed form gets an honest answer.
         await self.store.put(pending_id, {"done": True}, collection="pending", ttl=self.pending_ttl)
         redirect = str(params.redirect_uri)
+        if self.access:
+            client = await self.get_client(pending["client_id"])
+            name = (client.client_name if client else None) or pending["client_id"]
+            grant = await self.access.connect(grant, pending["client_id"], name)
         code = AuthorizationCode(code=self.token_prefix + secrets.token_urlsafe(32), client_id=pending["client_id"],
                                  scopes=params.scopes or [], expires_at=time.time() + self.code_ttl,
                                  code_challenge=params.code_challenge, redirect_uri=params.redirect_uri,
@@ -488,6 +499,9 @@ class LoginOAuthProvider(OAuthProvider):
                                                        iss=str(self.issuer_url)), status_code=302)
 
     # -- helpers ----------------------------------------------------------------------------
+
+    async def _stands(self, grant: dict) -> bool:
+        return self.access is None or await self.access.stands(grant)
 
     def _for_us(self, resource: str | None) -> bool:
         """RFC 8707 audience check: the base URL or the MCP endpoint. Clients that sent no resource pass."""
