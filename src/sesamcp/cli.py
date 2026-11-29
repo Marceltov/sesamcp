@@ -53,9 +53,6 @@ def main() -> None:
         sys.exit(1)
     import uvicorn
 
-    from sesamcp.app import build_openapi_app, build_proxy_app
-    if config.service.openapi:
-        app = build_openapi_app(config, env=dict(os.environ))
-    else:
-        app = build_proxy_app(config)
+    from sesamcp.app import build_service_app
+    app = build_service_app(config, env=dict(os.environ))
     uvicorn.run(app, host=os.environ.get("MCP_HOST", "0.0.0.0"), port=config.port, log_level="warning")

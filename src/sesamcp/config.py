@@ -53,6 +53,8 @@ class FormField(_Strict):
     link: Link | None = None  # where to get the value, on the label's line
     path: list[str] = []  # the way there in the upstream's UI
     bullets: Bullets | None = None  # what the value needs, e.g. a token's scopes
+    group: str | None = None  # fields of one group fold under this line
+    trim: bool | None = None  # spaces around the value go; default: for every type but password
 
     @model_validator(mode="after")
     def _valid(self):
@@ -63,7 +65,8 @@ class FormField(_Strict):
         return LoginField(self.name, self.label, type=self.type, required=self.required,
                           autocomplete=self.autocomplete, hint=self.hint, icon=self.icon,
                           link=(self.link.text, self.link.url) if self.link else None, path=tuple(self.path),
-                          bullets=(self.bullets.label, tuple(self.bullets.items)) if self.bullets else None)
+                          bullets=(self.bullets.label, tuple(self.bullets.items)) if self.bullets else None,
+                          group=self.group)
 
 
 class Theme(_Strict):
@@ -314,15 +317,30 @@ def _required(env: Mapping[str, str], name: str, why: str) -> str:
     return value
 
 
-_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(\}|:-)")
 
 
 def _substitute(text: str, env: Mapping[str, str]) -> str:
-    def one(m: re.Match) -> str:
-        if m.group(1) not in env:
-            raise ConfigError(f"the config file references ${{{m.group(1)}}}, which is not set")
-        return env[m.group(1)]
-    return _ENV_REF.sub(one, text)
+    """`${NAME}` and, as in a shell, `${NAME:-default}` (for unset or empty; the default may hold another
+    reference). A value from the environment is inserted as it is, never expanded again."""
+    out, at = [], 0
+    while m := _ENV_REF.search(text, at):
+        out.append(text[at:m.start()])
+        name, at = m.group(1), m.end()
+        if m.group(2) == "}":
+            if name not in env:
+                raise ConfigError(f"the config file references ${{{name}}}, which is not set")
+            out.append(env[name])
+            continue
+        end, depth = at, 1
+        while depth and end < len(text):
+            depth += {"{": 1, "}": -1}.get(text[end], 0)
+            end += 1
+        if depth:
+            raise ConfigError(f"the config file's ${{{name}:-… has no closing brace")
+        out.append(env.get(name) or _substitute(text[at:end - 1], env))
+        at = end
+    return "".join(out) + text[at:]
 
 
 def form_grant_names(proxy: ServiceConfig) -> set[str]:
@@ -453,6 +471,21 @@ def _known(where: str, value: Any, known: set[str]) -> None:
                           f"not defined here (known: {', '.join(sorted(known)) or 'none'})")
 
 
+def _resolve_paths(data: Any, base: Path) -> None:
+    """Files the config names are relative to it, wherever the process was started."""
+    def at(*keys: str) -> Any:
+        node = data
+        for key in keys:
+            node = node.get(key) if isinstance(node, dict) else None
+        return node
+
+    for node, key in ((at("theme"), "logo"), (at("openapi", "spec"), "file"), (at("openapi", "spec"), "bundled")):
+        if isinstance(node, dict) and isinstance(node.get(key), str):
+            node[key] = str(base / node[key])
+    if isinstance(overlays := at("openapi", "overlays"), list):
+        at("openapi")["overlays"] = [str(base / str(p)) for p in overlays]
+
+
 def load_service_config(path: Path, env: Mapping[str, str]) -> ServiceConfig:
     try:
         text = path.read_text()
@@ -463,9 +496,7 @@ def load_service_config(path: Path, env: Mapping[str, str]) -> ServiceConfig:
     except yaml.YAMLError as e:
         raise ConfigError(f"{path} is not valid YAML: {e}") from None
     try:
-        openapi = data.get("openapi") if isinstance(data, dict) else None
-        if isinstance(openapi, dict) and isinstance(openapi.get("overlays"), list):
-            openapi["overlays"] = [str(path.parent / str(p)) for p in openapi["overlays"]]
+        _resolve_paths(data, path.parent)
         proxy = ServiceConfig.model_validate(data or {})
     except ValidationError as e:
         problems = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'file'}: {err['msg']}" for err in e.errors())

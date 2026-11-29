@@ -16,7 +16,7 @@ A missing or invalid setting stops the container at startup with a message namin
 
 ## The config file
 
-`${NAME}` is replaced from the environment when the file is loaded; a name that isn't set is an error. `{name}` placeholders are filled per login or per request from the variables below. `{{` and `}}` are literal braces.
+`${NAME}` is replaced from the environment when the file is loaded; a name that isn't set is an error. `${NAME:-default}` uses the default for an unset or empty name, and the default may be another reference. Files the config names are relative to it. `{name}` placeholders are filled per login or per request from the variables below. `{{` and `}}` are literal braces.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -24,7 +24,7 @@ A missing or invalid setting stops the container at startup with a message namin
 | `upstream` | one of the two | Proxy mode: the MCP server's full URL, e.g. `http://trilium:8080/mcp`; the query string of each request is kept |
 | `openapi` | one of the two | OpenAPI mode: the API to make tools from (below) |
 | `instructions` | none | Added to the server's `initialize` result as `instructions` |
-| `fields` | required with a form check, none with `oidc` alone | The login form: a list of `{name, label, type, required, autocomplete, hint, icon, link, path, bullets}` (below) |
+| `fields` | required with a form check, none with `oidc` alone | The login form: a list of `{name, label, type, required, autocomplete, hint, icon, link, path, bullets, group, trim}` (below) |
 | `theme` | none | The upstream's design on the login pages (below) |
 | `favicon` | none | A URL `/favicon.ico` redirects to, e.g. the upstream app's own icon, for clients that show a connector with its domain's favicon |
 | `icons` | none | `openapi` only: `{src, mime_type, sizes}` entries clients may show for the connector |
@@ -50,6 +50,8 @@ Text fields are trimmed before they're used; password fields are passed exactly 
 | `link` | `{text, url}` on the label's line, opening in a new tab |
 | `path` | The way there in the upstream's UI, e.g. `[Settings, Security, API tokens]` |
 | `bullets` | `{label, items}`, a list of what the value needs, e.g. `{label: Scopes, items: [read, draft]}` |
+| `group` | Fields of one group fold under this line, closed at first |
+| `trim` | Spaces around the value go. Default: for every type but `password`; `true` suits a pasted key |
 
 ### `theme`
 

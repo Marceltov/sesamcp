@@ -72,7 +72,7 @@ def grant_variables(proxy: ServiceConfig) -> set[str]:
 
 def form_values(proxy: ServiceConfig, form: dict) -> dict[str, str]:
     """The form's values by field; text fields are trimmed (a pasted code), passwords never are."""
-    return {f.name: (v if f.type == "password" else v.strip())
+    return {f.name: (v.strip() if (f.type != "password" if f.trim is None else f.trim) else v)
             for f in proxy.fields for v in [form.get(f.name, "")]}
 
 

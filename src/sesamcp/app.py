@@ -30,7 +30,7 @@ from sesamcp.config import Config, ConfigError
 from sesamcp.credentials import headers_for, pick
 from sesamcp.login import build_provider
 from sesamcp.proxy.forward import Forwarder
-from sesamcp.server import build_error_server, build_http_app, build_server
+from sesamcp.server import allowed_hosts, build_error_server, build_http_app, build_server
 from sesamcp.signin import BearerPrefixMiddleware
 from sesamcp.tools.overlay import OverlayError, apply_overlay
 from sesamcp.tools.select import is_operation, resolve_toolsets
@@ -144,11 +144,11 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
                        favicon=str(service.favicon) if service.favicon else None,
                        client=httpx2.AsyncClient(base_url=openapi.api_url, transport=api_transport, timeout=60,
                                                  headers=static_headers))
-    return build_http_app(mcp, "both", path=MCP_PATH, **http_app_args)
+    return build_http_app(mcp, "both", path=MCP_PATH, allowed_hosts=allowed_hosts(env or {}) or None, **http_app_args)
 
 
-def build_service_app(config: Config, store_dir: Path = Path("/data/oauth"), **kwargs):
-    """Proxy or openapi mode, as the config says."""
+def build_service_app(config: Config, store_dir: Path = Path("/data/oauth"), *, env: dict | None = None, **kwargs):
+    """Proxy or openapi mode, as the config says: the app `sesamcp` serves."""
     if config.service.openapi:
-        return build_openapi_app(config, store_dir, **kwargs)
+        return build_openapi_app(config, store_dir, env=env, **kwargs)
     return build_proxy_app(config, store_dir, **kwargs)

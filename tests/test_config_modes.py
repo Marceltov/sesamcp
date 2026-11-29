@@ -231,3 +231,63 @@ async def test_the_client_sees_the_icons_and_a_403_names_the_place(tmp_path):
     app = openapi_app(tmp_path, extra, httpx2.MockTransport(lambda r: httpx2.Response(403, json={})))
     async with testing.client(app, "Bearer raw") as client:
         assert "Settings here" in str(await client.call_tool("listPets", {}, raise_on_error=False))
+
+
+FORM = ("service_name: A\nupstream: http://a/mcp\nupstream_headers: {Authorization: 'Bearer {k}'}\n"
+        "login: {verify: {request: {url: 'http://a/me', headers: {Authorization: 'Bearer {k}'}}}}\n")
+
+
+@pytest.mark.parametrize("env,expected", [
+    ({}, "http://b"), ({"A_URL": "http://x"}, "http://x"), ({"A_PUBLIC": "http://p", "A_URL": "http://x"}, "http://p"),
+    ({"A_PUBLIC": ""}, "http://b")])
+def test_an_environment_reference_can_have_a_default(tmp_path, env, expected):
+    path = tmp_path / "c.yaml"
+    path.write_text((FORM + "fields: [{name: k, label: '${A_PUBLIC:-${A_URL:-http://b}}'}]\n"))
+    assert load_service_config(path, env).fields[0].label == expected
+
+
+def test_a_value_from_the_environment_is_not_expanded_again(tmp_path):
+    path = tmp_path / "c.yaml"
+    path.write_text(FORM + "fields: [{name: k, label: '${A:-x}'}]\n")
+    assert load_service_config(path, {"A": "${SECRET}", "SECRET": "s"}).fields[0].label == "${SECRET}"
+
+
+def test_a_field_group_and_trim(tmp_path):
+    field = load(tmp_path, FORM + "fields: [{name: k, label: K, type: password, group: Or a password}]\n").fields[0]
+    assert field.to_login_field().group == "Or a password"
+
+
+@pytest.mark.parametrize("extra,expected", [("", " k1 "), (", trim: true", "k1")])
+async def test_a_pasted_key_can_be_trimmed_a_password_never_is(tmp_path, extra, expected):
+    import httpx
+    from sesamcp.login import build_hooks
+    seen = []
+    service = load(tmp_path, FORM.replace("http://a/me', headers: {Authorization: 'Bearer {k}'}", "http://a/me', json: {k: '{k}'}")
+                   + f"fields: [{{name: k, label: K, type: password{extra}}}]\n")
+    hooks = build_hooks(service, httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda r: (seen.append(r), httpx.Response(200, json={}))[1])))
+    assert (await hooks.check_login({"k": " k1 "}))["k"] == expected
+
+
+def test_paths_are_relative_to_the_config_file(tmp_path):
+    (tmp_path / "logo.svg").write_text("<svg/>")
+    service = load(tmp_path, FORM + "fields: [{name: k, label: K}]\ntheme: {logo: logo.svg, logo_ratio: 1}\n")
+    assert service.theme.page_theme.logo.startswith("data:image/svg+xml")
+    (tmp_path / "s.json").write_text("{}")
+    text = OPENAPI.replace("login:", "login:")
+    import re as _re
+    text = _re.sub(r"(?m)^  spec:.*$", "  spec: {version_url: 'http://a/v', template: 'http://s/{version}', bundled: s.json}", text)
+    assert load(tmp_path, text).openapi.spec.bundled == tmp_path / "s.json"
+
+
+def test_allowed_hosts_count_in_config_mode(tmp_path):
+    from starlette.testclient import TestClient
+    from sesamcp.app import build_service_app
+    from sesamcp.config import Config
+    config = Config(service=load(tmp_path, OPENAPI + "static_tokens: api_key\n"), base_url="https://mcp.example", oauth_secret="s")
+    app = build_service_app(config, store_dir=tmp_path / "oauth", env={"MCP_ALLOWED_HOSTS": "mcp.example"})
+    body = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    head = {"Accept": "application/json, text/event-stream", "Authorization": "Bearer raw"}
+    with TestClient(app, base_url="https://mcp.example") as http:
+        assert http.post("/mcp", json=body, headers={**head, "Host": "evil.example"}).status_code == 421
+        assert http.post("/mcp", json=body, headers=head).status_code < 421
