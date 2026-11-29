@@ -1,8 +1,9 @@
 // The person's connections: the MCP clients they allowed, one Better Auth OAuth consent each. /mcp
 // asks `connected` at every call, so revoking a connection stops its access tokens at the next call instead of when they expire.
 /** Any Better Auth instance with Sesamcp's OAuth server in it (oauthPlugins): openAuth's, or an app's own. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type AnyAuth = { $context: Promise<any>; handler: (req: Request) => Promise<Response> };
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export type AnyAuth = { $context: Promise<any>; handler: (req: Request) => Promise<Response>; api: any };
+/* eslint-enable @typescript-eslint/no-explicit-any */
 
 /** One client the person allowed: `id` is the consent's, what revokeConnection takes. */
 export type Connection = { id: string; client_id: string; client_name: string; created_at: string };
@@ -80,4 +81,12 @@ export async function revokeConnection(auth: AnyAuth, person: string, id: string
   await a.deleteMany({ model: "oauthAccessToken", where: mine });
   await a.deleteMany({ model: "oauthConsent", where: [{ field: "id", value: id }] });
   return { ok: true };
+}
+
+/** Every connection that was last allowed before `before` ends, whoever's it is: for an app whose connections last only so long. */
+export async function endConnectionsBefore(auth: AnyAuth, before: Date): Promise<void> {
+  const rows = (await (await adapterOf(auth)).findMany({ model: "oauthConsent", where: [] })).filter(
+    (r) => new Date((r.updatedAt ?? r.createdAt) as string | Date) < before,
+  );
+  for (const r of rows) await revokeConnection(auth, String(r.userId), String(r.id));
 }

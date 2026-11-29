@@ -6,8 +6,8 @@
 // the token prefix is the app's. A token of a person whose address is no longer on the allowlist is refused. An OAuth token for /api/v1
 // stands on the person's consent as an /mcp token does: revoking the connection stops it at the next call, and its actor names the client
 // ("<email> via <client>").
-import { requestToResourceInput, verifyAccessTokenRequest } from "better-auth/oauth2";
 import { API_TOKEN_DAYS, API_TOKEN_RESOURCE, apiTokenPrefixOf, type Auth, type SignInSettings } from "../signin/accounts.js";
+import { apiTokenClaims } from "../mcp/api.js";
 import { clientName, connected } from "../mcp/connections.js";
 import { allowedPerson } from "../signin/person.js";
 
@@ -122,18 +122,9 @@ export async function restCaller(req: Request, auth: Auth, signIn: SignInSetting
     person = String(r.key.referenceId);
     scope = scopeOf(r.key.permissions);
   } else {
-    try {
-      const claims = await verifyAccessTokenRequest(requestToResourceInput(req), {
-        verifyOptions: { issuer: `${signIn.baseUrl}/api/auth`, audience: `${signIn.baseUrl}/api/v1` },
-        jwksUrl: signIn.jwksUrl,
-      });
-      person = typeof claims.sub === "string" ? claims.sub : null;
-      client = typeof claims.azp === "string" ? claims.azp : typeof claims.client_id === "string" ? claims.client_id : null;
-      if (!client) return null;
-      issuedAt = claims.iat;
-    } catch {
-      return null;
-    }
+    const t = await apiTokenClaims(req, auth, signIn);
+    if (!t) return null;
+    ({ person, clientId: client, issuedAt } = t);
   }
   if (!person) return null;
   const who = await allowedPerson(signIn, auth, person);

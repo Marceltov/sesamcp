@@ -4,7 +4,9 @@
 import { cimd } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { mcp, type McpOptions } from "@better-auth/mcp";
+import { symmetricDecrypt } from "better-auth/crypto";
 import { jwt } from "better-auth/plugins/jwt";
+import type { AnyAuth } from "./connections.js";
 
 /** Seconds an MCP access token lives: a JWT can't be revoked before it expires, so it is short and the client refreshes it. */
 export const ACCESS_TOKEN_SECONDS = 600;
@@ -44,4 +46,23 @@ export function oauthPlugins({ baseUrl, pages, api = true, provider = {} }: OAut
     }),
     cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
   ] as const;
+}
+
+/**
+ * The signing keys are sealed with the instance's secret: after it changed they can't be opened and every token request would fail. Call at
+ * start: drops them when they don't open (the next token makes a new one; the tokens signed with the old ones end) and says whether it did.
+ */
+export async function dropUnreadableKeys(auth: AnyAuth): Promise<boolean> {
+  const ctx = await auth.$context;
+  const keys = (await ctx.adapter.findMany({ model: "jwks" })) as { privateKey: string }[];
+  for (const k of keys) {
+    const opens = await symmetricDecrypt({ key: ctx.secretConfig, data: JSON.parse(k.privateKey) as string }).then(
+      () => true,
+      () => false,
+    );
+    if (opens) continue;
+    await ctx.adapter.deleteMany({ model: "jwks", where: [] });
+    return true;
+  }
+  return false;
 }

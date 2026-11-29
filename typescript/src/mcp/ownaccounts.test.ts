@@ -5,16 +5,28 @@ import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { expect, test } from "vitest";
 import * as z from "zod";
-import { authenticate, defineTool, DISABLED_PATHS, mcpAs, mcpRoute, oauthPlugins, type McpContext } from "./index.js";
+import {
+  authenticate,
+  authenticateApi,
+  connections,
+  defineTool,
+  DISABLED_PATHS,
+  dropUnreadableKeys,
+  endConnectionsBefore,
+  mcpAs,
+  mcpRoute,
+  oauthPlugins,
+  type McpContext,
+} from "./index.js";
 
 const base = "http://localhost:3999";
 
-async function open(person: (id: string) => Promise<{ id: string; email: string } | null>) {
+async function open(person: (id: string) => Promise<{ id: string; email: string } | null>, secret = "x".repeat(48), database = new BetterSqlite3(":memory:")) {
   const options = {
-    database: new BetterSqlite3(":memory:"),
+    database,
     baseURL: base,
     basePath: "/api/auth",
-    secret: "x".repeat(48),
+    secret,
     disabledPaths: DISABLED_PATHS,
     emailAndPassword: { enabled: true },
     plugins: [...oauthPlugins({ baseUrl: base, pages: { signIn: "/enter", consent: "/allow" }, api: false })],
@@ -23,7 +35,7 @@ async function open(person: (id: string) => Promise<{ id: string; email: string 
   const auth = betterAuth(options);
   const ctx: McpContext = {
     auth,
-    signIn: { baseUrl: base, jwksUrl: `${base}/api/auth/jwks` },
+    signIn: { baseUrl: base },
     person,
     tools: [
       defineTool({
@@ -111,4 +123,49 @@ test("withoutATokenTheChallenge", async () => {
   const r = await mcpRoute(call(), ctx);
   expect(r.status).toBe(401);
   expect(r.headers.get("www-authenticate")).toContain(`${base}/.well-known/oauth-protected-resource/mcp`);
+});
+
+/** A signed access token of `person` through a client they allow. */
+async function tokenOf(auth: Awaited<ReturnType<typeof open>>["auth"], aud: string, person = "u1", client = "c1") {
+  const { adapter } = await auth.$context;
+  if (!(await connections(auth, person)).length) {
+    const data = { createdAt: new Date(), updatedAt: new Date() };
+    await adapter.create({ model: "user", data: { id: person, email: `${person}@x.example`, name: "", emailVerified: true, ...data }, forceAllowId: true });
+    await adapter.create({ model: "oauthClient", data: { clientId: client, redirectUris: [], ...data } as Record<string, unknown> });
+    await adapter.create({ model: "oauthConsent", data: { userId: person, clientId: client, scopes: ["openid"], ...data } as Record<string, unknown> });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const payload = { iss: `${base}/api/auth`, sub: person, azp: client, aud, iat: now, exp: now + 600 };
+  return (await auth.api.signJWT({ body: { payload } })).token;
+}
+const withToken = (token: string) => new Request(`${base}/api/v1/x`, { headers: { authorization: `Bearer ${token}` } });
+
+test("authenticateApi: only a token for /api/v1, of a person who still may, through a client they still allow", async () => {
+  let gone = false;
+  const { auth, ctx } = await open(async (id) => (gone ? null : { id, email: id }));
+  const api = withToken(await tokenOf(auth, `${base}/api/v1`));
+  expect(await authenticateApi(api, ctx)).toMatchObject({ person: "u1", clientId: "c1" });
+  expect(await authenticateApi(withToken(await tokenOf(auth, `${base}/mcp`)), ctx)).toBeNull();
+  expect(await authenticateApi(withToken("nope"), ctx)).toBeNull();
+  expect(await authenticateApi(new Request(`${base}/api/v1/x`), ctx)).toBeNull();
+  gone = true;
+  expect(await authenticateApi(api, ctx)).toBeNull();
+  gone = false;
+  await endConnectionsBefore(auth, new Date(Date.now() - 1000));
+  expect(await authenticateApi(api, ctx)).not.toBeNull();
+  await endConnectionsBefore(auth, new Date(Date.now() + 1000));
+  expect(await connections(auth, "u1")).toEqual([]);
+  expect(await authenticateApi(api, ctx)).toBeNull();
+});
+
+test("dropUnreadableKeys: keys sealed with an earlier secret go, readable ones stay", async () => {
+  const database = new BetterSqlite3(":memory:");
+  const { auth, ctx } = await open(async (id) => ({ id, email: id }), "x".repeat(48), database);
+  const old = withToken(await tokenOf(auth, `${base}/api/v1`));
+  expect(await dropUnreadableKeys(auth)).toBe(false);
+  expect(await authenticateApi(old, ctx)).not.toBeNull();
+  const next = await open(async (id) => ({ id, email: id }), "y".repeat(48), database);
+  expect(await dropUnreadableKeys(next.auth)).toBe(true);
+  expect(await authenticateApi(old, next.ctx)).toBeNull();
+  expect(await authenticateApi(withToken(await tokenOf(next.auth, `${base}/api/v1`)), next.ctx)).not.toBeNull();
 });
