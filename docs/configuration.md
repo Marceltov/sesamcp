@@ -83,10 +83,10 @@ theme:
 | `headers` | none | Sent with every call. `{spec.info.version}` is a value of the spec; `{value, match}` takes only the part of it the pattern's group captures; a header that carries the credential is refused |
 | `max_file_bytes` | 10 MiB | The largest file a tool returns ([files](#files)) |
 | `max_upload_bytes` | 50 MiB | The largest file a tool or the upload route takes |
-| `fetch_hosts` | none | Hosts an upload's `url` may name; without them there is no `url` |
+| `fetch_hosts` | none | A list, or one comma-separated text (`${FETCH_HOSTS:-}`). Hosts an upload's `url` may name; without them there is no `url` |
 | `fetch_private` | `false` | `true`: a host in `fetch_hosts` may have a private address. Loopback and link-local addresses are always refused |
 
-`spec` is one of: `url` (the app's own, e.g. `/api/schema/`); `file` (a path in the container); `version_url` with `version_field` (default `version`) and `template`, a URL with `{version}` such as a release's `openapi.json`. `bundled` is a file used when the download fails. `wait` (default 60) is how long the app may take to answer at start-up.
+`spec` is one of: `url` (the app's own, e.g. `/api/schema/`); `file` (a path in the container); `version_url` with `version_field` (default `version`) or `version_header` (the version is a header of the answer, even of a 401 or 403) and `template`, a URL with `{version}` such as a release's `openapi.json`. `bundled` is a file used when the download fails. `wait` (default 60) is how long the app may take to answer at start-up.
 
 A PUT is left out where the same path has PATCH; a body that is an `allOf` with a `oneOf` of objects is flattened so every variant's fields are offered.
 

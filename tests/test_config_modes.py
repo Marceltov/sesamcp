@@ -358,3 +358,25 @@ async def test_the_apps_own_reason_can_be_shown(tmp_path, body, status, said):
     hooks = build_hooks(service, httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(status, json=body))))
     with pytest.raises(LoginRejected, match=said):
         await hooks.check_login({"k": "x"})
+
+
+@pytest.mark.parametrize("value,hosts", [("", []), ("a.example", ["a.example"]), (" a.example, B.example ,", ["a.example", "b.example"])])
+def test_fetch_hosts_can_come_from_one_variable(tmp_path, value, hosts):
+    assert load(tmp_path, OPENAPI + f"  fetch_hosts: '{value}'\n").openapi.fetch_hosts == hosts
+
+
+async def test_a_long_client_name_is_cut_for_the_request(tmp_path):
+    import httpx
+    import json as j
+    from sesamcp.login import build_hooks
+    from sesamcp.signin import LoginClient
+    text = FORM[:FORM.index("login:")] + """login:
+  exchange: {steps: [{request: {url: "http://a/t", json: {name: "{client_name}"}}, take: {t: t}}]}
+fields: [{name: k, label: K}]
+"""
+    seen = []
+    service = load(tmp_path, text)
+    hooks = build_hooks(service, httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: (seen.append(j.loads(r.content)), httpx.Response(200, json={"t": "x"}))[1])))
+    await hooks.check_login({"k": "x"}, LoginClient(client_id="c", client_name="n" * 500, redirect_uri="https://a/cb"))
+    assert seen[0]["name"] == "n" * 64

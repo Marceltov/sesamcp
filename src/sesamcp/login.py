@@ -31,6 +31,7 @@ from sesamcp.config import Config, Exchange, HttpRequest, Verify, ServiceConfig,
 from sesamcp.credentials import compute_vars, headers_for, pick, placeholders, render, render_json
 from sesamcp.signin import LoginClient, LoginOAuthProvider, LoginRejected, OidcLogin, build_store
 
+MAX_CLIENT_NAME = 64  # a client names itself; apps limit what a key may be called
 TOKEN_PREFIX, STORE_SALT = "sesamcp_", "sesamcp-oauth"
 
 log = logging.getLogger("sesamcp")
@@ -170,7 +171,7 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str])
         return trimmed(values)
 
     async def by_exchange(values: dict, client_name: str) -> dict:
-        variables = {**values, "client_name": client_name, "date": date.today().isoformat(),
+        variables = {**values, "client_name": client_name[:MAX_CLIENT_NAME], "date": date.today().isoformat(),
                      "random": secrets.token_hex(2)}
         for step in exchange.steps:
             r = await ask(step.request, variables, exchange)

@@ -19,7 +19,7 @@ from typing import Any, Literal
 import yaml
 from mcp.server.auth.routes import validate_issuer_url
 from sesamcp.signin import LoginField, PageTheme
-from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
+from pydantic import field_validator, AnyHttpUrl, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
 from sesamcp.credentials import VAR_FUNCTIONS, placeholders
 
@@ -220,6 +220,7 @@ class SpecSource(_Strict):
     file: Path | None = None
     version_url: str | None = None
     version_field: str = "version"
+    version_header: str | None = None  # or the version is this header of the answer, even of a 401 or 403
     template: str | None = None
     bundled: Path | None = None
     wait: float = 60  # seconds to wait for the app at start-up
@@ -268,6 +269,13 @@ class OpenApi(_Strict):
     destructive: list[str] = []  # operations that destroy although their method doesn't say so (a POST action)
     not_destructive: list[str] = []  # a DELETE that only detaches, a PUT that only adds
     open_world: list[str] = []  # operations that reach beyond the app (it fetches a URL, sends mail)
+
+    @field_validator("fetch_hosts", mode="before")
+    @classmethod
+    def _hosts_from_a_variable(cls, value):
+        if value is None or isinstance(value, str):  # `${HOSTS:-}`, comma-separated
+            value = (value or "").split(",")
+        return [h.strip().lower() for h in value if h.strip()] if isinstance(value, list) else value
 
     @property
     def annotation_sets(self) -> dict[str, list[str]]:

@@ -25,10 +25,18 @@ class SpecSource:
     file: Path | None = None
     version_url: str | None = None
     version_field: str = "version"
+    version_header: str | None = None  # or the version is this header of the answer, even of a 401 or 403
     template: str | None = None  # "{version}" is replaced, e.g. a release's openapi.json
     bundled: Path | None = None
     wait: float = 60  # seconds the app may take to come up (5xx and connection errors are retried)
     headers: tuple[tuple[str, str], ...] = ()  # e.g. a token when the spec route needs one
+
+
+def _string_keys(value):
+    """JSON's key model: YAML reads the status codes under `responses` as numbers."""
+    if isinstance(value, dict):
+        return {str(k): _string_keys(v) for k, v in value.items()}
+    return [_string_keys(v) for v in value] if isinstance(value, list) else value
 
 
 def parse_spec(text: str, origin: str) -> dict:
@@ -39,7 +47,7 @@ def parse_spec(text: str, origin: str) -> dict:
         spec = json.loads(text)
     except ValueError:
         try:
-            spec = yaml.safe_load(text)
+            spec = _string_keys(yaml.safe_load(text))
         except yaml.YAMLError as e:
             raise SpecError(f"OpenAPI spec from {origin} is neither JSON nor YAML: {e}") from e
     if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
@@ -53,7 +61,8 @@ def load_spec(path: Path) -> dict:
     return parse_spec(path.read_text(), str(path))
 
 
-def fetch(url: str, wait: float, *, transport=None, headers=(), sleep: Callable[[float], None] = time.sleep):
+def fetch(url: str, wait: float, *, transport=None, headers=(), sleep: Callable[[float], None] = time.sleep,
+          refusal_ok: bool = False):
     """GET `url`, retrying connection errors and 5xx answers for up to `wait` seconds (the app and this
     server start together); any other error answer won't fix itself and fails at once."""
     deadline = time.monotonic() + wait
@@ -62,7 +71,7 @@ def fetch(url: str, wait: float, *, transport=None, headers=(), sleep: Callable[
             try:
                 response = client.get(url)
                 if response.status_code < 500:
-                    if response.is_error:
+                    if response.is_error and not refusal_ok:
                         raise SpecError(f"{url} answered HTTP {response.status_code}.")
                     return response
                 problem = f"HTTP {response.status_code}"
@@ -74,6 +83,11 @@ def fetch(url: str, wait: float, *, transport=None, headers=(), sleep: Callable[
 
 
 def _release_url(source: SpecSource, get) -> str:
+    if source.version_header:
+        version = get(source.version_url, source.wait, refusal_ok=True).headers.get(source.version_header)
+        if not version:
+            raise SpecError(f"{source.version_url} sent no {source.version_header} header.")
+        return source.template.format(version=version.removeprefix("v"))
     try:
         version = get(source.version_url, source.wait).json()[source.version_field]
     except (ValueError, KeyError, TypeError) as e:
@@ -84,7 +98,7 @@ def _release_url(source: SpecSource, get) -> str:
 def resolve_spec(source: SpecSource, *, transport=None, sleep: Callable[[float], None] = time.sleep
                  ) -> tuple[dict, str]:
     """The spec and where it came from."""
-    get = lambda url, wait: fetch(url, wait, transport=transport, headers=source.headers, sleep=sleep)  # noqa: E731
+    get = lambda url, wait, **kw: fetch(url, wait, transport=transport, headers=source.headers, sleep=sleep, **kw)  # noqa: E731
     if source.file:
         return load_spec(Path(source.file)), str(source.file)
     if source.url or (source.version_url and source.template):

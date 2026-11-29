@@ -73,3 +73,23 @@ def test_5xx_is_retried_until_wait():
     spec, _ = resolve_spec(SpecSource(url="http://app/s", wait=10), transport=httpx2.MockTransport(handler),
                            sleep=lambda s: None)
     assert len(calls) == 2 and spec["paths"]
+
+
+@pytest.mark.parametrize("status", [200, 403])
+def test_the_version_can_be_a_header_even_of_a_refusal(status):
+    routes = {"http://app/ping": httpx2.Response(status, headers={"X-App-Version": "v1.2.3"}),
+              "https://releases.example/v1.2.3/o.json": TEXT}
+    _, origin = resolve_spec(SpecSource(version_url="http://app/ping", version_header="X-App-Version",
+                                        template="https://releases.example/v{version}/o.json"), transport=transport(routes))
+    assert origin == "https://releases.example/v1.2.3/o.json"
+
+
+def test_an_answer_without_the_version_header_says_so():
+    with pytest.raises(SpecError, match="X-App-Version"):
+        resolve_spec(SpecSource(version_url="http://app/ping", version_header="X-App-Version", template="http://x/{version}"),
+                     transport=transport({"http://app/ping": httpx2.Response(403)}))
+
+
+def test_a_yaml_specs_numeric_keys_are_strings():
+    spec = parse_spec("openapi: 3.0.0\npaths: {/a: {get: {responses: {200: {description: ok}}}}}\n", "y")
+    assert list(spec["paths"]["/a"]["get"]["responses"]) == ["200"]
