@@ -25,7 +25,7 @@ from mcp.types import Icon
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 
-from sesamcp.signin import BearerPrefixMiddleware, LoginOAuthProvider
+from sesamcp.signin import BearerPrefixMiddleware, LoginOAuthProvider, OriginMiddleware
 from sesamcp.tools.auth import GrantAuth, TokenCaptureMiddleware
 from sesamcp.tools.body import pass_undeclared
 from sesamcp.tools.describe import describer
@@ -174,6 +174,8 @@ def build_http_app(mcp: FastMCP, mode: str, *, path: str = DEFAULT_PATH, allowed
         app = BearerPrefixMiddleware(inner)  # a raw token without `Bearer ` reaches verify_static too
     else:
         app = inner
+    if mode in ("oauth", "both"):
+        app = OriginMiddleware(app, mcp.auth.base_url, path)
     return HealthMiddleware(app)
 
 
