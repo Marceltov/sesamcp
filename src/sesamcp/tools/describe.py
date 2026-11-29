@@ -36,8 +36,8 @@ def tool_description(route, name: str, spec_text: str, guides: Mapping[str, str]
             parts.append(spec_text)
         if any(p.name == "cursor" for p in route.parameters):
             parts.append(CURSOR_NOTE)
-        if method == "DELETE":
-            parts.append(DELETE_NOTE)
+        if method == "DELETE" and any(w in name.lower() for w in ("delete", "destroy")):
+            parts.append(DELETE_NOTE)  # not for a DELETE that detaches or unlinks
     return "\n\n".join(parts)
 
 

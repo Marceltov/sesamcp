@@ -52,3 +52,15 @@ async def test_403_names_the_scope_and_reason():
 
 async def test_other_status_passes():
     assert await refusal_hook("Pets")(response(404)) is None
+
+
+def test_delete_note_only_for_deletions():
+    # a DELETE that detaches or removes a link is not a permanent deletion
+    assert "cannot be undone" not in tool_description(route("delete", "/b/{id}/tags"), "detachTags", "", {})
+    assert "cannot be undone" in tool_description(route("delete", "/d/{id}/"), "documents_destroy", "", {})
+    assert "cannot be undone" in tool_description(route("delete", "/b/{id}"), "deleteBookmark", "", {})
+
+
+async def test_403_names_where_to_widen():
+    with pytest.raises(ToolError, match=r"widen it in Pets \(Settings, API keys\)"):
+        await refusal_hook("Pets", "/api", permission_hint="Settings, API keys")(response(403))

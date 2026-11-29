@@ -45,7 +45,8 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
                  annotation_sets: Mapping[str, Collection[str]] = {}, instructions: str | None = None,
                  icons: list[Icon] | None = None, favicon: str | None = None,
                  extra: Callable[[FastMCP, httpx2.AsyncClient], None] | None = None,
-                 client: httpx2.AsyncClient | None = None, timeout: float = 60) -> FastMCP:
+                 client: httpx2.AsyncClient | None = None, timeout: float = 60,
+                 permission_hint: str | None = None) -> FastMCP:
     """One tool per selected operation (see tools.select), described by tools.describe; every call carries
     `headers_for(grant)` and nothing the client sent. `extra(mcp, client)` adds hand-written tools (a
     download, an upload) for the paths in `replaced`."""
@@ -56,7 +57,7 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
     client.auth = GrantAuth(headers_for, static_variable)
     prefix = urlsplit(str(client.base_url)).path.rstrip("/")
     client.event_hooks = {**client.event_hooks,
-                          "response": [*client.event_hooks["response"], refusal_hook(service_name, prefix)]}
+                          "response": [*client.event_hooks["response"], refusal_hook(service_name, prefix, permission_hint)]}
     mcp = FastMCP.from_openapi(
         openapi_spec=select_operations(spec, toolsets=toolsets, never_exposed=never_exposed, replaced=replaced,
                                        normalize=normalize, prefix=toolset_prefix),
