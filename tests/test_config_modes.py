@@ -309,3 +309,52 @@ async def test_a_name_the_running_release_lacks_is_only_logged(tmp_path, caplog)
     async with testing.client(app, "Bearer raw") as client:
         assert "listPets" in {t.name for t in await client.list_tools()}
     assert "renamed" in caplog.text
+
+
+@pytest.mark.parametrize("info,expected", [("6.0.0 (10)", "application/json; version=10"), ("6.0.0", None)])
+async def test_a_header_can_take_part_of_a_spec_value(tmp_path, info, expected):
+    import httpx2
+    import json as j
+    from sesamcp import testing
+    spec = j.loads((CONFIGS.parent / "specs" / "petstore.json").read_text())
+    spec["info"]["version"] = info
+    (tmp_path / "s.json").write_text(j.dumps(spec))
+    import re as _re
+    text = _re.sub(r"(?m)^  spec:.*$", "  spec: {file: s.json}", OPENAPI)
+    seen = []
+    app = openapi_app(tmp_path, "  headers:\n    Accept: {value: 'application/json; version={spec.info.version}', "
+                      "match: '\\((\\d+)\\)$'}\n",
+                      httpx2.MockTransport(lambda r: (seen.append(r), httpx2.Response(200, json=[]))[1]), text)
+    async with testing.client(app, "Bearer raw") as client:
+        if expected:
+            await client.call_tool("listPets", {})
+            assert seen[0].headers["accept"] == expected
+        else:
+            assert "info.version" in str(await client.call_tool("startup_error", {}))
+
+
+@pytest.mark.parametrize("match", ["(", "x"])
+def test_a_header_match_must_be_a_pattern_with_one_group(tmp_path, match):
+    with pytest.raises(ConfigError, match="match"):
+        load(tmp_path, OPENAPI + f"  headers: {{Accept: {{value: '{{spec.info.version}}', match: '{match}'}}}}\n")
+
+
+def test_a_field_inputmode(tmp_path):
+    field = load(tmp_path, FORM + "fields: [{name: k, label: K, inputmode: numeric}]\n").fields[0]
+    assert field.to_login_field().inputmode == "numeric"
+
+
+@pytest.mark.parametrize("body,status,said", [
+    ({"detail": "Request was throttled."}, 429, "^A: Request was throttled.$"),
+    ({"non_field_errors": ["Bad credentials.", "Try again."]}, 400, "^A: Bad credentials. Try again.$"),
+    ({"code": "K", "detail": "x"}, 400, "^Known.$"), ({"detail": {"a": 1}}, 400, "HTTP 400"), ({"detail": ""}, 400, "HTTP 400"),
+    ({"detail": "y" * 900}, 400, "^A: y{300}$")])
+async def test_the_apps_own_reason_can_be_shown(tmp_path, body, status, said):
+    import httpx
+    from sesamcp.login import build_hooks
+    from sesamcp.signin import LoginRejected
+    text = FORM.replace("login: {verify: {", "login: {verify: {error: code, reason: [non_field_errors, detail], ")
+    service = load(tmp_path, text + "fields: [{name: k, label: K}]\nmessages: {K: Known.}\n")
+    hooks = build_hooks(service, httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(status, json=body))))
+    with pytest.raises(LoginRejected, match=said):
+        await hooks.check_login({"k": "x"})

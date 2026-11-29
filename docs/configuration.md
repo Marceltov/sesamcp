@@ -80,13 +80,13 @@ theme:
 | `guides` | none | `operationId` → a description that replaces the spec's |
 | `read_only`, `destructive`, `not_destructive`, `open_world` | none | Operation IDs whose hint differs from the HTTP method's. Every DELETE is destructive and says it cannot be undone, unless it is in `not_destructive` |
 | `overlays` | none | Spec patches as [OpenAPI Overlay 1.0](https://spec.openapis.org/overlay/v1.0.0.html) files, relative to the config file, applied in order |
-| `headers` | none | Sent with every call. `{spec.info.version}` is a value of the spec; a header that carries the credential is refused |
+| `headers` | none | Sent with every call. `{spec.info.version}` is a value of the spec; `{value, match}` takes only the part of it the pattern's group captures; a header that carries the credential is refused |
 | `max_file_bytes` | 10 MiB | The largest file a tool returns ([files](#files)) |
 | `max_upload_bytes` | 50 MiB | The largest file a tool or the upload route takes |
 | `fetch_hosts` | none | Hosts an upload's `url` may name; without them there is no `url` |
 | `fetch_private` | `false` | `true`: a host in `fetch_hosts` may have a private address. Loopback and link-local addresses are always refused |
 
-`spec` is one of: `url` (the app's own, e.g. `/api/schema/`); `file` (a path in the container); `version_url` with `version_field` (default `version`) and `template`, a URL with `{version}` such as a release's `openapi.json`. `bundled` is a file used when the version route fails. `wait` (default 60) is how long the app may take to answer at start-up.
+`spec` is one of: `url` (the app's own, e.g. `/api/schema/`); `file` (a path in the container); `version_url` with `version_field` (default `version`) and `template`, a URL with `{version}` such as a release's `openapi.json`. `bundled` is a file used when the download fails. `wait` (default 60) is how long the app may take to answer at start-up.
 
 A PUT is left out where the same path has PATCH; a body that is an `allOf` with a `oneOf` of objects is flattened so every variant's fields are offered.
 
@@ -111,7 +111,7 @@ Path and query parameters go in the query. The answer is the app's own; a 401 or
 
 ### `login.verify`
 
-`{request, error}`: the form's values fill one request, `GET` unless `method` says otherwise; any 2xx accepts them, and the login keeps the values the headers use. `error` is the JSON field of a refusal, looked up in `messages`.
+`{request, error, reason}`: the form's values fill one request, `GET` unless `method` says otherwise; any 2xx accepts them, and the login keeps the values the headers use. `error` is the JSON field of a refusal, looked up in `messages`.
 
 ```yaml
 login:
@@ -133,6 +133,7 @@ A fixed list: `name:hash` entries separated by spaces or newlines, the hashes ar
 |---|---|
 | `steps` | One or more requests, in order. Each is `{request, take}`: `request` is `{method, url, headers, json}` with the form's fields, the variables of earlier steps, `{client_name}` (the connecting app), `{date}` and `{random}` as placeholders; in `json`, a value that renders empty is left out. `take` maps a variable to the dotted path of its value in the JSON answer, such as `data.0.token` |
 | `error` | The dotted path of a refusal's code, looked up in `messages`; then the HTTP status is looked up there; otherwise the form shows the status |
+| `reason` | Dotted paths of the app's own words, shown when `messages` has none |
 | `fields`, `optional` | With `verify` as well: this way's part of the form, and which of them may stay empty |
 
 ### A pasted key or a password

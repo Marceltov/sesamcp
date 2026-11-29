@@ -27,7 +27,7 @@ import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-from sesamcp.config import Config, HttpRequest, ServiceConfig, form_ways, grant_names, parse_users
+from sesamcp.config import Config, Exchange, HttpRequest, Verify, ServiceConfig, form_ways, grant_names, parse_users
 from sesamcp.credentials import compute_vars, headers_for, pick, placeholders, render, render_json
 from sesamcp.signin import LoginClient, LoginOAuthProvider, LoginRejected, OidcLogin, build_store
 
@@ -76,7 +76,21 @@ def form_values(proxy: ServiceConfig, form: dict) -> dict[str, str]:
             for f in proxy.fields for v in [form.get(f.name, "")]}
 
 
-def _refusal(proxy: ServiceConfig, r: httpx.Response, field: str | None) -> str:
+def _said(proxy: ServiceConfig, r: httpx.Response, paths: list[str]) -> str | None:
+    """The app's own words for a refusal."""
+    for path in paths:
+        try:
+            text = pick(r.json(), path)
+        except (ValueError, KeyError):
+            continue
+        if isinstance(text, list) and all(isinstance(t, str) for t in text):
+            text = " ".join(text)
+        if isinstance(text, str) and text.strip():
+            return f"{proxy.service_name}: {text.strip()[:300]}"
+    return None
+
+
+def _refusal(proxy: ServiceConfig, r: httpx.Response, field: str | None, reason: list[str]) -> str:
     code = None
     if field:
         try:
@@ -86,7 +100,7 @@ def _refusal(proxy: ServiceConfig, r: httpx.Response, field: str | None) -> str:
     for key in (code, r.status_code):
         if key is not None and str(key) in proxy.messages:
             return proxy.messages[str(key)]
-    return f"The login was refused (HTTP {r.status_code})."
+    return _said(proxy, r, reason) or f"The login was refused (HTTP {r.status_code})."
 
 
 async def _send(client: httpx.AsyncClient, request: HttpRequest, variables: dict) -> httpx.Response:
@@ -134,14 +148,14 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str])
     verify, exchange = proxy.login.verify, proxy.login.exchange
     labels = {f.name: f.label for f in proxy.fields}
 
-    async def ask(request: HttpRequest, variables: dict, error: str | None) -> httpx.Response:
+    async def ask(request: HttpRequest, variables: dict, way: Verify | Exchange) -> httpx.Response:
         try:
             r = await _send(client, request, variables)
         except httpx.HTTPError as e:
             log.warning("login check: the login URL is unreachable: %s", type(e).__name__)
             raise LoginRejected("The service is unreachable, try again later.") from None
         if not r.is_success:
-            raise LoginRejected(_refusal(proxy, r, error))
+            raise LoginRejected(_refusal(proxy, r, way.error, way.reason))
         return r
 
     def filled(values: dict, names: list[str]) -> list[str]:
@@ -152,14 +166,14 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str])
             raise LoginRejected(f"Also fill in: {', '.join(empty)}.")
 
     async def by_key(values: dict) -> dict:
-        await ask(verify.request, values, verify.error)
+        await ask(verify.request, values, verify)
         return trimmed(values)
 
     async def by_exchange(values: dict, client_name: str) -> dict:
         variables = {**values, "client_name": client_name, "date": date.today().isoformat(),
                      "random": secrets.token_hex(2)}
         for step in exchange.steps:
-            r = await ask(step.request, variables, exchange.error)
+            r = await ask(step.request, variables, exchange)
             for name, path in step.take.items():
                 try:
                     value = pick(r.json(), path)

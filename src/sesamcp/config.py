@@ -53,6 +53,7 @@ class FormField(_Strict):
     link: Link | None = None  # where to get the value, on the label's line
     path: list[str] = []  # the way there in the upstream's UI
     bullets: Bullets | None = None  # what the value needs, e.g. a token's scopes
+    inputmode: str | None = None  # e.g. numeric
     group: str | None = None  # fields of one group fold under this line
     trim: bool | None = None  # spaces around the value go; default: for every type but password
 
@@ -66,7 +67,7 @@ class FormField(_Strict):
                           autocomplete=self.autocomplete, hint=self.hint, icon=self.icon,
                           link=(self.link.text, self.link.url) if self.link else None, path=tuple(self.path),
                           bullets=(self.bullets.label, tuple(self.bullets.items)) if self.bullets else None,
-                          group=self.group)
+                          group=self.group, inputmode=self.inputmode)
 
 
 class Theme(_Strict):
@@ -120,6 +121,7 @@ class Exchange(_Strict):
     fields: list[str] = []
     optional: list[str] = []  # of `fields`: may stay empty (a two-factor code)
     error: str | None = None  # the dotted path of a refusal's code, looked up in `messages`
+    reason: list[str] = []  # dotted paths of the app's own words, shown when `messages` has none
 
     @property
     def taken(self) -> set[str]:
@@ -132,6 +134,7 @@ class Verify(_Strict):
     request: HttpRequest
     fields: list[str] = []  # this way's part of the form when exchange has the other
     error: str | None = None  # the dotted path of a refusal's code, looked up in `messages`
+    reason: list[str] = []  # dotted paths of the app's own words, shown when `messages` has none
 
     @model_validator(mode="before")
     @classmethod
@@ -212,7 +215,7 @@ class Login(_Strict):
 class SpecSource(_Strict):
     """Where the OpenAPI spec comes from: a URL (the app's own, e.g. /api/schema/), a file in the
     container, or the app's version (`version_url`, its `version_field`) filled into `template`.
-    `bundled` is a file used when the download fails; an explicit `url` or `file` has no fallback."""
+    `bundled` is a file used when the download fails; a `file` needs no fallback."""
     url: str | None = None
     file: Path | None = None
     version_url: str | None = None
@@ -230,6 +233,22 @@ class SpecSource(_Strict):
         return self
 
 
+class SpecHeader(_Strict):
+    """A header with part of a spec value: the group `match` captures replaces each `{spec.…}`."""
+    value: str
+    match: str
+
+    @model_validator(mode="after")
+    def _one_group(self):
+        try:
+            groups = re.compile(self.match).groups
+        except re.error as e:
+            raise ValueError(f"match is not a regular expression: {e}") from None
+        if groups != 1:
+            raise ValueError("match needs exactly one group: the part of the value to use")
+        return self
+
+
 class OpenApi(_Strict):
     """An API to turn into tools: its spec, where calls go, and which operations become tools."""
     spec: SpecSource
@@ -240,7 +259,7 @@ class OpenApi(_Strict):
     never_exposed: list[str] = []  # path prefixes that never become tools
     guides: dict[str, str] = {}  # operationId -> description replacing the spec's
     overlays: list[Path] = []  # OpenAPI Overlay 1.x files patching the spec, relative to this config file
-    headers: dict[str, str] = {}  # on every call; `{spec.info.version}` is a value of the spec
+    headers: dict[str, str | SpecHeader] = {}  # on every call; `{spec.info.version}` is a value of the spec
     max_file_bytes: int = Field(10 * 1024 * 1024, gt=0)  # a larger file is an error, not an answer
     max_upload_bytes: int = Field(50 * 1024 * 1024, gt=0)
     fetch_hosts: list[str] = []  # hosts an upload's `url` may name; empty: no `url`

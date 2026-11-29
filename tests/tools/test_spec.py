@@ -54,9 +54,14 @@ def test_version_failure_falls_back_to_bundled(capsys):
     assert "bundled" in origin and "Falling back" in capsys.readouterr().err
 
 
-def test_explicit_url_has_no_fallback():
-    with pytest.raises(SpecError, match="HTTP 404"):
-        resolve_spec(SpecSource(url="http://app/missing", bundled=PETSTORE, wait=0), transport=transport({}))
+def test_a_url_without_a_bundled_spec_fails():
+    with pytest.raises(SpecError, match="404"):
+        resolve_spec(SpecSource(url="http://app/missing", wait=0), transport=transport({}))
+
+
+def test_a_url_falls_back_to_the_bundled_spec(capsys):
+    spec, origin = resolve_spec(SpecSource(url="http://app/missing", bundled=PETSTORE, wait=0), transport=transport({}))
+    assert "bundled" in origin and spec["paths"] and "Falling back" in capsys.readouterr().err
 
 
 def test_5xx_is_retried_until_wait():

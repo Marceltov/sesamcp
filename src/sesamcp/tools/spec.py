@@ -73,22 +73,24 @@ def fetch(url: str, wait: float, *, transport=None, headers=(), sleep: Callable[
             sleep(2)
 
 
+def _release_url(source: SpecSource, get) -> str:
+    try:
+        version = get(source.version_url, source.wait).json()[source.version_field]
+    except (ValueError, KeyError, TypeError) as e:
+        raise SpecError(f"{source.version_url} did not name a {source.version_field!r}.") from e
+    return source.template.format(version=str(version).removeprefix("v"))
+
+
 def resolve_spec(source: SpecSource, *, transport=None, sleep: Callable[[float], None] = time.sleep
                  ) -> tuple[dict, str]:
     """The spec and where it came from."""
     get = lambda url, wait: fetch(url, wait, transport=transport, headers=source.headers, sleep=sleep)  # noqa: E731
-    if source.url:
-        return parse_spec(get(source.url, source.wait).text, source.url), source.url
     if source.file:
         return load_spec(Path(source.file)), str(source.file)
-    if source.version_url and source.template:
+    if source.url or (source.version_url and source.template):
         try:
-            try:
-                version = get(source.version_url, source.wait).json()[source.version_field]
-            except (ValueError, KeyError, TypeError) as e:
-                raise SpecError(f"{source.version_url} did not name a {source.version_field!r}.") from e
-            url = source.template.format(version=str(version).removeprefix("v"))
-            return parse_spec(get(url, 0).text, url), url
+            url = source.url or _release_url(source, get)
+            return parse_spec(get(url, source.wait if source.url else 0).text, url), url
         except SpecError as e:
             if not source.bundled:
                 raise

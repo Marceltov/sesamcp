@@ -27,7 +27,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from sesamcp.config import Config, ConfigError
+from sesamcp.config import SpecHeader, Config, ConfigError
 from sesamcp.credentials import headers_for, pick
 from sesamcp.login import build_provider
 from sesamcp.proxy.forward import Forwarder
@@ -91,13 +91,19 @@ def patched(spec: dict, overlay: Path) -> dict:
         raise ConfigError(f"overlay {overlay.name}: {e}") from None
 
 
-def spec_values(text: str, spec: dict) -> str:
-    """`{spec.info.version}` filled from the loaded spec."""
+def spec_values(header: str | SpecHeader, spec: dict) -> str:
+    """`{spec.info.version}` filled from the loaded spec, or the part of it `match` captures."""
+    text, pattern = (header, None) if isinstance(header, str) else (header.value, header.match)
+
     def value(m: re.Match) -> str:
         try:
-            return str(pick(spec, m.group(1)))
+            found = str(pick(spec, m.group(1)))
         except KeyError:
             raise ConfigError(f"openapi.headers: the spec holds no {{spec.{m.group(1)}}}") from None
+        part = re.search(pattern, found) if pattern else None
+        if pattern and not part:
+            raise ConfigError(f"openapi.headers: {m.group(1)} is {found!r}, which {pattern} does not match")
+        return part.group(1) if part else found
     return re.sub(r"\{spec\.([\w.-]+)\}", value, text)
 
 
