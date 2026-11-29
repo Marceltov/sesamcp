@@ -32,6 +32,7 @@ from sesamcp.tools.describe import describer
 from sesamcp.tools.files import MAX_FILE_BYTES, answer_files, file_hook
 from sesamcp.tools.refusal import refusal_hook
 from sesamcp.tools.select import select_operations
+from sesamcp.tools.upload import MAX_UPLOAD_BYTES, Fetcher, register_upload_route, take_files
 
 AUTH_MODES = ("token", "oauth", "both")
 HEALTH_PATH = "/health"
@@ -49,6 +50,8 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
                  extra: Callable[[FastMCP, httpx2.AsyncClient], None] | None = None,
                  client: httpx2.AsyncClient | None = None, timeout: float = 60,
                  permission_hint: str | None = None, max_file_bytes: int = MAX_FILE_BYTES,
+                 max_upload_bytes: int = MAX_UPLOAD_BYTES, fetch_hosts: Collection[str] = (),
+                 fetch_private: bool = False, fetch_transport: httpx2.AsyncBaseTransport | None = None,
                  describe: Callable | None = None) -> FastMCP:
     """One tool per selected operation (see tools.select), described by tools.describe; every call carries
     `headers_for(grant)` and nothing the client sent. `extra(mcp, client)` adds hand-written tools (a
@@ -65,10 +68,16 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
                                        file_hook(max_file_bytes)]}
     describe = describe or describer(guides, **annotation_sets)
 
+    uploads: dict = {}
+    fetcher = Fetcher(fetch_hosts, max_upload_bytes, fetch_private, fetch_transport) if fetch_hosts else None
+
     def component(route, tool) -> None:
         describe(route, tool)
-        pass_undeclared(route, tool)
-        answer_files(tool)
+        if take_files(route, tool, limit=max_upload_bytes, fetcher=fetcher):
+            uploads[tool.name] = tool
+        else:
+            pass_undeclared(route, tool)
+            answer_files(tool)
 
     mcp = FastMCP.from_openapi(
         openapi_spec=select_operations(spec, toolsets=toolsets, never_exposed=never_exposed, replaced=replaced,
@@ -81,6 +90,8 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
         mcp_component_fn=component)
     if extra:
         extra(mcp, client)
+    if uploads:
+        register_upload_route(mcp, uploads, client.auth, client, max_upload_bytes)
     register_routes(mcp, favicon)
     return mcp
 

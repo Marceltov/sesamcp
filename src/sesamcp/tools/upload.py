@@ -1,0 +1,291 @@
+"""Files into the app: an operation with one binary form field becomes a tool that takes `filename` with
+`content_base64` or a `url`, and `POST /upload/{operationId}` for a file too big to pass through a model.
+
+A URL is downloaded by this server, so it is checked twice: https on a host the operator listed, and an
+address of that host that is public. The connection goes to the address that was checked (a second DNS
+answer can't change it), redirects are not followed, and the person's credential stays here.
+"""
+
+import asyncio
+import base64
+import binascii
+import ipaddress
+import json
+import logging
+import re
+import socket
+from collections.abc import Collection
+from contextvars import ContextVar
+from urllib.parse import unquote, urlsplit
+
+import httpx2
+from fastmcp.exceptions import ToolError
+from fastmcp.server.providers.openapi import OpenAPITool
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+
+from sesamcp.tools.files import _FileTool, filename_of
+
+log = logging.getLogger("sesamcp")
+
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+INPUTS = {
+    "filename": {"type": "string", "description": "The file's name, with its extension."},
+    "content_base64": {"type": "string", "description": "The file's content, base64-encoded."},
+    "url": {"type": "string", "description": "Where this server downloads the file from instead (https)."}}
+
+File = tuple[str, bytes]
+_files: ContextVar[list[File]] = ContextVar("sesamcp_files", default=[])
+
+
+# -- what the operation takes --------------------------------------------------------------------
+
+def _is_binary(schema) -> bool:
+    return isinstance(schema, dict) and schema.get("type") == "string" and schema.get("format") == "binary"
+
+
+class Form:
+    """A multipart operation's form: its one file field, and the fields that always have one value."""
+
+    def __init__(self, field: str, many: bool, constants: dict):
+        self.field, self.many, self.constants = field, many, constants
+
+
+def form_of(route) -> Form | None:
+    """None unless the operation's multipart body has exactly one binary field."""
+    content = (route.request_body.content_schema or {}) if route.request_body else {}
+    schema = next((s for t, s in content.items() if t.split(";")[0].strip().lower() == "multipart/form-data"), None)
+    if not isinstance(schema, dict):
+        return None
+    if ref := schema.get("$ref"):
+        schema = (route.request_schemas or {}).get(ref.rsplit("/", 1)[-1], {})
+    single, many, constants = [], [], {}
+    for name, field in (schema.get("properties") or {}).items():
+        if _is_binary(field):
+            single.append(name)
+        elif isinstance(field, dict) and field.get("type") == "array" and _is_binary(field.get("items")):
+            many.append(name)
+        elif isinstance(field, dict) and "const" in field:
+            constants[name] = field["const"]
+        elif isinstance(field, dict) and len(field.get("enum") or []) == 1:
+            constants[name] = field["enum"][0]
+    return Form((single + many)[0], bool(many), constants) if len(single + many) == 1 else None
+
+
+def _text(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return json.dumps(value) if isinstance(value, (dict, list)) else str(value)
+
+
+class _UploadDirector:
+    """Builds the request: path and query as FastMCP does, the body as the form with the file."""
+
+    def __init__(self, inner, route, form: Form):
+        self.inner, self.form = inner, form
+        self.places = {k: v for k, v in route.parameter_map.items()
+                       if not (v["location"] == "body" and (v["openapi_name"] == form.field
+                                                             or v["openapi_name"] in form.constants))}
+
+    def build(self, route, arguments, base_url="http://localhost"):
+        elsewhere = {k: v for k, v in arguments.items() if self.places[k]["location"] != "body"}
+        request = self.inner.build(route, elsewhere, base_url)
+        parts = [(self.form.field, file) for file in _files.get()]
+        parts += [(name, (None, _text(value))) for name, value in self.form.constants.items()]
+        for key, value in arguments.items():
+            if self.places[key]["location"] == "body" and value is not None:
+                values = value if isinstance(value, list) else [value]
+                parts += [(self.places[key]["openapi_name"], (None, _text(v))) for v in values]
+        headers = [(k, v) for k, v in request.headers.multi_items()
+                   if k.lower() not in ("content-type", "content-length", "transfer-encoding")]
+        return httpx2.Request(request.method, request.url, headers=headers, files=parts)
+
+    def unknown(self, names) -> list[str]:
+        return sorted(set(names) - set(self.places))
+
+
+# -- the download --------------------------------------------------------------------------------
+
+async def resolve(host: str) -> list[str]:
+    found = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    return list(dict.fromkeys(info[4][0] for info in found))
+
+
+class Fetcher:
+    """Downloads from the hosts the operator listed, and from nowhere else."""
+
+    def __init__(self, hosts: Collection[str], limit: int, private: bool = False, transport=None):
+        self.hosts, self.limit, self.private = {h.lower() for h in hosts}, limit, private
+        # its own client: the person's credential must never reach the download host
+        self.client = httpx2.AsyncClient(timeout=60, follow_redirects=False, trust_env=False, transport=transport)
+
+    def _allowed(self, address: str) -> bool:
+        ip = ipaddress.ip_address(address)
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+            return False
+        return ip.is_global or (self.private and ip.is_private)
+
+    async def get(self, url: str) -> File:
+        try:
+            parts = urlsplit(url)
+            host, ok = (parts.hostname or "").lower(), parts.port in (None, 443)
+        except ValueError:
+            host, ok = "", False
+        if not ok or parts.scheme != "https" or "@" in parts.netloc or host not in self.hosts:
+            raise ToolError(f"url must be https on one of: {', '.join(sorted(self.hosts))}.")
+        try:
+            addresses = await resolve(host)
+        except OSError:
+            raise ToolError(f"{host} could not be resolved.") from None
+        if not addresses or not all(map(self._allowed, addresses)):
+            raise ToolError(f"{host} has an address this server does not download from (private or local).")
+        address = f"[{addresses[0]}]" if ":" in addresses[0] else addresses[0]
+        target = f"https://{address}{parts.path or '/'}" + (f"?{parts.query}" if parts.query else "")
+        data = bytearray()
+        try:
+            async with self.client.stream("GET", target, headers={"Host": host},
+                                          extensions={"sni_hostname": host}) as r:
+                if r.status_code != 200:
+                    raise ToolError(f"The download failed: HTTP {r.status_code}"
+                                    + (" (redirects are not followed)." if r.is_redirect else "."))
+                async for chunk in r.aiter_bytes():
+                    data += chunk
+                    if len(data) > self.limit:
+                        raise ToolError(f"The file is over this server's limit of {self.limit} bytes.")
+                name = filename_of(r.headers.get("content-disposition", ""))
+        except httpx2.HTTPError as e:
+            raise ToolError(f"The download failed: {type(e).__name__}.") from None
+        return name or unquote(parts.path).rstrip("/").rsplit("/", 1)[-1] or "download", bytes(data)
+
+
+# -- the tool ------------------------------------------------------------------------------------
+
+class _UploadTool(_FileTool):
+    async def run(self, arguments):
+        arguments = dict(arguments)
+        name, content, url = (arguments.pop(k, None) for k in INPUTS)
+        if unknown := self._director.unknown(arguments):
+            raise ToolError(f"This upload takes no {', '.join(unknown)}.")
+        token = _files.set([await self._director.file(name, content, url)])
+        try:
+            return await super().run(arguments)
+        finally:
+            _files.reset(token)
+
+
+class _ToolDirector(_UploadDirector):
+    def __init__(self, inner, route, form, limit: int, fetcher: Fetcher | None):
+        super().__init__(inner, route, form)
+        self.limit, self.fetcher = limit, fetcher
+
+    async def file(self, name, content, url) -> File:
+        if (url is None) == (content is None) or (url is not None and not self.fetcher):
+            raise ToolError("Give either content_base64 or url." if self.fetcher else "Give content_base64.")
+        if url is not None:
+            found, data = await self.fetcher.get(url)
+            return name or found, data
+        if not name:
+            raise ToolError("content_base64 needs a filename.")
+        if len(content) * 3 // 4 - 2 > self.limit:
+            raise ToolError(f"The file is over this server's limit of {self.limit} bytes.")
+        try:
+            data = base64.b64decode(re.sub(r"\s", "", content), validate=True)
+        except (binascii.Error, ValueError):
+            raise ToolError("content_base64 is not valid base64.") from None
+        if len(data) > self.limit:
+            raise ToolError(f"The file is over this server's limit of {self.limit} bytes.")
+        return name, data
+
+
+def take_files(route, tool, *, limit: int, fetcher: Fetcher | None) -> bool:
+    """Turn a generated tool for a multipart operation into one that takes a file. False when it isn't one."""
+    form = form_of(route) if isinstance(tool, OpenAPITool) else None
+    if not form:
+        return False
+    director = _ToolDirector(tool._director, route, form, limit, fetcher)
+    hidden = set(route.parameter_map) - set(director.places)
+    properties = {k: v for k, v in tool.parameters.get("properties", {}).items() if k not in hidden}
+    if taken := set(properties) & set(INPUTS):
+        log.warning("%s has its own %s: it does not become an upload tool", tool.name, ", ".join(sorted(taken)))
+        return False
+    inputs = {k: v for k, v in INPUTS.items() if k != "url" or fetcher}
+    tool.parameters = {**tool.parameters, "properties": {**properties, **inputs},
+                       "required": [n for n in tool.parameters.get("required", []) if n not in hidden]}
+    tool._director = director
+    tool.__class__ = _UploadTool
+    return True
+
+
+# -- POST /upload/{operationId} ------------------------------------------------------------------
+
+class _TooLarge(Exception):
+    pass
+
+
+def _limited(request: Request, limit: int) -> Request:
+    """The request, reading at most `limit` bytes of body (plus a little for the multipart frame)."""
+    read = 0
+    receive = request.receive
+
+    async def counted():
+        nonlocal read
+        message = await receive()
+        read += len(message.get("body", b""))
+        if read > limit:
+            raise _TooLarge
+        return message
+    return Request(request.scope, counted)
+
+
+def register_upload_route(mcp, tools: dict[str, OpenAPITool], auth, client, limit: int) -> None:
+    @mcp.custom_route("/upload/{operation}", methods=["POST"])
+    async def upload(request: Request) -> Response:
+        def refuse(status: int, why: str, **headers) -> Response:
+            return JSONResponse({"error": why}, status, headers=headers)
+        try:
+            auth.grant()
+        except RuntimeError:
+            return refuse(401, "sign in: this needs the same Authorization header as the MCP endpoint",
+                          **{"WWW-Authenticate": "Bearer"})
+        tool = tools.get(request.path_params["operation"])
+        if not tool:
+            return refuse(404, "no such upload operation")
+        director = tool._director
+        arguments = dict(request.query_params)
+        wrong = [k for k in arguments if director.places.get(k, {}).get("location", "body") == "body"]
+        missing = [k for k, v in director.places.items()
+                   if v["location"] == "path" and k in tool.parameters["properties"] and not arguments.get(k)]
+        if wrong or missing:
+            return refuse(400, f"query: unknown {wrong}, missing {missing}")
+        try:
+            declared = request.headers.get("content-length", "")
+            if declared.isdecimal() and int(declared) > limit:
+                raise _TooLarge
+            async with _limited(request, limit).form() as form:
+                files = [(f.filename or "file", await f.read()) for _, f in form.multi_items() if not isinstance(f, str)]
+                fields: dict[str, list[str]] = {}
+                for k, v in form.multi_items():
+                    if isinstance(v, str):
+                        fields.setdefault(k, []).append(v)
+        except _TooLarge:
+            return refuse(413, f"over this server's limit of {limit} bytes")
+        if not files or (len(files) > 1 and not director.form.many):
+            return refuse(400, "send the file as multipart/form-data" + ("" if files else ": no file found"))
+        bad = [k for k in fields if director.places.get(k, {}).get("location") != "body"]
+        if bad:
+            return refuse(400, f"unknown form fields {bad}")
+        token = _files.set(files)
+        try:
+            built = director.build(tool._route, {**arguments, **fields}, str(client.base_url))
+            answer = await client.send(client.build_request(
+                built.method, str(built.url), headers=list(built.headers.raw), content=built.read()))
+        except ToolError as e:  # the app's 401/403, explained (tools.refusal)
+            return refuse(403, str(e))
+        except httpx2.HTTPError as e:
+            return refuse(502, f"the app is unreachable: {type(e).__name__}")
+        finally:
+            _files.reset(token)
+        return Response(answer.content, answer.status_code,
+                        media_type=answer.headers.get("content-type", "text/plain"),
+                        headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})

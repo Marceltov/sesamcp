@@ -31,7 +31,7 @@ def _is_text(mime: str) -> bool:
     return not mime or mime.startswith("text/") or mime in TEXT or mime.endswith(("+json", "+xml"))
 
 
-def _filename(disposition: str) -> str | None:
+def filename_of(disposition: str) -> str | None:
     """The name a Content-Disposition gives, without any directory; filename* (RFC 5987) wins."""
     if m := re.search(r"filename\*\s*=\s*([\w-]+)'[^']*'([^;\s]+)", disposition, re.I):
         try:
@@ -62,7 +62,7 @@ def file_hook(limit: int):
             if len(data) > limit:
                 raise ToolError(f"The file is over this server's limit of {limit} bytes.")
         if data:
-            raise _FileAnswer(bytes(data), mime, _filename(response.headers.get("content-disposition", "")))
+            raise _FileAnswer(bytes(data), mime, filename_of(response.headers.get("content-disposition", "")))
         response._content = b""  # the stream is used up; an empty answer stays an empty text
     return read_file
 
@@ -87,4 +87,3 @@ def answer_files(tool) -> None:
     """Make a generated tool return files. FastMCP builds the tool, so its class is swapped in place."""
     if type(tool) is OpenAPITool:
         tool.__class__ = _FileTool
-        tool.output_schema = None  # a file has no structured content, and a client would reject the answer

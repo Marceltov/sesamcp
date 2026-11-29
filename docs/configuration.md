@@ -74,10 +74,36 @@ theme:
 | `toolset_prefix` | none | Stripped before taking the first segment, e.g. `/api/` |
 | `never_exposed` | none | Path prefixes that never become tools (user admin, token minting) |
 | `guides` | none | `operationId` → a description that replaces the spec's |
+| `read_only`, `destructive`, `not_destructive`, `open_world` | none | Operation IDs whose hint differs from the HTTP method's. Every DELETE is destructive and says it cannot be undone, unless it is in `not_destructive` |
+| `overlays` | none | Spec patches as [OpenAPI Overlay 1.0](https://spec.openapis.org/overlay/v1.0.0.html) files, relative to the config file, applied in order |
+| `headers` | none | Sent with every call. `{spec.info.version}` is a value of the spec; a header that carries the credential is refused |
+| `max_file_bytes` | 10 MiB | The largest file a tool returns ([files](#files)) |
+| `max_upload_bytes` | 50 MiB | The largest file a tool or the upload route takes |
+| `fetch_hosts` | none | Hosts an upload's `url` may name; without them there is no `url` |
+| `fetch_private` | `false` | `true`: a host in `fetch_hosts` may have a private address. Loopback and link-local addresses are always refused |
 
 `spec` is one of: `url` (the app's own, e.g. `/api/schema/`); `file` (a path in the container); `version_url` with `version_field` (default `version`) and `template`, a URL with `{version}` such as a release's `openapi.json`. `bundled` is a file used when the version route fails. `wait` (default 60) is how long the app may take to answer at start-up.
 
 A PUT is left out where the same path has PATCH; a body that is an `allOf` with a `oneOf` of objects is flattened so every variant's fields are offered.
+
+Where an operation offers JSON among its request bodies, JSON is used. An argument the spec doesn't declare goes into the JSON body, and only there; an operation without one refuses it.
+
+### Files
+
+**Out of the app:** an answer that is neither JSON nor text comes back as an image or an embedded file.
+
+**Into the app:** an operation whose `multipart/form-data` body has exactly one binary field becomes a tool that takes `filename` with `content_base64`, or `url`. A form field the spec allows only one value for (`const`, or an `enum` of one) is sent by itself.
+
+`url` is downloaded by Sesamcp, over https, from `fetch_hosts` only. The host's address is checked and the connection goes to that address; redirects are refused, and the person's credential is never sent there.
+
+For a file too big to pass through a model, the same operations take it over plain HTTP, behind the same sign-in:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" -F file=@receipt.pdf \
+  "https://mcp.example.com/upload/uploadExpense?id=42"
+```
+
+Path and query parameters go in the query. The answer is the app's own; a 401 or 403 from the app comes back as a 403 that says what to do.
 
 ### `login.verify`
 
