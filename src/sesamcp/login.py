@@ -17,18 +17,19 @@ Passwords and tokens from the form are never logged.
 """
 
 import logging
+import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-
+from datetime import date
 from pathlib import Path
 
 import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-from sesamcp.config import Config, HttpRequest, ServiceConfig, grant_names, parse_users
-from sesamcp.credentials import compute_vars, headers_for, placeholders, render, render_json
-from sesamcp.signin import LoginOAuthProvider, LoginRejected, OidcLogin, build_store
+from sesamcp.config import Config, HttpRequest, ServiceConfig, form_ways, grant_names, parse_users
+from sesamcp.credentials import compute_vars, headers_for, pick, placeholders, render, render_json
+from sesamcp.signin import LoginClient, LoginOAuthProvider, LoginRejected, OidcLogin, build_store
 
 TOKEN_PREFIX, STORE_SALT = "sesamcp_", "sesamcp-oauth"
 
@@ -64,8 +65,7 @@ def grant_variables(proxy: ServiceConfig) -> set[str]:
         used |= placeholders(proxy.revoke.model_dump())
     keep = used & grant_names(proxy)
     # a linked grant keeps what the form check keeps
-    names_from_form = used & ({f.name for f in proxy.fields}
-                              | ({proxy.login.exchange.variable} if proxy.login.exchange else set()))
+    names_from_form = used & set().union(*form_ways(proxy))
     keep |= names_from_form if proxy.login.form_kind else set()
     return keep | {"user"} if proxy.login.form_kind == "users" or proxy.login.oidc else keep
 
@@ -80,11 +80,13 @@ def _refusal(proxy: ServiceConfig, r: httpx.Response, field: str | None) -> str:
     code = None
     if field:
         try:
-            code = r.json().get(field)
-        except (ValueError, AttributeError):
+            code = pick(r.json(), field)
+        except (ValueError, KeyError):
             pass
-    return proxy.messages.get(str(code)) if code is not None and str(code) in proxy.messages \
-        else f"The login was refused (HTTP {r.status_code})."
+    for key in (code, r.status_code):
+        if key is not None and str(key) in proxy.messages:
+            return proxy.messages[str(key)]
+    return f"The login was refused (HTTP {r.status_code})."
 
 
 async def _send(client: httpx.AsyncClient, request: HttpRequest, variables: dict) -> httpx.Response:
@@ -129,37 +131,60 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str])
 
         return check_login
 
-    if proxy.login.form_kind == "verify":
-        verify = proxy.login.verify
+    verify, exchange = proxy.login.verify, proxy.login.exchange
+    labels = {f.name: f.label for f in proxy.fields}
 
-        async def check_login(form: dict) -> dict:
-            values = form_values(proxy, form)
-            try:
-                r = await _send(client, verify.request, values)
-            except httpx.HTTPError as e:
-                log.warning("login check: the verify URL is unreachable: %s", type(e).__name__)
-                raise LoginRejected("The service is unreachable, try again later.") from None
-            if not r.is_success:
-                raise LoginRejected(_refusal(proxy, r, verify.error))
-            return trimmed(values)
-        return check_login
-
-    exchange = proxy.login.exchange
-
-    async def check_login(form: dict) -> dict:
-        values = form_values(proxy, form)
+    async def ask(request: HttpRequest, variables: dict, error: str | None) -> httpx.Response:
         try:
-            r = await _send(client, exchange.request, values)
+            r = await _send(client, request, variables)
         except httpx.HTTPError as e:
             log.warning("login check: the login URL is unreachable: %s", type(e).__name__)
             raise LoginRejected("The service is unreachable, try again later.") from None
         if not r.is_success:
-            raise LoginRejected(_refusal(proxy, r, exchange.error))
-        try:
-            token = r.json()[exchange.token]
-        except (ValueError, KeyError, TypeError):
-            raise LoginRejected(f"The login answer holds no {exchange.token!r}.") from None
-        return trimmed({**values, exchange.variable: str(token)})
+            raise LoginRejected(_refusal(proxy, r, error))
+        return r
+
+    def filled(values: dict, names: list[str]) -> list[str]:
+        return [n for n in names if values[n].strip()]
+
+    def missing(values: dict, names: list[str]) -> None:
+        if empty := [labels[n] for n in names if not values[n].strip()]:
+            raise LoginRejected(f"Also fill in: {', '.join(empty)}.")
+
+    async def by_key(values: dict) -> dict:
+        await ask(verify.request, values, verify.error)
+        return trimmed(values)
+
+    async def by_exchange(values: dict, client_name: str) -> dict:
+        variables = {**values, "client_name": client_name, "date": date.today().isoformat(),
+                     "random": secrets.token_hex(2)}
+        for step in exchange.steps:
+            r = await ask(step.request, variables, exchange.error)
+            for name, path in step.take.items():
+                try:
+                    value = pick(r.json(), path)
+                except (ValueError, KeyError):
+                    value = None
+                if not isinstance(value, (str, int)) or value == "":
+                    raise LoginRejected(f"The login answer holds no {path!r}.")
+                variables[name] = str(value)
+        return trimmed(variables)
+
+    async def check_login(form: dict, who: LoginClient | None = None) -> dict:
+        values = form_values(proxy, form)
+        name = who.client_name if who else ""
+        if not (verify and exchange):
+            return await by_key(values) if verify else await by_exchange(values, name)
+        key, password = filled(values, verify.fields), filled(values, exchange.fields)
+        if bool(key) == bool(password):
+            either, other = (", ".join(labels[n] for n in names) for names in (verify.fields, exchange.fields))
+            raise LoginRejected(f"Fill in either {either}, or {other}.")
+        if key:
+            missing(values, verify.fields)
+            # only this way's values: the other way's empty fields are no part of the grant
+            return await by_key({n: values[n] for n in verify.fields})
+        missing(values, [n for n in exchange.fields if n not in exchange.optional])
+        return await by_exchange({n: values[n] for n in exchange.fields}, name)
     return check_login
 
 
@@ -212,8 +237,11 @@ def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient) -> LoginHooks:
     if proxy.revoke:
         revoke = proxy.revoke
 
+        needed = placeholders(revoke.model_dump()) - set(proxy.vars)
+
         async def on_revoke(grant: dict) -> None:
-            await _send(client, revoke, compute_vars(proxy.vars, grant))
+            if needed <= set(grant):  # a pasted key has no id to revoke: it stays the person's
+                await _send(client, revoke, compute_vars(proxy.vars, grant))
 
     verify_static = None
     if proxy.static_tokens:

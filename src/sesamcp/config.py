@@ -104,18 +104,31 @@ class HttpRequest(_Strict):
     json_body: dict[str, Any] | None = Field(default=None, alias="json")
 
 
-class Exchange(_Strict):
+class Step(_Strict):
+    """One request of an exchange, and what its JSON answer gives: variable -> dotted path."""
     request: HttpRequest
-    token: str  # the JSON field of the answer that holds the token
-    variable: str = "token"  # the variable it becomes, e.g. {token}
-    error: str | None = None  # the JSON field of a refusal, looked up in `messages`
+    take: dict[str, str]
+
+
+class Exchange(_Strict):
+    """The form's values are traded for a credential in one or more requests; each step's variables are
+    there for the next one. `fields` is this way's part of the form when verify has the other."""
+    steps: list[Step] = Field(min_length=1)
+    fields: list[str] = []
+    optional: list[str] = []  # of `fields`: may stay empty (a two-factor code)
+    error: str | None = None  # the dotted path of a refusal's code, looked up in `messages`
+
+    @property
+    def taken(self) -> set[str]:
+        return {name for step in self.steps for name in step.take}
 
 
 class Verify(_Strict):
     """A pasted credential is checked with one request: the form's values fill it, a 2xx accepts, and
     the values become the grant (e.g. GET /api/me with `Authorization: Bearer {api_key}`)."""
     request: HttpRequest
-    error: str | None = None  # the JSON field of a refusal, looked up in `messages`
+    fields: list[str] = []  # this way's part of the form when exchange has the other
+    error: str | None = None  # the dotted path of a refusal's code, looked up in `messages`
 
     @model_validator(mode="before")
     @classmethod
@@ -172,9 +185,12 @@ class Login(_Strict):
 
     @model_validator(mode="after")
     def _ways_in(self):
-        forms = sum(getattr(self, k) is not None for k in FORM_KINDS)
-        if forms > 1:
-            raise ValueError("login takes at most one of users, upstream, exchange or verify (plus oidc)")
+        forms = {k for k in FORM_KINDS if getattr(self, k) is not None}
+        if len(forms) > 1 and forms != {"verify", "exchange"}:
+            raise ValueError("login takes at most one of users, upstream, exchange or verify (plus oidc); only "
+                             "verify and exchange go together")
+        if len(forms) == 2 and not (self.verify.fields and self.exchange.fields):
+            raise ValueError("verify and exchange share the form: each needs its fields")
         if not forms and self.oidc is None:
             raise ValueError("login needs one of users, upstream, exchange, verify or oidc")
         return self
@@ -296,10 +312,18 @@ def form_grant_names(proxy: ServiceConfig) -> set[str]:
     """What a login through the form produces (also a key linked once)."""
     if proxy.login.form_kind == "users":
         return {"user"}  # never the password: the upstream doesn't need it
-    names = {f.name for f in proxy.fields}
-    if proxy.login.form_kind == "exchange":
-        names.add(proxy.login.exchange.variable)
-    return names
+    return set.intersection(*form_ways(proxy))
+
+
+def form_ways(proxy: ServiceConfig) -> list[set[str]]:
+    """The variables each way through the form gives."""
+    every, login = {f.name for f in proxy.fields}, proxy.login
+    ways = []
+    if login.verify:
+        ways.append(set(login.verify.fields) or every)
+    if login.exchange:
+        ways.append((set(login.exchange.fields) or every) | login.exchange.taken)
+    return ways or [every]
 
 
 def oidc_grant_names(proxy: ServiceConfig) -> set[str]:
@@ -315,7 +339,9 @@ def grant_names(proxy: ServiceConfig) -> set[str]:
     """The variables every grant holds, before `vars` are derived: with two ways in, only what both give."""
     ways = []
     if proxy.login.form_kind:
-        ways.append(form_grant_names(proxy) | ({proxy.static_tokens} if proxy.static_tokens else set()))
+        ways.append(form_grant_names(proxy))
+    if proxy.static_tokens:
+        ways.append({proxy.static_tokens})  # a raw token is all such a request brings
     if proxy.login.oidc:
         ways.append(oidc_grant_names(proxy))
     return set.intersection(*ways)
@@ -365,14 +391,35 @@ def _check(proxy: ServiceConfig) -> None:
         known = known | {name}
     _known("upstream_headers", proxy.upstream_headers, known)
     if proxy.revoke:
-        _known("revoke", proxy.revoke.model_dump(), known)
+        # what only an exchange gave may be used too: a login without it is not revoked (login.build_hooks)
+        _known("revoke", proxy.revoke.model_dump(), known.union(*form_ways(proxy)))
+        if login.verify:
+            minted = login.exchange.taken - form_ways(proxy)[0] if login.exchange else set()
+            if not placeholders(proxy.revoke.model_dump()) & minted:
+                raise ConfigError("revoke would also revoke a key the person pasted: use a variable only "
+                                  "login.exchange takes, e.g. the new key's id")
     if proxy.login.oidc and proxy.login.oidc.credential:
         _known("login.oidc.credential.request", proxy.login.oidc.credential.request.model_dump(), CREDENTIAL_INPUTS)
-    if proxy.login.exchange:
-        _known("login.exchange.request", proxy.login.exchange.request.model_dump(),
-               {f.name for f in proxy.fields})
-    if proxy.login.verify:
-        _known("login.verify.request", proxy.login.verify.request.model_dump(), {f.name for f in proxy.fields})
+    every = {f.name for f in proxy.fields}
+    parts = {k: getattr(login, k).fields for k in ("verify", "exchange") if getattr(login, k)}
+    for way, names in parts.items():
+        if unknown := sorted(set(names) - every):
+            raise ConfigError(f"login.{way}.fields names {', '.join(unknown)}, which is no field of the form")
+    if len(parts) == 2:
+        if shared := sorted(set(parts["verify"]) & set(parts["exchange"])):
+            raise ConfigError(f"login.verify and login.exchange both use {', '.join(shared)}: which one the person "
+                              "meant must show in the fields they filled")
+    if login.exchange:
+        have = (set(login.exchange.fields) or every) | LOGIN_INPUTS
+        for n, step in enumerate(login.exchange.steps):
+            _known(f"login.exchange.steps.{n}.request", step.request.model_dump(), have)
+            have |= set(step.take)
+    if login.verify:
+        _known("login.verify.request", login.verify.request.model_dump(), set(login.verify.fields) or every)
+
+
+# What every exchange may use besides the form: the connecting app's name, today, four random hex digits.
+LOGIN_INPUTS = {"client_name", "date", "random"}
 
 
 def _known(where: str, value: Any, known: set[str]) -> None:

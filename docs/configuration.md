@@ -27,7 +27,7 @@ A missing or invalid setting stops the container at startup with a message namin
 | `fields` | required with a form check, none with `oidc` alone | The login form: a list of `{name, label, type, required, autocomplete, hint, icon, link, path, bullets}` (below) |
 | `theme` | none | The upstream's design on the login pages (below) |
 | `favicon` | none | A URL `/favicon.ico` redirects to, e.g. the upstream app's own icon, for clients that show a connector with its domain's favicon |
-| `login` | required | At most one form check (`users`, `upstream`, `exchange`, `verify`) and optionally `oidc` (below) |
+| `login` | required | At most one form check (`users`, `upstream`, `exchange`, `verify`; only `verify` and `exchange` go together) and optionally `oidc` (below) |
 | `messages` | none | For `exchange` and `verify`: an error code from the answer → the text shown on the form |
 | `revoke` | none | A request sent when a client revokes its login: `{method, url, headers, json}` |
 | `static_tokens` | off | A variable name: a raw `Authorization` header (with or without `Bearer`) is accepted as that variable and passed on; the server judges it. Not allowed with `users` |
@@ -101,10 +101,15 @@ A fixed list: `name:hash` entries separated by spaces or newlines, the hashes ar
 
 | Key | Meaning |
 |---|---|
-| `request` | `{method, url, headers, json}` with the form's fields as placeholders. In `json`, a value that renders empty is left out |
-| `token` | The JSON field of the answer that holds the token |
-| `variable` | The variable it becomes, default `token` |
-| `error` | The JSON field of a refusal, looked up in `messages`; otherwise the form shows the HTTP status |
+| `steps` | One or more requests, in order. Each is `{request, take}`: `request` is `{method, url, headers, json}` with the form's fields, the variables of earlier steps, `{client_name}` (the connecting app), `{date}` and `{random}` as placeholders; in `json`, a value that renders empty is left out. `take` maps a variable to the dotted path of its value in the JSON answer, such as `data.0.token` |
+| `error` | The dotted path of a refusal's code, looked up in `messages`; then the HTTP status is looked up there; otherwise the form shows the status |
+| `fields`, `optional` | With `verify` as well: this way's part of the form, and which of them may stay empty |
+
+### A pasted key or a password
+
+`verify` and `exchange` can share one form, each with its own `fields`. The person fills in one part: the key is checked, or the password is traded for a new one. Filling in both or neither is refused, and nothing is sent.
+
+`revoke` then has to use a variable only `exchange` takes (the new key's id), so a key the person pasted is never revoked.
 
 ### `login.oidc`
 

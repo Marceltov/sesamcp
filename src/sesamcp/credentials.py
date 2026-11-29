@@ -50,6 +50,19 @@ def render_json(value: Any, variables: Mapping[str, str]) -> Any:
     return value
 
 
+def pick(data: Any, path: str) -> Any:
+    """The value at a dotted path, e.g. `data.0.token`: names into objects, numbers into lists. KeyError
+    when it isn't there."""
+    for part in path.split("."):
+        if isinstance(data, Mapping) and part in data:
+            data = data[part]
+        elif isinstance(data, list) and part.isdecimal() and int(part) < len(data):
+            data = data[int(part)]
+        else:
+            raise KeyError(path)
+    return data
+
+
 def compute_vars(defs: Mapping[str, Mapping[str, str]], variables: Mapping[str, str]) -> dict[str, str]:
     """The derived variables, e.g. {"basic": {"base64": "{user}:{token}"}}, added to `variables`."""
     out = dict(variables)

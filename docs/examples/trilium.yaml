@@ -9,12 +9,12 @@ fields:
   - {name: totp, label: TOTP code or recovery code (if two-factor login is on), autocomplete: one-time-code}
 login:
   exchange:
-    request:
-      method: POST
-      url: ${TRILIUM_URL}/etapi/auth/login
-      json: {password: "{password}", totpToken: "{totp}"}   # an empty TOTP field is left out
-    token: authToken
-    variable: etapi_token   # the name trilium-mcp-proxy stored, so old logins keep working
+    steps:
+      - request:
+          method: POST
+          url: ${TRILIUM_URL}/etapi/auth/login
+          json: {password: "{password}", totpToken: "{totp}"}   # an empty TOTP field is left out
+        take: {etapi_token: authToken}
     error: code
 messages:
   WRONG_PASSWORD: Wrong password.
