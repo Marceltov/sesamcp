@@ -32,7 +32,7 @@ from sesamcp.credentials import headers_for, pick
 from sesamcp.login import build_provider
 from sesamcp.proxy.forward import Forwarder
 from sesamcp.server import allowed_hosts, build_error_server, build_http_app, build_server
-from sesamcp.signin import BearerPrefixMiddleware
+from sesamcp.signin import BearerPrefixMiddleware, OriginMiddleware
 from sesamcp.tools.overlay import OverlayError, apply_overlay
 from sesamcp.tools.select import is_operation, resolve_toolsets, without_headers
 from sesamcp.tools.spec import SpecSource, resolve_spec
@@ -81,7 +81,7 @@ def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"),
     app = Starlette(routes=[*provider.get_routes(mcp_path=MCP_PATH), Route("/health", health),
                             Route("/favicon.ico", favicon), Route(MCP_PATH, gate, methods=["GET", "POST", "DELETE"])],
                     middleware=provider.get_middleware(), lifespan=lifespan)
-    return BearerPrefixMiddleware(app)
+    return OriginMiddleware(BearerPrefixMiddleware(app), config.base_url, MCP_PATH)
 
 
 def patched(spec: dict, overlay: Path) -> dict:

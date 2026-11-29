@@ -156,3 +156,8 @@ def test_main_exits_on_missing_config(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exit_:
         app_module.main()
     assert exit_.value.code == 1 and "MCP_BASE_URL" in capsys.readouterr().err
+
+
+def test_proxy_refuses_another_origin(client):
+    assert client.post("/mcp", json={}, headers={"origin": "https://evil.example"}).status_code == 403
+    assert client.post("/mcp", json={}, headers={"origin": BASE}).status_code == 401

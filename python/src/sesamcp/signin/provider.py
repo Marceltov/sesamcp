@@ -32,6 +32,7 @@ from mcp.server.auth.provider import (
     AuthorizationCode,
     AuthorizationParams,
     RefreshToken,
+    RegistrationError,
     TokenError,
     construct_redirect_uri,
 )
@@ -114,6 +115,10 @@ class LoginOAuthProvider(OAuthProvider):
         return OAuthClientInformationFull.model_validate(data) if data else None
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
+        for uri in client_info.redirect_uris or []:
+            if not _safe_redirect(str(uri)):
+                raise RegistrationError("invalid_redirect_uri", "A redirect URI is https, http on this computer "
+                                                                "(localhost), or an app's own scheme.")
         await self.store.put(client_info.client_id, client_info.model_dump(mode="json"), collection="clients")
 
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
@@ -223,6 +228,9 @@ class LoginOAuthProvider(OAuthProvider):
                                   self.revocation_options or RevocationOptions())
         metadata.issuer = self.issuer_url
         metadata.authorization_response_iss_parameter_supported = True
+        # Public clients (claude.ai) are the rule here, and the SDK's lists leave them out.
+        metadata.token_endpoint_auth_methods_supported = ["none", "client_secret_post", "client_secret_basic"]
+        metadata.revocation_endpoint_auth_methods_supported = ["none", "client_secret_post", "client_secret_basic"]
         return Route(route.path, endpoint=cors_middleware(MetadataHandler(metadata).handle, ["GET", "OPTIONS"]),
                      methods=route.methods or ["GET", "OPTIONS"], name=route.name,
                      include_in_schema=route.include_in_schema)
@@ -512,6 +520,18 @@ RELINK_BOX = ('<label class="relink"><input type="checkbox" name="relink" value=
 def link_key(issuer: str, sub: str) -> str:
     """Where the key linked to an identity is stored: the provider's issuer and the person's `sub`, hashed."""
     return hashlib.sha256(f"{issuer}\n{sub}".encode()).hexdigest()
+
+
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+SCRIPTING_SCHEMES = ("javascript", "data", "vbscript", "file", "blob", "about")
+
+
+def _safe_redirect(uri: str) -> bool:
+    """Where a code may go: https, this computer, or an installed app's own scheme; never something a browser would run."""
+    u = urlsplit(uri)
+    if u.scheme == "http":
+        return u.hostname in LOOPBACK
+    return bool(u.scheme) and u.scheme not in SCRIPTING_SCHEMES
 
 
 def _host(url: str) -> str:
