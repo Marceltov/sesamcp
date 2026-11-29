@@ -1,6 +1,6 @@
 """Which operations become tools, and the schema fixes that make a spec usable as tools."""
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 
 def toolset_of(path: str, prefix: str = "") -> str:
