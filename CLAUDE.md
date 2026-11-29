@@ -5,6 +5,7 @@ Sesamcp: per-person sign-in (form, OIDC, link once) in front of an OpenAPI-descr
 ```bash
 uv sync
 uv run pytest -q                       # unit tests
+SESAMCP_COMPAT=1 uv run pytest -q tests/compat   # sign-ins of mcp-login-proxy 0.2.0–0.5.1 survive the swap to the image (SESAMCP_IMAGE)
 uvx --with mkdocs-material==9.7.7 --with 'mkdocs<2' mkdocs build --strict   # docs
 docker build -t sesamcp:dev .
 ```
