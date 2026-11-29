@@ -382,6 +382,15 @@ def _check(proxy: ServiceConfig) -> None:
             if not hashed.startswith("$argon2id$"):
                 raise ConfigError(f"login.users: the hash for {name!r} is not argon2id "
                                   "(make one with `sesamcp hash`)")
+    every = {f.name for f in proxy.fields}
+    parts = {k: getattr(login, k).fields for k in ("verify", "exchange") if getattr(login, k)}
+    for way, names in parts.items():
+        if unknown := sorted(set(names) - every):
+            raise ConfigError(f"login.{way}.fields names {', '.join(unknown)}, which is no field of the form")
+    if len(parts) == 2:
+        if shared := sorted(set(parts["verify"]) & set(parts["exchange"])):
+            raise ConfigError(f"login.verify and login.exchange both use {', '.join(shared)}: which one the person "
+                              "meant must show in the fields they filled")
     known = grant_names(proxy)
     for name, definition in proxy.vars.items():
         if len(definition) != 1 or next(iter(definition)) not in VAR_FUNCTIONS:
@@ -400,15 +409,6 @@ def _check(proxy: ServiceConfig) -> None:
                                   "login.exchange takes, e.g. the new key's id")
     if proxy.login.oidc and proxy.login.oidc.credential:
         _known("login.oidc.credential.request", proxy.login.oidc.credential.request.model_dump(), CREDENTIAL_INPUTS)
-    every = {f.name for f in proxy.fields}
-    parts = {k: getattr(login, k).fields for k in ("verify", "exchange") if getattr(login, k)}
-    for way, names in parts.items():
-        if unknown := sorted(set(names) - every):
-            raise ConfigError(f"login.{way}.fields names {', '.join(unknown)}, which is no field of the form")
-    if len(parts) == 2:
-        if shared := sorted(set(parts["verify"]) & set(parts["exchange"])):
-            raise ConfigError(f"login.verify and login.exchange both use {', '.join(shared)}: which one the person "
-                              "meant must show in the fields they filled")
     if login.exchange:
         have = (set(login.exchange.fields) or every) | LOGIN_INPUTS
         for n, step in enumerate(login.exchange.steps):
