@@ -142,14 +142,31 @@ def build_http_app(mcp: FastMCP, mode: str, *, path: str = DEFAULT_PATH, allowed
     is given: the server is reached by LAN address or through a reverse proxy, and the login is the gate.
     `schemes` are further Authorization schemes `both` mode reads as a raw token (Paperless's `Token`)."""
     if allowed_hosts:
-        inner = mcp.http_app(path=path, allowed_hosts=allowed_hosts, **http_app_args)
+        inner = mcp.http_app(path=path, allowed_hosts=allowed_hosts, host_origin_protection=True, **http_app_args)
     else:
         inner = mcp.http_app(path=path, host_origin_protection=False, **http_app_args)
     if mode == "token":
-        return TokenCaptureMiddleware(inner)
-    if mode == "both":
-        return BearerPrefixMiddleware(inner, schemes)  # a raw token without `Bearer ` reaches verify_static too
-    return inner
+        app = TokenCaptureMiddleware(inner)
+    elif mode == "both":
+        app = BearerPrefixMiddleware(inner, schemes)  # a raw token without `Bearer ` reaches verify_static too
+    else:
+        app = inner
+    return HealthMiddleware(app)
+
+
+class HealthMiddleware:
+    """Answers /health in front of everything: a container healthcheck sends whatever Host it likes, and
+    the Host allowlist guards the MCP endpoint, not the health check."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path") == HEALTH_PATH:
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
+            await send({"type": "http.response.body", "body": b"ok"})
+            return
+        await self.app(scope, receive, send)
 
 
 def serve(mcp: FastMCP, mode: str, env: Mapping[str, str] = os.environ, schemes: tuple[str, ...] = ()) -> None:

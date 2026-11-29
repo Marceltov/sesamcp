@@ -173,3 +173,24 @@ def test_both_mode_rewrites_extra_schemes(api, tmp_path):
     with TestClient(app, base_url=BASE) as http:
         assert call(http, "listPets", "Token raw-key").status_code == 200
         assert api.seen[-1].headers["x-api-key"] == "raw-key"
+
+
+@pytest.mark.parametrize("mode", ["token", "oauth"])
+def test_health_open_with_host_protection(api, tmp_path, mode):
+    # a container healthcheck sends whatever Host it likes; the allowlist guards the MCP endpoint only
+    provider = None if mode == "token" else LoginOAuthProvider(
+        base_url=BASE, store=build_store(tmp_path, secret="k", salt="t"), service_name="Pets",
+        fields=[LoginField("password", "Key", type="password")], check_login=None, token_prefix="pets_")
+    app = build_http_app(make(api, auth=provider), mode, allowed_hosts=["mcp.example"])
+    with TestClient(app, base_url=BASE) as http:
+        r = http.get("/health", headers={"Host": "evil.example.com"})
+        assert r.status_code == 200 and r.text == "ok"
+
+
+def test_allowed_hosts_refuse_another_host(api):
+    app = build_http_app(make(api), "token", allowed_hosts=["mcp.example"], json_response=True, stateless_http=True)
+    with TestClient(app, base_url=BASE) as http:
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        assert http.post("/mcp", json=body, headers={**ACCEPT, "Authorization": "k", "Host": "mcp.example"}).status_code == 200
+        assert http.post("/mcp", json=body,
+                         headers={**ACCEPT, "Authorization": "k", "Host": "evil.example.com"}).status_code >= 400

@@ -15,13 +15,18 @@ def message(response: httpx2.Response) -> str:
     return str(body)
 
 
+# Request extensions that keep the app's 401/403 as the answer: for a hand-written tool or route that
+# returns the app's answer as data (`client.get(url, extensions=RAW)`).
+RAW = {"sesamcp_raw": True}
+
+
 def refusal_hook(service_name: str, api_prefix: str = "", permission_hint: str | None = None):
     """An httpx2 response hook: 401 means the credential is gone (sign in again), 403 that it lacks a
     permission (widen it, or sign in with one that has it). `permission_hint` says where in the app,
     e.g. "Settings, API keys"."""
     where = f"{service_name} ({permission_hint})" if permission_hint else service_name
     async def explain(response: httpx2.Response) -> None:
-        if response.status_code not in (401, 403):
+        if response.status_code not in (401, 403) or response.request.extensions.get("sesamcp_raw"):
             return
         await response.aread()
         request = response.request
