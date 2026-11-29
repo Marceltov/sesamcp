@@ -434,3 +434,17 @@ test("smtpMailerChecksItsServer: an unlisted address's ask checks the SMTP serve
   expect(r.status).toBe(502);
   expect(logs.filter((l) => l.startsWith("error: sign-in mail server not reachable"))).toHaveLength(1);
 });
+
+test("sessionNeverBecomesAJwt", async () => {
+  const signedIn = await signIn(h, "ada@example.com");
+  const cookie = cookieOf(signedIn as Response);
+  expect((await fetch(`${h.base}/api/auth/token`, { headers: { cookie } })).status).toBe(404);
+  const session = await fetch(`${h.base}/api/auth/get-session`, { headers: { cookie } });
+  expect((await session.json())?.user?.email).toBe("ada@example.com");
+  expect(session.headers.get("set-auth-jwt")).toBeNull();
+});
+
+test("nextHoldsNoControlCharacter", () => {
+  // Browsers strip a tab or a newline: "/<TAB>/evil" would become "//evil".
+  for (const next of ["/\t/evil.example", "/\n/evil.example", "/\u007f/x"]) expect(safeNext(next)).toBe("/");
+});

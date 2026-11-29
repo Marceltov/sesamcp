@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 import httpx2
 import pytest
+from fastmcp import FastMCP
 from starlette.testclient import TestClient
 
 from sesamcp.server import (build_error_server, build_http_app, build_server, resolve_auth_mode,
@@ -274,3 +275,26 @@ def test_open_refuses_a_server_with_a_sign_in(api, tmp_path):
                                   service_name="Pets", fields=[LoginField("p", "P")], check_login=None, token_prefix="p_")
     with pytest.raises(ValueError, match="has a sign-in"):
         build_http_app(make(api, auth=provider), "open")
+
+
+async def own_health(request):
+    from starlette.responses import JSONResponse
+    return JSONResponse({"ready": False})
+
+
+def test_an_app_answers_health_itself_whatever_the_host():
+    app = build_http_app(FastMCP("open"), "open", allowed_hosts=["mcp.example"], health=own_health)
+    with TestClient(app, base_url=BASE) as http:
+        r = http.get("/health", headers={"Host": "evil.example.com"})
+        assert r.status_code == 200 and r.json() == {"ready": False}
+
+
+def test_mounted_paths_stay_next_to_mcp(tmp_path):
+    from starlette.staticfiles import StaticFiles
+    (tmp_path / "index.html").write_text("the docs")
+    app = build_http_app(FastMCP("open"), "open", mounts={"/": StaticFiles(directory=tmp_path, html=True)},
+                         json_response=True, stateless_http=True)
+    with TestClient(app, base_url=BASE) as http:
+        assert http.get("/").text == "the docs"
+        assert http.post("/mcp", headers=ACCEPT, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).status_code == 200
+        assert http.get("/health").text == "ok"

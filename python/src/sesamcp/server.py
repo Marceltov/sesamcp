@@ -13,7 +13,8 @@ without it the server takes the app's own token in the Authorization header (tok
 import os
 import sys
 import traceback
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx2
@@ -155,8 +156,12 @@ MODES = ("token", "oauth", "both", "open")
 
 
 def build_http_app(mcp: FastMCP, mode: str, *, path: str = DEFAULT_PATH, allowed_hosts: list[str] | None = None,
-                   **http_app_args):
-    """FastMCP's app behind the gate of the auth mode. The Host allowlist is open unless `allowed_hosts`
+                   health: Callable[[Request], Awaitable[Response]] | None = None,
+                   mounts: Mapping[str, Any] | None = None, **http_app_args):
+    """`health` answers /health in place of "ok"; `mounts` serves ASGI apps next to the MCP endpoint, such as
+    the server's own site at `/` (open to everyone, whatever the mode).
+
+    FastMCP's app behind the gate of the auth mode. The Host allowlist is open unless `allowed_hosts`
     is given: the server is reached by LAN address or through a reverse proxy, and the login is the gate."""
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}: one of {', '.join(MODES)}")
@@ -168,6 +173,8 @@ def build_http_app(mcp: FastMCP, mode: str, *, path: str = DEFAULT_PATH, allowed
         inner = mcp.http_app(path=path, allowed_hosts=allowed_hosts, host_origin_protection=True, **http_app_args)
     else:
         inner = mcp.http_app(path=path, host_origin_protection=False, **http_app_args)
+    for at, mounted in (mounts or {}).items():
+        inner.mount(at, mounted)
     if mode == "token":
         app = TokenCaptureMiddleware(inner)
     elif mode == "both":
@@ -176,18 +183,21 @@ def build_http_app(mcp: FastMCP, mode: str, *, path: str = DEFAULT_PATH, allowed
         app = inner
     if mode in ("oauth", "both"):
         app = OriginMiddleware(app, mcp.auth.base_url, path)
-    return HealthMiddleware(app)
+    return HealthMiddleware(app, health)
 
 
 class HealthMiddleware:
     """Answers /health in front of everything: a container healthcheck sends whatever Host it likes, and
     the Host allowlist guards the MCP endpoint, not the health check."""
 
-    def __init__(self, app):
-        self.app = app
+    def __init__(self, app, health=None):
+        self.app, self.health = app, health
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope.get("path") == HEALTH_PATH:
+            if self.health is not None:
+                await (await self.health(Request(scope, receive)))(scope, receive, send)
+                return
             await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
             await send({"type": "http.response.body", "body": b"ok"})
             return

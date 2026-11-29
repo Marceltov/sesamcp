@@ -79,9 +79,13 @@ export function emailAllowed(allowed: string[], email: string): boolean {
   return allowed.some((a) => (a.startsWith("@") ? e.endsWith(a) : e === a));
 }
 
-/** Only a path of this instance: never another host (`//evil`), so a link can't lead off the app. */
+/**
+ * Only a path of this instance: never another host (`//evil`, `/\evil`), so a link can't lead off the app. Control characters are refused
+ * too: browsers strip a tab or newline, and `/<TAB>/evil` would become `//evil`.
+ */
 export function safeNext(next: unknown): string {
-  return typeof next === "string" && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
+  if (typeof next !== "string" || /[\u0000-\u001f\u007f]/.test(next)) return "/";
+  return next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
 }
 
 // Whether this request comes from a sign-in page an MCP client sent the browser to: its signed query comes along (the browser client
@@ -191,6 +195,7 @@ function options(s: SignInSettings, o: OpenAuthOptions, database: BetterSqlite3.
     database: database as BetterAuthOptions["database"],
     // Nothing turns telemetry on: no `telemetry` option and no BETTER_AUTH_TELEMETRY.
     emailAndPassword: { enabled: false },
+    disabledPaths: ["/token"],
     // Apple posts its answer to the callback from its own origin.
     trustedOrigins: apple ? ["https://appleid.apple.com"] : [],
     // Better Auth's lines go to the app's log. On SQLite it stores its list fields as JSON text and then reports each as "a different
@@ -288,8 +293,9 @@ function options(s: SignInSettings, o: OpenAuthOptions, database: BetterSqlite3.
       },
     },
     plugins: [
-      // Signs the access tokens; /mcp checks them against /api/auth/jwks.
-      jwt(),
+      // Signs the access tokens; /mcp checks them against /api/auth/jwks. A session never becomes a JWT signed with the same keys: no
+      // set-auth-jwt header on get-session, and /token is switched off (disabledPaths).
+      jwt({ disableSettingJwtHeader: true }),
       mcp({
         loginPage: signInPage,
         consentPage: o.pages?.consent ?? "/consent",
