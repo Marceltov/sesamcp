@@ -16,10 +16,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { apiKey } from "@better-auth/api-key";
-import { cimd } from "@better-auth/cimd";
-import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { defineRequestState, getCurrentAdapter } from "@better-auth/core/context";
-import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
 import BetterSqlite3 from "better-sqlite3";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
@@ -27,8 +24,8 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { getMigrations } from "better-auth/db/migration";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
-import { jwt } from "better-auth/plugins/jwt";
 import { magicLink } from "better-auth/plugins/magic-link";
+import { ACCESS_TOKEN_SECONDS, DISABLED_PATHS, oauthPlugins } from "../mcp/oauth.js";
 import { mailLanguage, smtpMailer, type MailTexts, type Mailer, type Smtp } from "./mail.js";
 
 /** A provider from <PREFIX>_OIDC_<NAME>_*: `issuer` is null for GitHub, Google and Apple, which Better Auth knows itself. */
@@ -65,8 +62,7 @@ export type OpenAuthOptions = {
   languageOf?: (headers: Headers) => string;
 };
 
-/** Seconds an MCP access token lives: a JWT can't be revoked before it expires, so it is short and the client refreshes it. */
-export const ACCESS_TOKEN_SECONDS = 600;
+export { ACCESS_TOKEN_SECONDS };
 
 /** Days an API token lives unless its maker chooses otherwise, and the most they may choose. */
 export const API_TOKEN_DAYS = { default: 90, max: 365 };
@@ -195,7 +191,7 @@ function options(s: SignInSettings, o: OpenAuthOptions, database: BetterSqlite3.
     database: database as BetterAuthOptions["database"],
     // Nothing turns telemetry on: no `telemetry` option and no BETTER_AUTH_TELEMETRY.
     emailAndPassword: { enabled: false },
-    disabledPaths: ["/token"],
+    disabledPaths: DISABLED_PATHS,
     // Apple posts its answer to the callback from its own origin.
     trustedOrigins: apple ? ["https://appleid.apple.com"] : [],
     // Better Auth's lines go to the app's log. On SQLite it stores its list fields as JSON text and then reports each as "a different
@@ -293,25 +289,7 @@ function options(s: SignInSettings, o: OpenAuthOptions, database: BetterSqlite3.
       },
     },
     plugins: [
-      // Signs the access tokens; /mcp checks them against /api/auth/jwks. A session never becomes a JWT signed with the same keys: no
-      // set-auth-jwt header on get-session, and /token is switched off (disabledPaths).
-      jwt({ disableSettingJwtHeader: true }),
-      mcp({
-        loginPage: signInPage,
-        consentPage: o.pages?.consent ?? "/consent",
-        resource: `${s.baseUrl}/mcp`,
-        // The REST API is a second resource: a script registers for it (`resources`) and asks for a token with resource=<base>/api/v1,
-        // which is then bound to that alone. An /mcp token is refused there, and the reverse.
-        resources: [`${s.baseUrl}/api/v1`],
-        clientRegistrationAllowedResources: [`${s.baseUrl}/api/v1`],
-        accessTokenExpiresIn: ACCESS_TOKEN_SECONDS,
-        // Tokens only ever stand for a person: no client_credentials grant, whose tokens name nobody.
-        grantTypes: ["authorization_code", "refresh_token"],
-        // claude.ai registers itself (RFC 7591); clients with a metadata document use cimd() below.
-        allowDynamicClientRegistration: true,
-        allowUnauthenticatedClientRegistration: true,
-      }),
-      cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
+      ...oauthPlugins({ baseUrl: s.baseUrl, pages: { signIn: signInPage, consent: o.pages?.consent ?? "/consent" } }),
       // API tokens: stored hashed, with a name, a scope (`api: read` or `api: read, write`) and an expiry. A key never stands for a session
       // (enableSessionForAPIKeys stays off), and only /api/v1 reads it, from the Authorization header.
       apiKey({

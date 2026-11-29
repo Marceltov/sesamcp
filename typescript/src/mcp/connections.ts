@@ -1,6 +1,8 @@
 // The person's connections: the MCP clients they allowed, one Better Auth OAuth consent each. /mcp
 // asks `connected` at every call, so revoking a connection stops its access tokens at the next call instead of when they expire.
-import type { Auth } from "../signin/accounts.js";
+/** Any Better Auth instance with Sesamcp's OAuth server in it (oauthPlugins): openAuth's, or an app's own. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyAuth = { $context: Promise<any>; handler: (req: Request) => Promise<Response> };
 
 /** One client the person allowed: `id` is the consent's, what revokeConnection takes. */
 export type Connection = { id: string; client_id: string; client_name: string; created_at: string };
@@ -15,17 +17,17 @@ type Adapter = {
   deleteMany(q: { model: string; where: Where }): Promise<number>;
 };
 
-const adapterOf = async (auth: Auth): Promise<Adapter> => (await auth.$context).adapter as unknown as Adapter;
+const adapterOf = async (auth: AnyAuth): Promise<Adapter> => (await auth.$context).adapter as unknown as Adapter;
 const iso = (d: unknown) => new Date(d as string | Date).toISOString();
 
 /** The name a client registered with; its id when it gave none. */
-export async function clientName(auth: Auth, clientId: string): Promise<string> {
+export async function clientName(auth: AnyAuth, clientId: string): Promise<string> {
   const c = await (await adapterOf(auth)).findOne({ model: "oauthClient", where: [{ field: "clientId", value: clientId }] });
   return typeof c?.name === "string" && c.name ? c.name : clientId;
 }
 
 /** The person's connected clients, newest first. */
-export async function connections(auth: Auth, person: string): Promise<Connection[]> {
+export async function connections(auth: AnyAuth, person: string): Promise<Connection[]> {
   const rows = await (await adapterOf(auth)).findMany({ model: "oauthConsent", where: [{ field: "userId", value: person }] });
   const list = await Promise.all(
     rows.map(async (r) => ({
@@ -42,7 +44,7 @@ export async function connections(auth: Auth, person: string): Promise<Connectio
  * Whether the person still allows this client, and did when the token was issued (`issuedAt`, its `iat` in seconds): after a connection was
  * revoked and made again, the tokens of the old one stay dead. A token without `iat` stands on no connection.
  */
-export async function connected(auth: Auth, person: string, clientId: string, issuedAt: number | undefined): Promise<boolean> {
+export async function connected(auth: AnyAuth, person: string, clientId: string, issuedAt: number | undefined): Promise<boolean> {
   if (typeof issuedAt !== "number") return false;
   const rows = await (
     await adapterOf(auth)
@@ -60,7 +62,7 @@ export async function connected(auth: Auth, person: string, clientId: string, is
  * Revokes one of the person's own connections: the consent goes, and with it every refresh and access token of that client for them. An
  * access token already handed out is a signed JWT that outlives its row; /mcp refuses it at the next call because the consent is gone.
  */
-export async function revokeConnection(auth: Auth, person: string, id: string): Promise<Outcome> {
+export async function revokeConnection(auth: AnyAuth, person: string, id: string): Promise<Outcome> {
   const a = await adapterOf(auth);
   const c = await a.findOne({
     model: "oauthConsent",

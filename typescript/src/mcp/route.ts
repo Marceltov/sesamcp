@@ -8,20 +8,27 @@
 import { requireMcpAuth } from "@better-auth/mcp";
 import { McpServer, createMcpHandler, type AuthInfo, type CallToolResult } from "@modelcontextprotocol/server";
 import type { Auth, SignInSettings } from "../signin/accounts.js";
-import { allowedPerson } from "../signin/person.js";
-import { clientName, connected } from "./connections.js";
-import { refusalGuidanceOf, refusalOf, type Tool, type Who } from "./tools.js";
+import { allowedPerson, type Person } from "../signin/person.js";
+import { clientName, connected, type AnyAuth } from "./connections.js";
+import { refusalGuidanceOf, refusalOf, type Guided, type Tool, type Who } from "./tools.js";
 
 /** What /mcp serves: the app's sign-in, its tools, and what the server says about itself. */
 export type McpContext = {
-  auth: Auth;
-  signIn: SignInSettings;
+  auth: AnyAuth;
   tools: Tool[];
   serverInfo: { name: string; version: string };
   instructions: string;
   /** The app's log (pino in an app): a tool that throws is logged here as `mcp <tool>: <message>`. */
   log: (line: string) => void;
-};
+  /** The text of a result, for clients that only read text; default its JSON. The structured content is always the whole result. */
+  text?: (result: Record<string, unknown>) => string;
+  /** The largest request body, in bytes; default 1 MiB. */
+  maxBytes?: number;
+} & (
+  | { signIn: SignInSettings; person?: undefined }
+  // An app with accounts of its own (oauthPlugins): who a token's user id is, null for one who is gone or may no longer sign in.
+  | { signIn: Pick<SignInSettings, "baseUrl" | "jwksUrl">; person: (id: string) => Promise<Person | null> }
+);
 
 /** The MCP protocol version the endpoint speaks. */
 export const PROTOCOL = "2026-07-28";
@@ -55,7 +62,11 @@ function serverFor(ctx: McpContext, who: Who): McpServer {
             ],
           };
         }
-        return { structuredContent: r, content: [{ type: "text", text: JSON.stringify(r) }] };
+        const more = t.content ? await t.content(r as Guided<Record<string, unknown>>, who) : [];
+        return {
+          structuredContent: r,
+          content: [{ type: "text", text: ctx.text ? ctx.text(r as Guided<Record<string, unknown>>) : JSON.stringify(r) }, ...more],
+        };
       },
     );
   return s;
@@ -68,7 +79,7 @@ const handlers = new WeakMap<McpContext, ReturnType<typeof createMcpHandler>>();
 function handlerFor(ctx: McpContext) {
   let h = handlers.get(ctx);
   if (!h) {
-    h = createMcpHandler(({ authInfo }) => serverFor(ctx, (authInfo as WhoAuth).extra), { legacy: "reject", maxRequestBodySize: 1024 * 1024 });
+    h = createMcpHandler(({ authInfo }) => serverFor(ctx, (authInfo as WhoAuth).extra), { legacy: "reject", maxRequestBodySize: ctx.maxBytes ?? 1024 * 1024 });
     handlers.set(ctx, h);
   }
   return h;
@@ -86,36 +97,52 @@ const rpcError = (status: number, message: string, headers?: Record<string, stri
  * so taking an address off the list or revoking a connection stops its tokens at the next call. A string says why not.
  */
 export async function whoFor(ctx: McpContext, person: string, clientId: string, issuedAt: number | undefined): Promise<Who | string> {
-  const p = await allowedPerson(ctx.signIn, ctx.auth, person);
+  const p = ctx.person ? await ctx.person(person) : await allowedPerson(ctx.signIn, ctx.auth as Auth, person);
   if (!p) return "this person no longer exists or is no longer allowed to sign in";
   if (!(await connected(ctx.auth, person, clientId, issuedAt))) return "this connection was revoked";
   return { actor: `${p.email} via ${await clientName(ctx.auth, clientId)}`, person: p.id, clientId, base: ctx.signIn.baseUrl };
 }
 
-/** POST /mcp: our own origin or none, then an access token for /mcp of a person who still may and a client they still allow. */
-export async function mcpRoute(req: Request, ctx: McpContext): Promise<Response> {
-  const base = ctx.signIn.baseUrl;
+/** The answer to a browser page of another site (the SDK doesn't check Origin); null when the request is ours or no browser's. */
+function foreignOrigin(req: Request, base: string): Response | null {
   const origin = req.headers.get("origin");
-  if (origin !== null) {
-    let from: string | null = null;
-    try {
-      from = new URL(origin).origin;
-    } catch {
-      // Not a URL ("null" included): no origin of ours.
-    }
-    // The whole origin, scheme and port included: http://host is not https://host.
-    if (from !== new URL(base).origin) return rpcError(403, "forbidden origin");
+  if (origin === null) return null;
+  let from: string | null = null;
+  try {
+    from = new URL(origin).origin;
+  } catch {
+    // Not a URL ("null" included): no origin of ours.
   }
-  const refuse = (message: string) =>
-    rpcError(401, message, { "www-authenticate": `Bearer error="invalid_token", resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` });
-  return requireMcpAuth(
-    ctx.auth,
-    async (r, claims) => {
+  // The whole origin, scheme and port included: http://host is not https://host.
+  return from === new URL(base).origin ? null : rpcError(403, "forbidden origin");
+}
+
+/**
+ * Who a request to /mcp acts for, or the answer that refuses it: our own origin or none, then an access token for /mcp of a person who
+ * still may and a client they still allow. For an app whose /mcp takes more than these tokens; the others call mcpRoute.
+ */
+export async function authenticate(req: Request, ctx: McpContext): Promise<Who | Response> {
+  const base = ctx.signIn.baseUrl;
+  const foreign = foreignOrigin(req, base);
+  if (foreign) return foreign;
+  let who: Who | string = "invalid token";
+  const checked = await requireMcpAuth(
+    ctx.auth as Auth,
+    async (_req, claims) => {
       const clientId = typeof claims.azp === "string" ? claims.azp : typeof claims.client_id === "string" ? claims.client_id : null;
-      if (typeof claims.sub !== "string" || !clientId) return refuse("invalid token");
-      const who = await whoFor(ctx, claims.sub, clientId, claims.iat);
-      return typeof who === "string" ? refuse(who) : mcpAs(r, ctx, who);
+      if (typeof claims.sub === "string" && clientId) who = await whoFor(ctx, claims.sub, clientId, claims.iat);
+      return new Response(null, { status: 204 });
     },
     { resource: `${base}/mcp`, jwksUrl: ctx.signIn.jwksUrl },
   )(req);
+  if (checked.status !== 204) return checked;
+  return typeof who === "string"
+    ? rpcError(401, who, { "www-authenticate": `Bearer error="invalid_token", resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` })
+    : who;
+}
+
+/** POST /mcp: answers for whoever `authenticate` finds, or with its refusal. */
+export async function mcpRoute(req: Request, ctx: McpContext): Promise<Response> {
+  const who = await authenticate(req, ctx);
+  return who instanceof Response ? who : mcpAs(req, ctx, who);
 }

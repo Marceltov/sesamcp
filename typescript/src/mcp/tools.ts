@@ -2,7 +2,7 @@
 // result carries `guidance: string[]`, what to do now, built from what the call did (conventions: MCP first); Sesamcp adds it to the output
 // schema, the compiler refuses a handler whose result leaves it out, and a result that reaches run() without it anyway throws instead of
 // going out.
-import type { ToolAnnotations } from "@modelcontextprotocol/server";
+import type { ContentBlock, ToolAnnotations } from "@modelcontextprotocol/server";
 import * as z from "zod";
 
 /** Who an MCP call acts for: the person (Better Auth's user id), what records name them by ("<email> via <client>"), the client they allowed. */
@@ -34,6 +34,8 @@ export type Tool = {
   inputSchema: z.ZodObject;
   outputSchema: z.ZodObject;
   annotations?: ToolAnnotations;
+  /** More content of a result, after its JSON: the files it names, say. */
+  content?(result: Guided<Record<string, unknown>>, who: Who): Promise<ContentBlock[]>;
   /** Runs the handler for `who` on an input the input schema has already parsed; throws if the result has no guidance. */
   run(input: unknown, who: Who): Promise<Guided<Record<string, unknown>> | Refused>;
 };
@@ -55,6 +57,7 @@ export function defineTool<In extends z.ZodObject, S extends z.ZodRawShape>(t: {
   output: z.ZodObject<S>;
   annotations?: ToolAnnotations;
   handle: (input: z.output<In>, who: Who) => Promise<Guided<Output<S>> | Refused>;
+  content?: Tool["content"];
 }): Tool {
   if (!(t.input instanceof z.ZodObject)) throw new Error(`${t.name}: the input schema must be a z.object`);
   if ("guidance" in t.output.shape) throw new Error(`${t.name}: the output schema declares guidance; Sesamcp adds it`);
@@ -64,6 +67,7 @@ export function defineTool<In extends z.ZodObject, S extends z.ZodRawShape>(t: {
     inputSchema: t.input,
     outputSchema: t.output.extend({ guidance: z.array(z.string()) }),
     annotations: t.annotations,
+    content: t.content,
     async run(input, who) {
       const r = (await t.handle(input as z.output<In>, who)) as Record<string, unknown>;
       if (refusalOf(r) === null && !hasGuidance(r)) throw new Error(`${t.name}: a result needs guidance: string[]`);
