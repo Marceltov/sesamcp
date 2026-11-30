@@ -55,4 +55,5 @@ def main() -> None:
 
     from sesamcp.app import build_service_app
     app = build_service_app(config, Path(os.environ.get("SESAMCP_DATA", "").strip() or "/data/oauth"), env=dict(os.environ))
-    uvicorn.run(app, host=os.environ.get("MCP_HOST", "0.0.0.0"), port=config.port, log_level="warning")
+    uvicorn.run(app, host=os.environ.get("MCP_HOST", "0.0.0.0"), port=config.port, log_level="warning",
+                proxy_headers=False)  # the sign-in reads X-Forwarded-For itself (signin/limit.py)

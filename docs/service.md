@@ -45,6 +45,12 @@ The service exists in Python and in TypeScript, and the same file describes it i
 | `sesamcp check <file>` | loads a config as the service would, says which mode and which ways in |
 | `sesamcp hash` | asks for a password twice and prints its argon2id hash, for `login.users` |
 
+## Guessing
+
+Wrong logins are limited over all sign-ins: 20 from one address (an IPv6 network counts as one) and 50 for one account in 15 minutes, besides the five of each sign-in. Who is over the limit waits, also with the right password. The counts live in memory.
+
+Behind reverse proxies the address comes from `X-Forwarded-For`, which is believed only from a private address. `MCP_PROXY_HOPS` says how many proxies there are (default 1; 2 for a CDN before your own): with too few, everyone behind the CDN counts as one; with too many, a client can write its own address.
+
 ## Endpoints
 
 | Path | What |

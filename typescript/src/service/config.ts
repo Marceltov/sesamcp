@@ -234,6 +234,7 @@ export type Config = {
   /** MCP_OAUTH_SECRET: what the stored logins are sealed with. */
   secret: string;
   port: number;
+  proxyHops: number;
 };
 
 /** `name:hash` entries separated by whitespace (argon2 hashes contain commas, never spaces). */
@@ -459,7 +460,15 @@ export function loadConfig(env: Env): Config {
   const secret = required(env, "MCP_OAUTH_SECRET", "it seals the stored logins; generate one with `openssl rand -hex 32`");
   const raw = env.MCP_PORT?.trim() || "8081";
   if (!/^\d{1,5}$/.test(raw)) throw new ConfigError(`MCP_PORT must be an integer, got '${raw}'`);
-  return { service: loadServiceConfig(env.SESAMCP_CONFIG?.trim() || "/config/sesamcp.yaml", env), baseUrl: u.origin, secret, port: Number(raw) };
+  const hops = env.MCP_PROXY_HOPS?.trim() || "1"; // how many proxies stand before the service: whose entry in X-Forwarded-For is the client
+  if (!/^[1-9]$/.test(hops)) throw new ConfigError(`MCP_PROXY_HOPS must be a number from 1 to 9, got '${hops}'`);
+  return {
+    service: loadServiceConfig(env.SESAMCP_CONFIG?.trim() || "/config/sesamcp.yaml", env),
+    baseUrl: u.origin,
+    secret,
+    port: Number(raw),
+    proxyHops: Number(hops),
+  };
 }
 
 export const allowedHosts = (env: Env): string[] =>

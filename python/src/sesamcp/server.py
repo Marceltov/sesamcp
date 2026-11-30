@@ -219,7 +219,7 @@ def run(app, env: Mapping[str, str] = os.environ) -> None:
     hosts = allowed_hosts(env)
     print(f"Serving on http://{host}:{port} (host protection {'ON: ' + ', '.join(hosts) if hosts else 'OFF'})",
           file=sys.stderr)
-    uvicorn.run(app, host=host, port=port)
+    uvicorn.run(app, host=host, port=port, proxy_headers=False)  # see signin/limit.py
 
 
 def serve(mcp: FastMCP, mode: str, env: Mapping[str, str] = os.environ) -> None:

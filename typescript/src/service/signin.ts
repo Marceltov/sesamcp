@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Service } from "./config.js";
 import { LoginRejected, type Grant, type Hooks, type Log } from "./login.js";
 import type { OAuth, Stored } from "./oauth.js";
+import { address, Limit, PER_ACCOUNT, PER_ADDRESS } from "./limit.js";
 import { newRound, OidcClient, OidcError } from "./oidc.js";
 import { deadEnd, loginPage, type Look } from "./pages.js";
 import type { Vars } from "./credentials.js";
@@ -26,12 +27,14 @@ const to = (url: string, status = 302) => new Response(null, { status, headers: 
 export class Login {
   private readonly look: Look;
   private readonly oidc: OidcClient | null;
+  private readonly limit = new Limit();
 
   constructor(
     private readonly service: Service,
     private readonly oauth: OAuth,
     private readonly hooks: Hooks,
     private readonly log: Log,
+    private readonly hops = 1,
   ) {
     this.look = { service: service.service_name, theme: service.theme };
     this.oidc = service.login.oidc ? new OidcClient(service.login.oidc) : null;
@@ -65,7 +68,7 @@ export class Login {
   async route(req: Request): Promise<Response | null> {
     const { pathname, searchParams } = new URL(req.url);
     if (pathname === "/login" && req.method === "GET") return this.show(searchParams);
-    if (pathname === "/login" && req.method === "POST") return this.foreign(req) ?? this.submit(await fields(req));
+    if (pathname === "/login" && req.method === "POST") return this.foreign(req) ?? this.submit(req, await fields(req));
     if (pathname === "/login/callback" && req.method === "GET" && this.oidc) return this.callback(req, searchParams);
     if (pathname === "/login/link" && req.method === "POST" && this.service.login.oidc?.link) return this.foreign(req) ?? this.link(req, await fields(req));
     return null;
@@ -131,6 +134,45 @@ export class Login {
     return { error: `Could not reach ${this.service.service_name}.`, status: 502, counts: false };
   }
 
+  /** Whom a try counts against: the address it came from, and the account it names. */
+  private keys(req: Request, form: Vars): Map<string, number> {
+    const keys = new Map<string, number>();
+    const who = address(req, this.hops);
+    if (who) keys.set(`address ${who}`, PER_ADDRESS);
+    const named = this.service.fields.filter((f) => f.type !== "password").map((f) => (form[f.name] ?? "").trim().toLowerCase());
+    if (named.some(Boolean)) keys.set(`account ${digest(named.join("\0"))}`, PER_ACCOUNT);
+    return keys;
+  }
+
+  /** One try of a form: counted, then checked. */
+  private async try(
+    req: Request,
+    form: Vars,
+    collection: string,
+    key: string,
+    query: string,
+    page: (error: string, status: number) => Promise<Response>,
+  ): Promise<{ grant: Grant } | Response> {
+    const keys = this.keys(req, form);
+    const tried = this.limit.reserve(keys);
+    if ("wait" in tried) {
+      const minutes = Math.ceil(tried.wait / 60);
+      const answer = await page(`Too many failed logins. Try again in ${minutes} minute${minutes > 1 ? "s" : ""}.`, 429);
+      answer.headers.set("retry-after", String(tried.wait));
+      return answer;
+    }
+    if (!this.attempt(collection, key)) {
+      this.limit.giveBack(keys, tried.at);
+      return this.expired();
+    }
+    const r = await this.check(form, query);
+    if ("grant" in r || !r.counts) this.limit.giveBack(keys, tried.at);
+    if ("grant" in r) return r;
+    if (r.counts) await sleep(DELAY);
+    else this.uncount(collection, key);
+    return page(r.error, r.status);
+  }
+
   /** Counts an attempt before it is checked, so that attempts sent at once can't exceed the limit: there is no await in between. */
   private attempt(collection: string, key: string): boolean {
     const now = this.oauth.store.get<{ attempts: number; done?: boolean }>(collection, key);
@@ -145,22 +187,13 @@ export class Login {
     if (now && !now.done) this.oauth.store.put(collection, key, { ...now, attempts: Math.max(0, now.attempts - 1) }, TTL);
   }
 
-  /** After a refusal: the delay that makes guessing slow. */
-  private async after(counts: boolean, collection: string, key: string): Promise<void> {
-    if (counts) await sleep(DELAY);
-    else this.uncount(collection, key);
-  }
-
-  private async submit(form: Vars): Promise<Response> {
+  private async submit(req: Request, form: Vars): Promise<Response> {
     const key = form.id ?? "";
     const p = this.pending(key);
     if (p instanceof Response) return p;
     if (this.oidc && (!this.service.fields.length || form.way === "oidc")) return this.toProvider(key, p, form.relink === "1");
-    if (!this.attempt("pending", key)) return this.expired();
-    const r = await this.check(form, p.query);
-    if ("grant" in r) return this.complete(key, { grant: r.grant, linked: false });
-    await this.after(r.counts, "pending", key);
-    return this.page(key, p, r.error, r.status);
+    const r = await this.try(req, form, "pending", key, p.query, (error, status) => this.page(key, p, error, status));
+    return r instanceof Response ? r : this.complete(key, { grant: r.grant, linked: false });
   }
 
   /** A login was accepted: one code for the client, and the pending login marked done, so a replayed form gets an honest answer. */
@@ -272,15 +305,11 @@ export class Login {
     if (!this.sameBrowser(req, l)) return this.elsewhere();
     const p = this.pending(l.pending);
     if (p instanceof Response) return p;
-    if (!this.attempt("linking", linking)) return this.expired();
-    const r = await this.check(form, p.query);
-    if ("grant" in r) {
-      if (!this.oauth.store.take("linking", linking)) return this.already();
-      this.oauth.store.put("links", l.key, r.grant);
-      return this.complete(l.pending, { grant: r.grant, linked: true });
-    }
-    await this.after(r.counts, "linking", linking);
-    return this.linkPage(linking, l, p, r.error, r.status);
+    const r = await this.try(req, form, "linking", linking, p.query, (error, status) => this.linkPage(linking, l, p, error, status));
+    if (r instanceof Response) return r;
+    if (!this.oauth.store.take("linking", linking)) return this.already();
+    this.oauth.store.put("links", l.key, r.grant);
+    return this.complete(l.pending, { grant: r.grant, linked: true });
   }
 }
 

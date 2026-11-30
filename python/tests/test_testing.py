@@ -58,4 +58,4 @@ def test_serve_runs_app_from_env(monkeypatch):
     monkeypatch.setattr(server, "app_from_env", lambda mcp, mode, env: marker)
     monkeypatch.setattr(server.uvicorn, "run", lambda app, **kw: ran.update(app=app, **kw))
     server.serve(make(FakeApi()), "token", {"MCP_HOST": "127.0.0.1", "MCP_PORT": "9000"})
-    assert ran == {"app": marker, "host": "127.0.0.1", "port": 9000}
+    assert ran == {"app": marker, "host": "127.0.0.1", "port": 9000, "proxy_headers": False}

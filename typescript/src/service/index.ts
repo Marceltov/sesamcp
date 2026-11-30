@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { allowedHosts, type Config, type Env } from "./config.js";
 import { headersFor } from "./credentials.js";
 import { loginHooks, type Log } from "./login.js";
+import { peers } from "./limit.js";
 import { OAuth } from "./oauth.js";
 import { Forwarder } from "./proxy.js";
 import { Login } from "./signin.js";
@@ -36,7 +37,7 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
   }
   const hooks = loginHooks(s, log);
   const oauth = await OAuth.open(config, dir, hooks, log);
-  const login = new Login(s, oauth, hooks, log);
+  const login = new Login(s, oauth, hooks, log, config.proxyHops);
   const forwarder = s.upstream ? new Forwarder(new URL(s.upstream), s.instructions, log) : null;
   const hosts = s.openapi ? allowedHosts(env) : [];
   const challenged = () => json(401, { error: "invalid_token", error_description: "sign in" }, { "www-authenticate": oauth.challenge() });
@@ -133,6 +134,7 @@ export function httpServer(handler: Handler, base: string, log: Log): Server {
         r.destroy();
         return;
       }
+      if (r.socket.remoteAddress) peers.set(req, r.socket.remoteAddress);
       await outgoing(await handler(req), res);
     } catch (e) {
       if (res.destroyed) return; // the client left

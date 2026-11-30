@@ -548,6 +548,95 @@ def test_a_key_is_linked_once(target, backend, tmp_path):
         assert s.connect("form", api_key="key-ada")  # and the form works without the provider
 
 
+# -- how often one may guess -------------------------------------------------------------------------
+
+def guesses(s, backend, jobs, width=20):
+    """Wrong logins at once, each on a sign-in of its own: the answers' status codes, in order."""
+    client = s.new_client()
+    def one(job):
+        address, values = job
+        browser, page, _, _ = s.open(client)
+        if address:
+            browser.headers["x-forwarded-for"] = address
+        return s.post(browser, page, **values).status_code
+    with ThreadPoolExecutor(width) as pool:
+        return list(pool.map(one, jobs))
+
+
+@pytest.fixture
+def guarded(target, backend, tmp_path):
+    with running(target, config(backend.url), backend, tmp_path) as s:
+        yield s
+
+
+def key(n):
+    return {"api_key": f"nope-{n}"}
+
+
+def test_an_address_may_guess_twenty_times_over_all_its_sign_ins(guarded, backend):
+    told = guesses(guarded, backend, [("203.0.113.5", key(n)) for n in range(25)], 25)
+    assert sorted(told) == [401] * 20 + [429] * 5 and len(backend.to("/api/me")) == 20
+    browser, page, _, _ = guarded.open()
+    browser.headers["x-forwarded-for"] = "203.0.113.5"
+    r = guarded.post(browser, page, api_key="key-ada")
+    assert r.status_code == 429 and int(r.headers["retry-after"]) > 0 and "Too many failed logins" in r.text  # a right one waits too
+    browser.headers["x-forwarded-for"] = "203.0.113.6"
+    assert guarded.post(browser, page, api_key="key-ada").is_redirect
+
+
+def test_what_the_client_writes_into_the_header_is_not_its_address(guarded, backend):
+    told = guesses(guarded, backend, [(f"198.51.100.{n}, 203.0.113.7", key(n)) for n in range(25)], 25)
+    assert told.count(429) == 5
+
+
+def test_an_ipv6_network_counts_as_one_address(guarded, backend):
+    told = guesses(guarded, backend, [(f"2001:db8:1:2::{n + 1:x}", key(n)) for n in range(25)], 25)
+    assert told.count(429) == 5
+    assert guesses(guarded, backend, [("2001:db8:1:3::1", key(1)), ("::ffff:203.0.113.9", key(2))]) == [401, 401]
+
+
+def test_behind_two_proxies(target, backend, tmp_path):
+    with running(target, config(backend.url), backend, tmp_path, MCP_PROXY_HOPS="2") as s:
+        told = guesses(s, backend, [(f"198.51.100.{n}, 203.0.113.7", key(n)) for n in range(25)], 25)
+        assert told == [401] * 25
+        told = guesses(s, backend, [(f"192.0.2.{n}, 203.0.113.8, 203.0.113.7", key(n)) for n in range(25)], 25)
+        assert told.count(429) == 5
+        told = guesses(s, backend, [("203.0.113.20", key(n)) for n in range(25)], 25)  # one proxy passed by
+        assert told.count(429) == 5
+
+
+def test_an_account_is_guarded_from_many_addresses(guarded, backend):
+    def job(n, email):
+        return f"203.0.113.{n % 200}", {"email": email, "password": "no"}
+    told = guesses(guarded, backend, [job(n, ("Ada ", "ada")[n % 2]) for n in range(55)], 55)
+    assert sorted(told) == [401] * 50 + [429] * 5
+    assert guesses(guarded, backend, [job(1, "eve")]) == [401]
+
+
+def test_logins_that_work_are_not_counted(guarded, backend):
+    told = guesses(guarded, backend, [("203.0.113.5", {"api_key": "key-ada"}) for _ in range(25)], 5)
+    assert told == [302] * 25
+
+
+@pytest.mark.parametrize("hops", ["0", "-1", "x"])
+def test_proxy_hops_are_a_number(target, backend, tmp_path, hops):
+    with pytest.raises(AssertionError, match="MCP_PROXY_HOPS"):
+        with running(target, config(backend.url), backend, tmp_path, MCP_PROXY_HOPS=hops):
+            pass
+
+
+def test_linking_counts_too(target, backend, tmp_path):
+    login = {"verify": config(backend.url)["login"]["verify"], "oidc": oidc(backend.url, link=True)}
+    with running(target, proxy(backend.url, fields=[KEY_FIELD], login=login, revoke=None), backend, tmp_path) as s:
+        browser, page, _, _ = s.open()
+        ask = s.submit(browser, page, "oidc")
+        browser.headers["x-forwarded-for"] = "203.0.113.5"
+        assert guesses(s, backend, [("203.0.113.5", key(n)) for n in range(20)]) == [401] * 20
+        assert s.post(browser, ask, api_key="key-ada").status_code == 429
+        browser.headers["x-forwarded-for"] = "203.0.113.6"
+        assert s.post(browser, ask, api_key="key-ada").is_redirect
+
+
 # -- proxy mode --------------------------------------------------------------------------------------
 
 def rpc(s, token, method, params=None, **headers):

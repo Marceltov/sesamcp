@@ -9,6 +9,7 @@
 | `SESAMCP_CONFIG` | `/config/sesamcp.yaml` | The config file |
 | `SESAMCP_DATA` | `/data/oauth` | Where the stored logins are kept |
 | `MCP_PORT` | `8081` | Port it listens on inside the container |
+| `MCP_PROXY_HOPS` | `1` | How many reverse proxies stand before it, for the [guess limit](service.md#guessing) |
 | `MCP_TOOLSETS` | the file's `toolsets` | OpenAPI mode: `all`, a list, or `default,<more>` |
 | `LOG_LEVEL` | `INFO` | Python log level |
 | any other | | Referenced from the config file as `${NAME}`, for secrets such as the user list |

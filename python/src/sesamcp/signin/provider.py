@@ -43,6 +43,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from sesamcp.access import Access
+from sesamcp.signin.limit import PER_ACCOUNT, PER_ADDRESS, Limit, address
 from sesamcp.signin.oidc import OidcClient, OidcError, OidcLogin, pkce_pair
 from sesamcp.signin.pages import LoginField, PageTheme, dead_end_page, login_page
 
@@ -81,7 +82,7 @@ class LoginOAuthProvider(OAuthProvider):
                  max_login_attempts: int = 5, oidc: OidcLogin | None = None,
                  theme: PageTheme | None = None, check_identity: CheckIdentity | None = None,
                  form_group: str = "Use an API key or password instead", link: bool = False,
-                 access: Access | None = None):
+                 access: Access | None = None, proxy_hops: int = 1):
         super().__init__(base_url=base_url,
                          client_registration_options=ClientRegistrationOptions(enabled=True),
                          revocation_options=RevocationOptions(enabled=True))
@@ -110,6 +111,8 @@ class LoginOAuthProvider(OAuthProvider):
         self.access_ttl, self.refresh_ttl = access_ttl, refresh_ttl
         self.failed_login_delay = failed_login_delay
         self.max_login_attempts = max_login_attempts
+        self.proxy_hops = proxy_hops
+        self._limit = Limit()
         self._counting = asyncio.Lock()  # a login's row is read and written as one step
         u = urlsplit(str(self.base_url))
         self._origin, self._https = f"{u.scheme}://{u.netloc}", u.scheme == "https"
@@ -314,6 +317,21 @@ class LoginOAuthProvider(OAuthProvider):
         value = request.cookies.get(data.get("cookie", ""), "")
         return hmac.compare_digest(_digest(value), data.get("browser", ""))
 
+    def _keys(self, request: Request, values: dict) -> dict[str, int]:
+        """Whom a try counts against: the address it came from, and the account it names."""
+        keys = {}
+        if who := address(request.client.host if request.client else None, request.headers.getlist("x-forwarded-for"),
+                          self.proxy_hops):
+            keys[f"address {who}"] = PER_ADDRESS
+        named = [values[f.name].strip().lower() for f in self.fields if f.type != "password"]
+        if any(named):
+            keys[f"account {_digest(chr(0).join(named))}"] = PER_ACCOUNT
+        return keys
+
+    def _too_many(self, wait: int, page: Response) -> Response:
+        page.headers["Retry-After"] = str(wait)
+        return page
+
     async def _attempt(self, key: str, collection: str) -> bool:
         """Counts an attempt before it is checked, so that attempts sent at once can't exceed the limit."""
         async with self._counting:
@@ -377,14 +395,21 @@ class LoginOAuthProvider(OAuthProvider):
 
         # Only declared fields, only text: a missing field is "", an uploaded file is dropped.
         values = {f.name: v if isinstance(v := form.get(f.name, ""), str) else "" for f in self.fields}
+        keys = self._keys(request, values)
+        tried = self._limit.reserve(keys)
+        if isinstance(tried, int):
+            return self._too_many(tried, page(_wait(tried), 429))
         if not await self._attempt(pending_id, "pending"):
+            self._limit.give_back(keys, tried)
             return self._expired()
         try:
             grant = await self._check(values, who)
+            self._limit.give_back(keys, tried)
         except LoginRejected as rejected:
             await asyncio.sleep(self.failed_login_delay)
             return page(str(rejected), 401)
         except Exception:
+            self._limit.give_back(keys, tried)
             await self._uncount(pending_id, "pending")
             log.exception("check_login failed")  # never log the form
             return page(f"Could not reach {self.service_name}.", 502)
@@ -508,16 +533,24 @@ class LoginOAuthProvider(OAuthProvider):
             return self._elsewhere()
         if pending.get("done"):
             return self._already_done()
-        if not await self._attempt(linking_id, "linking"):
-            return self._expired()
         params, who, _ = await self._context(data["pending_id"], pending)
         values = {f.name: v if isinstance(v := form.get(f.name, ""), str) else "" for f in self.fields}
+        keys = self._keys(request, values)
+        tried = self._limit.reserve(keys)
+        if isinstance(tried, int):
+            return self._too_many(tried, await self._link_page(linking_id, data["pending_id"], data["user"],
+                                                               _wait(tried), 429))
+        if not await self._attempt(linking_id, "linking"):
+            self._limit.give_back(keys, tried)
+            return self._expired()
         try:
             grant = await self._check(values, who)
+            self._limit.give_back(keys, tried)
         except LoginRejected as rejected:
             await asyncio.sleep(self.failed_login_delay)
             return await self._link_page(linking_id, data["pending_id"], data["user"], str(rejected), 401)
         except Exception:
+            self._limit.give_back(keys, tried)
             await self._uncount(linking_id, "linking")
             log.exception("check_login failed")  # never log the form
             return await self._link_page(linking_id, data["pending_id"], data["user"],
@@ -594,6 +627,11 @@ RELINK_BOX = ('<label class="relink"><input type="checkbox" name="relink" value=
 def link_key(issuer: str, sub: str) -> str:
     """Where the key linked to an identity is stored: the provider's issuer and the person's `sub`, hashed."""
     return hashlib.sha256(f"{issuer}\n{sub}".encode()).hexdigest()
+
+
+def _wait(seconds: int) -> str:
+    minutes = -(-seconds // 60)
+    return f"Too many failed logins. Try again in {minutes} minute{'s' if minutes > 1 else ''}."
 
 
 def _digest(value: str) -> str:

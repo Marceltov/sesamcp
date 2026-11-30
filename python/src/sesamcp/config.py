@@ -323,6 +323,7 @@ class Config:
     base_url: str  # MCP_BASE_URL: the public URL, and the OAuth issuer
     oauth_secret: str  # MCP_OAUTH_SECRET: encrypts the OAuth store
     port: int = 8081
+    proxy_hops: int = 1
 
 
 
@@ -532,6 +533,14 @@ def load_service_config(path: Path, env: Mapping[str, str]) -> ServiceConfig:
     return proxy
 
 
+def load_proxy_hops(env: Mapping[str, str]) -> int:
+    """How many proxies stand before the service (MCP_PROXY_HOPS): whose entry in X-Forwarded-For is the client."""
+    raw = env.get("MCP_PROXY_HOPS", "").strip() or "1"
+    if not re.fullmatch(r"[1-9]", raw):
+        raise ConfigError(f"MCP_PROXY_HOPS must be a number from 1 to 9, got {raw!r}")
+    return int(raw)
+
+
 def load_config(env: Mapping[str, str] = os.environ) -> Config:
     base_url = _required(env, "MCP_BASE_URL", "the proxy's public URL, which is also the OAuth issuer, "
                          "e.g. https://mcp.example.com").rstrip("/")
@@ -548,4 +557,5 @@ def load_config(env: Mapping[str, str] = os.environ) -> Config:
     except ValueError:
         raise ConfigError(f"MCP_PORT must be an integer, got {raw_port!r}") from None
     path = Path(env.get("SESAMCP_CONFIG", "").strip() or "/config/sesamcp.yaml")
-    return Config(service=load_service_config(path, env), base_url=base_url, oauth_secret=secret, port=port)
+    return Config(service=load_service_config(path, env), base_url=base_url, oauth_secret=secret, port=port,
+                  proxy_hops=load_proxy_hops(env))
