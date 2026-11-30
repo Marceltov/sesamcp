@@ -65,6 +65,7 @@ _STYLE = (
     "padding:.75rem 1rem;font:inherit;font-weight:600;line-height:1.2;"
     "color:var(--on-accent);background:var(--accent);border:0;border-radius:var(--radius-sm);cursor:pointer}"
     "button:hover{background:var(--accent-hover)}"
+    "button.quiet{background:none;color:var(--accent);padding:.25rem 1rem}button.quiet:hover{background:none;color:var(--accent-hover)}"
     ".steps p{padding-left:.9rem;border-left:2px solid var(--hair)}"
     ".steps b{display:block;font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}"
     ".logo{display:block;height:var(--logo-height);max-width:100%;background:var(--ink)}"
@@ -212,6 +213,10 @@ def _input(field: LoginField, first: bool) -> str:
             f"{about}<input {' '.join(attrs)}></div>")
 
 
+EMAIL_FIELD = LoginField("email", "Email address", type="email", required=True, autocomplete="email", icon="mail")
+CODE_FIELD = LoginField("code", "Code from the mail", required=True, autocomplete="one-time-code", inputmode="numeric", icon="key")
+
+
 def _inputs(fields: Sequence[LoginField]) -> str:
     """Ungrouped fields in order, then one collapsed section per group, in order of first appearance.
     The first ungrouped field gets the focus; a field inside a closed section can't take it."""
@@ -230,10 +235,11 @@ def _inputs(fields: Sequence[LoginField]) -> str:
 def login_page(*, service_name: str, fields: Sequence[LoginField], pending_id: str, client_name: str,
                redirect_host: str, error: str = "", status: int = 200, oidc_name: str | None = None,
                theme: PageTheme | None = None, form_group: str = "Use an API key or password instead",
-               oidc_extra: str = "", action: str = "", note: str = "") -> HTMLResponse:
+               oidc_extra: str = "", action: str = "", note: str = "", email: bool = False) -> HTMLResponse:
     """Who is asking, where the code goes, and the ways in. With `oidc_name` a button continues at that
     provider; with fields a form follows (collapsed under `form_group` when there is a button too). Each
     button names its way (`way=oidc` or `way=form`), so the server takes exactly the one pressed.
+    With `email` the page leads with a field for the address a code is sent to.
     `oidc_extra` is markup placed before the provider's button (the "link a different key" box); `action` is
     where the form posts (default: this page); `note` is a sentence shown above the form."""
     err = f'<p class="error" role="alert">{escape(error)}</p>' if error else ""
@@ -242,18 +248,35 @@ def login_page(*, service_name: str, fields: Sequence[LoginField], pending_id: s
     if oidc_name:
         ways += (f'<form method="post">{hidden}{oidc_extra}<button name="way" value="oidc">'
                  f'{icon("log-in")}Continue with {escape(oidc_name)}</button></form>')
+    if email:
+        ways += (f'<form method="post">{hidden}{_input(EMAIL_FIELD, True)}{oidc_extra}<button name="way" value="email">'
+                 f'{icon("mail")}Send me a code</button></form>')
     if fields:
         target = f' action="{escape(action)}"' if action else ""
         form = (f'<form method="post"{target}>{hidden}{_inputs(fields)}<button name="way" value="form">'
                 f'{icon("log-in")}Authorize</button></form>')
         ways += (f'<details{" open" if error else ""}><summary>{escape(form_group)}</summary>{form}</details>'
-                 if oidc_name else form)
+                 if oidc_name or email else form)
     return _page(service_name, "Sign in",
                  f'{err}<p class="consent"><b>{escape(client_name)}</b> wants access to your {escape(service_name)}. '
                  f'After login you will be sent to <b class="host">{escape(redirect_host)}</b>. '
                  '<span class="warn">Only continue if you started this.</span></p>'
                  + (f'<p class="consent">{escape(note)}</p>' if note else "")
                  + ways, status, theme)
+
+
+def code_page(*, service_name: str, round_id: str, address: str, client_name: str, redirect_host: str, error: str = "",
+              status: int = 200, theme: PageTheme | None = None) -> HTMLResponse:
+    """Where the code from the mail is typed in. It looks the same for an address that got none."""
+    err = f'<p class="error" role="alert">{escape(error)}</p>' if error else ""
+    start = f'<form method="post" action="/login/code"><input type="hidden" name="id" value="{escape(round_id)}">'
+    return _page(service_name, "Sign in",
+                 f'{err}<p class="consent">If <b>{escape(address)}</b> may sign in, a code is on its way there. Type it in here, '
+                 'in this browser; you can read the mail on any device.</p>'
+                 f'<p class="consent">It lets <b>{escape(client_name)}</b> use your {escape(service_name)} and sends you to '
+                 f'<b class="host">{escape(redirect_host)}</b>. <span class="warn">Only continue if you started this.</span></p>'
+                 f'{start}{_input(CODE_FIELD, True)}<button name="way" value="code">{icon("log-in")}Authorize</button></form>'
+                 f'{start}<button class="quiet" name="way" value="again">Send a new code</button></form>', status, theme)
 
 
 def dead_end_page(service_name: str, heading: str, what: str, status: int, *, interrupted: bool = True,

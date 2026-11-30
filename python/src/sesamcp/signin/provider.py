@@ -43,9 +43,10 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from sesamcp.access import Access
+from sesamcp.signin.email import PER_INBOX, PER_SENDER, TTL as CODE_TTL, EmailLogin, code_hash, mail_address, new_code, typed_code
 from sesamcp.signin.limit import PER_ACCOUNT, PER_ADDRESS, Limit, address
 from sesamcp.signin.oidc import OidcClient, OidcError, OidcLogin, pkce_pair
-from sesamcp.signin.pages import LoginField, PageTheme, dead_end_page, login_page
+from sesamcp.signin.pages import LoginField, PageTheme, code_page, dead_end_page, login_page
 
 log = logging.getLogger("sesamcp")
 
@@ -82,27 +83,33 @@ class LoginOAuthProvider(OAuthProvider):
                  max_login_attempts: int = 5, oidc: OidcLogin | None = None,
                  theme: PageTheme | None = None, check_identity: CheckIdentity | None = None,
                  form_group: str = "Use an API key or password instead", link: bool = False,
-                 access: Access | None = None, proxy_hops: int = 1):
+                 access: Access | None = None, proxy_hops: int = 1,
+                 email: EmailLogin | None = None):
         super().__init__(base_url=base_url,
                          client_registration_options=ClientRegistrationOptions(enabled=True),
                          revocation_options=RevocationOptions(enabled=True))
         self.store = store
         self.service_name = service_name
         self.fields = list(fields)
-        if not oidc and not self.fields:
-            raise ValueError("a form login needs at least one field (or pass oidc= to sign in at a provider)")
+        if oidc and email:
+            raise ValueError("pass oidc= or email=, not both")
+        if not oidc and not email and not self.fields:
+            raise ValueError("a form login needs at least one field (or pass oidc= to sign in at a provider, or email=)")
+        if email and email.link and not self.fields:
+            raise ValueError("email's link=True needs form fields: the form is how a key is linked once")
         if link and not (oidc and self.fields):
             raise ValueError("link=True needs oidc= and form fields: the form is how a key is linked once")
         if check_identity and not oidc:
             raise ValueError("check_identity needs oidc=: it checks who the provider signed in")
         self.oidc = oidc
+        self.email = email
         self.theme = theme
         self.oidc_client = OidcClient(oidc) if oidc else None
         self.check_login = check_login
         # Without fields the provider is the only way in, and check_login checks its claims (as before).
         self.check_identity = check_identity or (None if self.fields else check_login)
         self.form_group = form_group
-        self.link = link
+        self.link = link or bool(email and email.link)
         self.access = access
         self.token_prefix = token_prefix
         self.on_revoke = on_revoke
@@ -113,6 +120,7 @@ class LoginOAuthProvider(OAuthProvider):
         self.max_login_attempts = max_login_attempts
         self.proxy_hops = proxy_hops
         self._limit = Limit()
+        self._mails = Limit()
         self._counting = asyncio.Lock()  # a login's row is read and written as one step
         u = urlsplit(str(self.base_url))
         self._origin, self._https = f"{u.scheme}://{u.netloc}", u.scheme == "https"
@@ -228,6 +236,8 @@ class LoginOAuthProvider(OAuthProvider):
             elif path != "/revoke":
                 routes.append(r)
         extra = [Route("/login/callback", self._callback, methods=["GET"])] if self.oidc else []
+        if self.email:
+            extra.append(Route("/login/code", self._code, methods=["POST"]))
         if self.link:
             extra.append(Route("/login/link", self._link, methods=["POST"]))
         return [*routes, Route("/login", self._login, methods=["GET", "POST"]), *extra,
@@ -317,11 +327,19 @@ class LoginOAuthProvider(OAuthProvider):
         value = request.cookies.get(data.get("cookie", ""), "")
         return hmac.compare_digest(_digest(value), data.get("browser", ""))
 
+    def _bind(self, response: Response, cookie: str, value: str) -> Response:
+        response.set_cookie(cookie, value, max_age=self.pending_ttl, path="/", secure=self._https, httponly=True,
+                            samesite="lax")
+        return response
+
+    def _address(self, request: Request) -> str | None:
+        return address(request.client.host if request.client else None, request.headers.getlist("x-forwarded-for"),
+                       self.proxy_hops)
+
     def _keys(self, request: Request, values: dict) -> dict[str, int]:
         """Whom a try counts against: the address it came from, and the account it names."""
         keys = {}
-        if who := address(request.client.host if request.client else None, request.headers.getlist("x-forwarded-for"),
-                          self.proxy_hops):
+        if who := self._address(request):
             keys[f"address {who}"] = PER_ADDRESS
         named = [values[f.name].strip().lower() for f in self.fields if f.type != "password"]
         if any(named):
@@ -363,7 +381,7 @@ class LoginOAuthProvider(OAuthProvider):
             return login_page(service_name=self.service_name, fields=self.fields, pending_id=pending_id,
                               client_name=who.client_name, redirect_host=_host(redirect), error=error,
                               status=status, oidc_name=self.oidc.name if self.oidc else None, theme=self.theme,
-                              form_group=self.form_group, oidc_extra=RELINK_BOX if self.link else "")
+                              form_group=self.form_group, oidc_extra=RELINK_BOX if self.link else "", email=self.email is not None)
         return params, who, page
 
     async def _check(self, values: dict, who: LoginClient) -> dict:
@@ -392,6 +410,12 @@ class LoginOAuthProvider(OAuthProvider):
 
         if self.oidc_client and (not self.fields or form.get("way") == "oidc"):
             return await self._to_provider(pending_id, page, relink=form.get("relink") == "1")
+
+        if self.email and (not self.fields or form.get("way") == "email"):
+            to = mail_address(typed) if isinstance(typed := form.get("email", ""), str) else None
+            if not to:
+                return page("That is no email address.", 400)
+            return await self._send_code(request, pending_id, to, form.get("relink") == "1", page)
 
         # Only declared fields, only text: a missing field is "", an uploaded file is dropped.
         values = {f.name: v if isinstance(v := form.get(f.name, ""), str) else "" for f in self.fields}
@@ -431,10 +455,84 @@ class LoginOAuthProvider(OAuthProvider):
         await self.store.put(state, {"pending_id": pending_id, "verifier": verifier, "nonce": nonce,
                                      "relink": relink, "cookie": cookie, "browser": _digest(value)},
                              collection="oidc", ttl=self.pending_ttl)
-        response = RedirectResponse(url, status_code=303)
-        response.set_cookie(cookie, value, max_age=self.pending_ttl, path="/", secure=self._https, httponly=True,
-                            samesite="lax")
-        return response
+        return self._bind(RedirectResponse(url, status_code=303), cookie, value)
+
+    # -- a code by email ------------------------------------------------------------------------
+
+    async def _send_code(self, request: Request, pending_id: str, to: str, relink: bool, page) -> Response:
+        """A round of its own: a code for this browser. For an address that may not sign in everything is the same but the mail."""
+        keys = {f"inbox {_digest(to)}": PER_INBOX}
+        if who := self._address(request):
+            keys[f"sender {who}"] = PER_SENDER
+        tried = self._mails.reserve(keys)
+        if isinstance(tried, int):
+            return self._too_many(tried, page(_wait(tried, "codes"), 429))
+        round_id, code, value = secrets.token_urlsafe(32), new_code(), secrets.token_urlsafe(32)
+        cookie, allowed = self._cookie(round_id), self.email.allows(to)
+        data = {"pending_id": pending_id, "email": to, "relink": relink, "attempts": 0, "until": time.time() + CODE_TTL,
+                "code": code_hash(round_id, code) if allowed else "", "cookie": cookie, "browser": _digest(value)}
+        await self.store.put(round_id, data, collection="mailed", ttl=CODE_TTL)
+        pending = await self.store.get(pending_id, collection="pending")
+        if not pending or pending.get("done"):
+            return self._expired()
+        _, who, _ = await self._context(pending_id, pending)
+        if allowed:
+            self.email.post(to, code, who.client_name)
+        return self._bind(self._code_page(round_id, to, who), cookie, value)
+
+    def _code_page(self, round_id: str, to: str, who: LoginClient, error: str = "", status: int = 200) -> Response:
+        return code_page(service_name=self.service_name, round_id=round_id, address=to, client_name=who.client_name,
+                         redirect_host=_host(who.redirect_uri), error=error, status=status, theme=self.theme)
+
+    async def _code(self, request: Request) -> Response:
+        """The code from the mail, in the browser that asked for it; or the wish for a new one."""
+        if foreign := self._foreign(request):
+            return foreign
+        form = await request.form()
+        round_id = form.get("id", "")
+        data = await self.store.get(round_id, collection="mailed") if isinstance(round_id, str) and round_id else None
+        if not data or data["until"] < time.time() or data["attempts"] >= self.max_login_attempts:
+            return self._expired()
+        if not self._same_browser(request, data):
+            return self._elsewhere()
+        pending = await self.store.get(data["pending_id"], collection="pending")
+        if not pending or pending.get("attempts", 0) >= self.max_login_attempts:
+            return self._expired()
+        if pending.get("done"):
+            return self._already_done()
+        to = data["email"]
+        params, who, _ = await self._context(data["pending_id"], pending)
+
+        def page(error: str = "", status: int = 200) -> Response:
+            return self._code_page(round_id, to, who, error, status)
+
+        if form.get("way") == "again":
+            answer = await self._send_code(request, data["pending_id"], to, data["relink"], page)
+            if answer.status_code == 200:
+                async with self._counting:
+                    await self.store.delete(round_id, collection="mailed")
+            return answer
+        keys = {f"account {_digest(f'email{chr(0)}{to}')}": PER_ACCOUNT}
+        if sender := self._address(request):
+            keys[f"address {sender}"] = PER_ADDRESS
+        tried = self._limit.reserve(keys)
+        if isinstance(tried, int):
+            return self._too_many(tried, page(_wait(tried), 429))
+        if not await self._attempt(round_id, "mailed"):
+            self._limit.give_back(keys, tried)
+            return self._expired()
+        typed = form.get("code", "")
+        if not hmac.compare_digest(code_hash(round_id, typed_code(typed if isinstance(typed, str) else "")), data["code"]):
+            await asyncio.sleep(self.failed_login_delay)
+            return page("This code is wrong.", 401)
+        self._limit.give_back(keys, tried)
+        async with self._counting:  # of two that were right at once, one goes on
+            if not await self.store.get(round_id, collection="mailed"):
+                return self._already_done()
+            await self.store.delete(round_id, collection="mailed")
+        if not self.link:
+            return await self._complete(data["pending_id"], params, {"email": to})
+        return await self._linked_or_form(data, link_key("email", to), to, pending_id=data["pending_id"])
 
     async def _callback(self, request: Request) -> Response:
         """The provider sends the browser back here. The state works once (V2); then the code is traded,
@@ -494,18 +592,22 @@ class LoginOAuthProvider(OAuthProvider):
             what = "sent no account id (sub)" if self.link else f"gave no {self.service_name} login"
             return self._dead_end(f"Sign-in at {name} not enough", f"{name} {what} for this account.", 403,
                                   interrupted=False)
-        key = link_key(self.oidc.issuer, sub)
+        user = claims.get("preferred_username") or claims.get("email") or sub
+        return await self._linked_or_form(data, link_key(self.oidc.issuer, sub), str(user), pending_id=data["pending_id"])
+
+    async def _linked_or_form(self, data: dict, key: str, user: str, *, pending_id: str) -> Response:
         if not data.get("relink"):
             linked = await self.store.get(key, collection="links")
             if linked:
-                params = AuthorizationParams.model_validate(
-                    (await self.store.get(data["pending_id"], collection="pending"))["params"])
-                return await self._complete(data["pending_id"], params, linked["grant"])
+                pending = await self.store.get(pending_id, collection="pending")
+                if not pending or pending.get("done"):
+                    return self._already_done()
+                params = AuthorizationParams.model_validate(pending["params"])
+                return await self._complete(pending_id, params, linked["grant"])
         linking_id = secrets.token_urlsafe(32)
-        user = claims.get("preferred_username") or claims.get("email") or sub
-        await self.store.put(linking_id, {"pending_id": data["pending_id"], "key": key, "user": str(user),
+        await self.store.put(linking_id, {"pending_id": pending_id, "key": key, "user": user,
                                           "attempts": 0, "cookie": data["cookie"], "browser": data["browser"]}, collection="linking", ttl=self.pending_ttl)
-        return await self._link_page(linking_id, data["pending_id"], str(user))
+        return await self._link_page(linking_id, pending_id, user)
 
     async def _link_page(self, linking_id: str, pending_id: str, user: str, error: str = "",
                          status: int = 200) -> Response:
@@ -516,7 +618,9 @@ class LoginOAuthProvider(OAuthProvider):
         return login_page(service_name=self.service_name, fields=self.fields, pending_id=linking_id,
                           client_name=who.client_name, redirect_host=_host(str(params.redirect_uri)),
                           error=error, status=status, theme=self.theme, action="/login/link",
-                          note=f"Signed in at {self.oidc.name} as {user}. Link your {self.service_name} login once: "
+                          note=f"Signed in as {user}. Link your {self.service_name} login once: from then on, a code by "
+                               "email is enough." if self.email else
+                               f"Signed in at {self.oidc.name} as {user}. Link your {self.service_name} login once: "
                                f"from then on, signing in at {self.oidc.name} is enough.")
 
     async def _link(self, request: Request) -> Response:
@@ -629,9 +733,9 @@ def link_key(issuer: str, sub: str) -> str:
     return hashlib.sha256(f"{issuer}\n{sub}".encode()).hexdigest()
 
 
-def _wait(seconds: int) -> str:
+def _wait(seconds: int, what: str = "failed logins") -> str:
     minutes = -(-seconds // 60)
-    return f"Too many failed logins. Try again in {minutes} minute{'s' if minutes > 1 else ''}."
+    return f"Too many {what}. Try again in {minutes} minute{'s' if minutes > 1 else ''}."
 
 
 def _digest(value: str) -> str:

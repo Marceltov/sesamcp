@@ -35,6 +35,10 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
       return broken(errorServer(s.openapi.name ?? `${s.service_name} MCP`, e as Error));
     }
   }
+  if (s.login.email)
+    await import("nodemailer").catch(() => {
+      throw new Error("login.email needs nodemailer: npm install nodemailer");
+    });
   const hooks = loginHooks(s, log);
   const oauth = await OAuth.open(config, dir, hooks, log);
   const login = new Login(s, oauth, hooks, log, config.proxyHops);

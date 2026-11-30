@@ -12,6 +12,8 @@ And, beside it or alone:
   `credential`, the provider's access token then buys the upstream's credential (one request, e.g. an app
   token of the service), which the grant keeps; the access token itself is used once and dropped. With
   `link`, the provider says who it is and the person links their key through the form, once.
+- email: the person types a code sent to their address (signin/email.py); the grant is {"email": address}, or with
+  `link` the key they link once.
 
 Passwords and tokens from the form are never logged.
 """
@@ -29,7 +31,8 @@ from argon2.exceptions import InvalidHashError, VerificationError
 
 from sesamcp.config import Config, Exchange, HttpRequest, Verify, ServiceConfig, form_ways, grant_names, parse_users
 from sesamcp.credentials import compute_vars, headers_for, pick, placeholders, render, render_json
-from sesamcp.signin import LoginClient, LoginOAuthProvider, LoginRejected, OidcLogin, build_store
+from sesamcp.signin import EmailLogin, LoginClient, LoginOAuthProvider, LoginRejected, OidcLogin, build_store
+from sesamcp.signin.email import parse_smtp
 
 MAX_CLIENT_NAME = 64  # a client names itself; apps limit what a key may be called
 TOKEN_PREFIX, STORE_SALT = "sesamcp_", "sesamcp-oauth"
@@ -68,6 +71,8 @@ def grant_variables(proxy: ServiceConfig) -> set[str]:
     # a linked grant keeps what the form check keeps
     names_from_form = used & set().union(*form_ways(proxy))
     keep |= names_from_form if proxy.login.form_kind else set()
+    if proxy.login.email and not proxy.login.email.link:
+        keep |= {"email"}
     return keep | {"user"} if proxy.login.form_kind == "users" or proxy.login.oidc else keep
 
 
@@ -287,4 +292,7 @@ def build_provider(config: Config, client: httpx.AsyncClient, store_dir: Path, *
                                  pass_access_token=oidc.credential is not None)
         if service.login.form_kind:
             args.update(check_identity=hooks.check_identity, link=hooks.link)
+    if email := service.login.email:
+        args["email"] = EmailLogin(allowed=email.allowed, service_name=service.service_name, smtp=parse_smtp(email.smtp),
+                                   sender=email.sender, link=email.link)
     return LoginOAuthProvider(**{**args, **overrides})

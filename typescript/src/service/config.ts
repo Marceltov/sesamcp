@@ -7,6 +7,7 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { has, isObject, placeholders, VAR_FUNCTIONS, type Json } from "./credentials.js";
 import { IMAGE_TYPES, THEME_VARIABLES } from "./style.js";
+import { allowedEntry, goodFrom, parseSmtp } from "./email.js";
 
 export class ConfigError extends Error {}
 
@@ -115,6 +116,27 @@ const Oidc = z.strictObject({
 });
 export type Oidc = z.infer<typeof Oidc>;
 
+/** A code by email, typed into the browser that asked for it. */
+const Email = z
+  .strictObject({
+    // `${ALLOWED}` is a comma-separated text
+    allowed: z.preprocess((v) => (v === null || typeof v === "string" ? (v ?? "").split(",").filter((a) => a.trim()) : v), z.array(z.string())),
+    from: z.string(),
+    smtp: z.string(),
+    link: z.boolean().default(false),
+  })
+  .superRefine((e, ctx) => {
+    const add = (message: string) => ctx.addIssue({ code: "custom", message });
+    if (!e.allowed.length) add("allowed is empty: nobody could sign in");
+    for (const a of e.allowed) if (!allowedEntry(a)) add(`allowed: '${a}' is no address and no @domain`);
+    if (!goodFrom(e.from)) add('from is an address, e.g. "Pets <login@example.com>"');
+    try {
+      parseSmtp(e.smtp);
+    } catch (why) {
+      add((why as Error).message);
+    }
+  });
+
 export const FORM_KINDS = ["users", "upstream", "exchange", "verify"] as const;
 export type FormKind = (typeof FORM_KINDS)[number];
 
@@ -126,6 +148,7 @@ const Login = z
     exchange: optional(Exchange),
     verify: optional(Verify),
     oidc: optional(Oidc),
+    email: optional(Email),
   })
   .superRefine((l, ctx) => {
     const forms = FORM_KINDS.filter((k) => l[k] !== undefined);
@@ -133,7 +156,8 @@ const Login = z
     if (forms.length > 1 && forms.join() !== "exchange,verify")
       add("login takes at most one of users, upstream, exchange or verify (plus oidc); only verify and exchange go together");
     else if (forms.length === 2 && !(l.verify?.fields.length && l.exchange?.fields.length)) add("verify and exchange share the form: each needs its fields");
-    else if (!forms.length && !l.oidc) add("login needs one of users, upstream, exchange, verify or oidc");
+    else if (!forms.length && !l.oidc && !l.email) add("login needs one of users, upstream, exchange, verify, oidc or email");
+    if (l.oidc && l.email) add("login takes oidc or email, not both");
   });
 export const formKind = (l: z.infer<typeof Login>): FormKind | undefined => FORM_KINDS.find((k) => l[k] !== undefined);
 
@@ -296,10 +320,11 @@ const formGrantNames = (s: Service): Set<string> => (formKind(s.login) === "user
 /** The variables every grant holds, before `vars` are derived: with two ways in, only what both give. */
 export function grantNames(s: Service): Set<string> {
   const ways: Set<string>[] = [];
-  const { oidc } = s.login;
+  const { oidc, email } = s.login;
   if (formKind(s.login)) ways.push(formGrantNames(s));
   if (s.static_tokens) ways.push(new Set([s.static_tokens])); // a raw token is all such a request brings
   if (oidc) ways.push(new Set(["user", ...(oidc.link ? formGrantNames(s) : oidc.credential ? [oidc.credential.variable] : [])]));
+  if (email) ways.push(email.link ? formGrantNames(s) : new Set(["email"]));
   return inAll(ways);
 }
 
@@ -326,16 +351,22 @@ function check(s: Service): void {
   const fail = (message: string): never => {
     throw new ConfigError(message);
   };
-  const { oidc, verify, exchange } = login;
+  const { oidc, email, verify, exchange } = login;
   if (oidc) {
     if (!oidc.allowed_groups.length && !oidc.allowed_users.length)
       fail("login.oidc needs allowed_groups or allowed_users: otherwise everyone with an account at the provider would get in");
     if (oidc.link && !form) fail("login.oidc.link needs a form check (verify, exchange or users): the form is how a key is linked once");
     if (oidc.link && oidc.credential) fail("login.oidc: link and credential exclude each other (the credential comes from the provider, or is linked once)");
   }
+  if (email) {
+    if (email.link && !form) fail("login.email.link needs a form check (verify, exchange or users): the form is how a key is linked once");
+    if (!email.link && s.fields.some((f) => f.name === "email"))
+      fail("with login.email no field may be called email: what somebody typed there would reach the app as the address they proved");
+  }
   if (!form) {
-    if (s.fields.length) fail("fields can't be used with login.oidc alone: the provider asks who you are");
-    if (s.static_tokens) fail("static_tokens can't be used with login.oidc alone: only someone the provider signed in may get through");
+    const [way, who] = oidc ? ["oidc", "someone the provider signed in"] : ["email", "someone with a code"];
+    if (s.fields.length) fail(`fields can't be used with login.${way} alone: ${oidc ? "the provider asks" : "the code says"} who you are`);
+    if (s.static_tokens) fail(`static_tokens can't be used with login.${way} alone: only ${who} may get through`);
   } else if (!s.fields.length) fail("fields is empty: the login form needs at least one field");
   if (s.openapi && form === "upstream") fail("login.upstream checks a login with the upstream MCP server; with openapi use login.verify");
   if (form === "users") {
