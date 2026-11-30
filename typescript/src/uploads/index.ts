@@ -141,7 +141,14 @@ export class Uploads {
     const file = await open(this.path(u), "w", 0o600);
     const reader = req.body?.getReader();
     // A body that never ends must not hold its place longer than the upload stands.
-    const late = setTimeout(() => void reader?.cancel().catch(() => {}), Math.max(0, u.expires - this.now()));
+    let cut = false; // cancelled, the body looks like one that ended
+    const late = setTimeout(
+      () => {
+        cut = true;
+        void reader?.cancel().catch(() => {});
+      },
+      Math.max(0, u.expires - this.now()),
+    );
     try {
       for (;;) {
         const { done, value } = reader ? await reader.read() : { done: true, value: undefined };
@@ -152,7 +159,7 @@ export class Uploads {
         if (this.bytes > this.total) return answer(503, { error: "too many files are waiting: try again in a few minutes" });
         await file.writeFile(value);
       }
-      if (u.expires <= this.now()) return answer(404, { error: "no such upload, or it has expired" });
+      if (cut || u.expires <= this.now()) return answer(404, { error: "no such upload, or it has expired" });
       if (!u.size) return answer(400, { error: "the file is empty" });
       if (u.expected !== undefined && u.size !== u.expected)
         return answer(400, { error: `${u.size} bytes arrived, but the upload was made for ${u.expected}` });
