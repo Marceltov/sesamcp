@@ -6,8 +6,10 @@
 |---|---|---|
 | `MCP_BASE_URL` | required | Public URL of the server; also the OAuth issuer (`https`, or `http` only for localhost) |
 | `MCP_OAUTH_SECRET` | required | Encrypts the stored logins in `/data`; changing it logs every client out |
-| `SESAMCP_CONFIG` | `/config/proxy.yaml` | The config file (`MCP_PROXY_CONFIG` is read too) |
+| `SESAMCP_CONFIG` | `/config/sesamcp.yaml` | The config file |
+| `SESAMCP_DATA` | `/data/oauth` | Where the stored logins are kept |
 | `MCP_PORT` | `8081` | Port it listens on inside the container |
+| `MCP_PROXY_HOPS` | `1` | How many reverse proxies stand before it, for the [guess limit](service.md#guessing) |
 | `MCP_TOOLSETS` | the file's `toolsets` | OpenAPI mode: `all`, a list, or `default,<more>` |
 | `LOG_LEVEL` | `INFO` | Python log level |
 | any other | | Referenced from the config file as `${NAME}`, for secrets such as the user list |
@@ -16,7 +18,7 @@ A missing or invalid setting stops the container at startup with a message namin
 
 ## The config file
 
-`${NAME}` is replaced from the environment when the file is loaded; a name that isn't set is an error. `{name}` placeholders are filled per login or per request from the variables below. `{{` and `}}` are literal braces.
+`${NAME}` is replaced from the environment when the file is loaded; a name that isn't set is an error. `${NAME:-default}` uses the default for an unset or empty name, and the default may be another reference. Files the config names are relative to it. `{name}` placeholders are filled per login or per request from the variables below. `{{` and `}}` are literal braces.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -24,18 +26,18 @@ A missing or invalid setting stops the container at startup with a message namin
 | `upstream` | one of the two | Proxy mode: the MCP server's full URL, e.g. `http://trilium:8080/mcp`; the query string of each request is kept |
 | `openapi` | one of the two | OpenAPI mode: the API to make tools from (below) |
 | `instructions` | none | Added to the server's `initialize` result as `instructions` |
-| `fields` | required with a form check, none with `oidc` alone | The login form: a list of `{name, label, type, required, autocomplete, hint, icon, link, path, bullets}` (below) |
+| `fields` | required with a form check, none with `oidc` alone | The login form: a list of `{name, label, type, required, autocomplete, hint, icon, link, path, bullets, group, trim}` (below) |
 | `theme` | none | The upstream's design on the login pages (below) |
 | `favicon` | none | A URL `/favicon.ico` redirects to, e.g. the upstream app's own icon, for clients that show a connector with its domain's favicon |
-| `login` | required | At most one form check (`users`, `upstream`, `exchange`, `verify`) and optionally `oidc` (below) |
+| `icons` | none | `openapi` only: `{src, mime_type, sizes}` entries clients may show for the connector |
+| `permission_hint` | none | `openapi` only: where in the app a person widens a permission, named when the app answers 403 |
+| `login` | required | At most one form check (`users`, `upstream`, `exchange`, `verify`; only `verify` and `exchange` go together) and optionally `oidc` (below) |
 | `messages` | none | For `exchange` and `verify`: an error code from the answer → the text shown on the form |
 | `revoke` | none | A request sent when a client revokes its login: `{method, url, headers, json}` |
 | `static_tokens` | off | A variable name: a raw `Authorization` header (with or without `Bearer`) is accepted as that variable and passed on; the server judges it. Not allowed with `users` |
 | `vars` | none | Derived variables: `{name: {base64: "<template>"}}` |
 | `upstream_headers` | none | Headers added to each request to the app, e.g. `{Authorization: "Basic {basic}"}`. The client's own `Authorization` is never forwarded. With two ways in, they may use only what both give |
 | `health` | none | A URL `/health` checks; without it `/health` only says Sesamcp runs |
-| `token_prefix` | `mlpx_` | Prefix of the OAuth tokens (mcp-login-proxy's default, so its logins stay valid) |
-| `store_salt` | `mcp-login-proxy-oauth` | Salt for the store's encryption key |
 
 Text fields are trimmed before they're used; password fields are passed exactly as typed.
 
@@ -50,6 +52,8 @@ Text fields are trimmed before they're used; password fields are passed exactly 
 | `link` | `{text, url}` on the label's line, opening in a new tab |
 | `path` | The way there in the upstream's UI, e.g. `[Settings, Security, API tokens]` |
 | `bullets` | `{label, items}`, a list of what the value needs, e.g. `{label: Scopes, items: [read, draft]}` |
+| `group` | Fields of one group fold under this line, closed at first |
+| `trim` | Spaces around the value go. Default: for every type but `password`; `true` suits a pasted key |
 
 ### `theme`
 
@@ -76,14 +80,40 @@ theme:
 | `toolset_prefix` | none | Stripped before taking the first segment, e.g. `/api/` |
 | `never_exposed` | none | Path prefixes that never become tools (user admin, token minting) |
 | `guides` | none | `operationId` → a description that replaces the spec's |
+| `read_only`, `destructive`, `not_destructive`, `open_world` | none | Operation IDs whose hint differs from the HTTP method's. Every DELETE is destructive and says it cannot be undone, unless it is in `not_destructive` |
+| `overlays` | none | Spec patches as [OpenAPI Overlay 1.0](https://spec.openapis.org/overlay/v1.0.0.html) files, relative to the config file, applied in order |
+| `headers` | none | Sent with every call. A header parameter of the spec that `headers` or `upstream_headers` sends is no parameter of the tools. `{spec.info.version}` is a value of the spec; `{value, match}` takes only the part of it the pattern's group captures; a header that carries the credential is refused |
+| `max_file_bytes` | 10 MiB | The largest file a tool returns ([files](#files)) |
+| `max_upload_bytes` | 50 MiB | The largest file a tool or the upload route takes |
+| `fetch_hosts` | none | A list, or one comma-separated text (`${FETCH_HOSTS:-}`). Hosts an upload's `url` may name; without them there is no `url` |
+| `fetch_private` | `false` | `true`: a host in `fetch_hosts` may have a private address. Loopback and link-local addresses are always refused |
 
-`spec` is one of: `url` (the app's own, e.g. `/api/schema/`); `file` (a path in the container); `version_url` with `version_field` (default `version`) and `template`, a URL with `{version}` such as a release's `openapi.json`. `bundled` is a file used when the version route fails. `wait` (default 60) is how long the app may take to answer at start-up.
+`spec` is one of: `url` (the app's own, e.g. `/api/schema/`); `file` (a path in the container); `version_url` with `version_field` (default `version`) or `version_header` (the version is a header of the answer, even of a 401 or 403) and `template`, a URL with `{version}` such as a release's `openapi.json`. `bundled` is a file used when the download fails. `wait` (default 60) is how long the app may take to answer at start-up.
 
 A PUT is left out where the same path has PATCH; a body that is an `allOf` with a `oneOf` of objects is flattened so every variant's fields are offered.
 
+Where an operation offers JSON among its request bodies, JSON is used. An argument the spec doesn't declare goes into the JSON body, and only there; an operation without one refuses it.
+
+### Files
+
+**Out of the app:** an answer that is neither JSON nor text comes back as an image or an embedded file.
+
+**Into the app:** an operation whose `multipart/form-data` body has exactly one binary field becomes a tool that takes `filename` with `content_base64`, or `url`. A form field the spec allows only one value for (`const`, or an `enum` of one) is sent by itself.
+
+`url` is downloaded by Sesamcp, over https, from `fetch_hosts` only. The host's address is checked and the connection goes to that address; redirects are refused, and the person's credential is never sent there.
+
+For a file too big to pass through a model, the same operations take it over plain HTTP, behind the same sign-in:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" -F file=@receipt.pdf \
+  "https://mcp.example.com/upload/uploadExpense?id=42"
+```
+
+Path and query parameters go in the query. The answer is the app's own; a 401 or 403 from the app comes back as a 403 that says what to do.
+
 ### `login.verify`
 
-`{request, error}`: the form's values fill one request, `GET` unless `method` says otherwise; any 2xx accepts them, and the login keeps the values the headers use. `error` is the JSON field of a refusal, looked up in `messages`.
+`{request, error, reason}`: the form's values fill one request, `GET` unless `method` says otherwise; any 2xx accepts them, and the login keeps the values the headers use. `error` is the JSON field of a refusal, looked up in `messages`.
 
 ```yaml
 login:
@@ -103,10 +133,16 @@ A fixed list: `name:hash` entries separated by spaces or newlines, the hashes ar
 
 | Key | Meaning |
 |---|---|
-| `request` | `{method, url, headers, json}` with the form's fields as placeholders. In `json`, a value that renders empty is left out |
-| `token` | The JSON field of the answer that holds the token |
-| `variable` | The variable it becomes, default `token` |
-| `error` | The JSON field of a refusal, looked up in `messages`; otherwise the form shows the HTTP status |
+| `steps` | One or more requests, in order. Each is `{request, take}`: `request` is `{method, url, headers, json}` with the form's fields, the variables of earlier steps, `{client_name}` (the connecting app), `{date}` and `{random}` as placeholders; in `json`, a value that renders empty is left out. `take` maps a variable to the dotted path of its value in the JSON answer, such as `data.0.token` |
+| `error` | The dotted path of a refusal's code, looked up in `messages`; then the HTTP status is looked up there; otherwise the form shows the status |
+| `reason` | Dotted paths of the app's own words, shown when `messages` has none |
+| `fields`, `optional` | With `verify` as well: this way's part of the form, and which of them may stay empty |
+
+### A pasted key or a password
+
+`verify` and `exchange` can share one form, each with its own `fields`. The person fills in one part: the key is checked, or the password is traded for a new one. Filling in both or neither is refused, and nothing is sent.
+
+`revoke` then has to use a variable only `exchange` takes (the new key's id), so a key the person pasted is never revoked.
 
 ### `login.oidc`
 
@@ -160,7 +196,3 @@ Mount a volume at `/data`. It holds the OAuth store (registered clients, tokens 
 | `/favicon.ico` | A redirect to `favicon`; 404 without it |
 | `/health` | `{"status": "ok"}`, plus `"upstream": "ok" \| "unreachable"` with `health` set; no login needed |
 | `/.well-known/…`, `/authorize`, `/token`, `/register`, `/revoke` and the login page | The OAuth endpoints MCP clients find and use on their own |
-
-## Moving from mcp-login-proxy
-
-Change the image to `ghcr.io/marceltov/sesamcp` and keep everything else: the config file, `MCP_PROXY_CONFIG`, `MCP_BASE_URL`, `MCP_OAUTH_SECRET` and the `/data` volume. The defaults of `token_prefix` and `store_salt` are mcp-login-proxy's, so every existing login keeps working.

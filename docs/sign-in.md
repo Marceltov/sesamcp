@@ -49,4 +49,4 @@ With `oidc.link: true`, the provider decides who it is, and the app's own key de
 
 ## Tokens
 
-The client gets opaque access and refresh tokens with your `token_prefix`; they mean nothing outside this deployment. Logins are kept in `/data`, encrypted with a key from `MCP_OAUTH_SECRET`. A client that revokes its token ends that login, and `revoke` can tell the app to end its token too.
+The client gets opaque access and refresh tokens that start with `sesamcp_`; they mean nothing outside this deployment. Logins are kept in `/data`, encrypted with a key from `MCP_OAUTH_SECRET`. A client that revokes its token ends that login, and `revoke` can tell the app to end its token too.

@@ -6,7 +6,6 @@ Every change starts from an issue. The commands:
 uv sync
 uv run pytest -q          # unit tests
 ./run-tests.sh -q         # the dev stack (docker compose) and the live tests
-SESAMCP_COMPAT=1 uv run pytest -q tests/compat   # a sign-in made by mcp-login-proxy survives the swap to sesamcp
 uvx --with mkdocs-material==9.7.7 --with 'mkdocs<2' mkdocs serve
 ```
 

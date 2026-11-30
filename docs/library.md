@@ -1,9 +1,11 @@
 # The library
 
-For an MCP server of your own, in Python, that needs more than a config file: hand-written tools beside the generated ones, a download that returns a file, a sign-in that mints a key for the person.
+In Python and in TypeScript, with the same promises over HTTP ([ADR 1](adr/0001-two-languages-one-contract.md)). Python first; [TypeScript](#typescript) below.
+
+For an MCP server of your own that needs more than a config file: hand-written tools beside the generated ones, a download that returns a file, a sign-in that mints a key for the person.
 
 ```bash
-uv add git+https://github.com/Marceltov/sesamcp --tag v0.1.0
+uv add "sesamcp @ git+https://github.com/Marceltov/sesamcp@v0.2.0#subdirectory=python"
 ```
 
 ## A server from a spec
@@ -29,13 +31,13 @@ serve(mcp, resolve_auth_mode(os.environ))
 | Part | Where | Does |
 |---|---|---|
 | `resolve_spec` | `sesamcp.tools.spec` | a URL, a file, or the app's version filled into a release URL, with a bundled fallback |
-| `select_operations` | `sesamcp.tools.select` | toolsets, `never_exposed`, `replaced` (your own tools take the path), PUT dropped where PATCH exists, union bodies flattened |
+| `select_operations` | `sesamcp.tools.select` | toolsets, `never_exposed`, PUT dropped where PATCH exists, union bodies flattened |
 | `describer` | `sesamcp.tools.describe` | `GET /path` first, your guide or the spec's text, read-only/destructive/idempotent hints, no output schema |
 | `refusal_hook` | `sesamcp.tools.refusal` | the app's 401 as "sign in again", its 403 as "your login lacks this permission" |
 | `GrantAuth` | `sesamcp.tools.auth` | every call carries `headers_for(grant)`; the client's own headers never reach the app |
 | `build_error_server` | `sesamcp.server` | a stand-in that explains a failed start over a live connection |
 
-`extra=lambda mcp, client: ...` adds hand-written tools that share the same client, and so the same credential.
+A hand-written tool next to the generated ones is added to the server `build_server` returns. Pass your own `client=` to share it, and so the same credential.
 
 ## The sign-in
 
@@ -67,3 +69,62 @@ mcp = build_server(..., auth=provider)
 `check_login(form)` and `check_identity(claims)` return the grant or raise `LoginRejected` with the text the page shows. `check_identity` returning `None` asks for a link (with `link=True`). `on_revoke(grant)` runs when a client revokes; `verify_static(token)` accepts a raw token beside OAuth (`MCP_AUTH_MODE=both`).
 
 Or let a config file describe it: `sesamcp.login.build_provider(load_config(os.environ), client, store_dir)`.
+
+## Tools that act for a person
+
+```python
+from sesamcp.access import Access
+from sesamcp.toolkit import Who, add_tool, refuse
+
+access = Access(store, token_prefix="box_")
+provider = LoginOAuthProvider(..., access=access)      # check_login's grant names the person: {"person": ..., "label": ...}
+
+@add_tool(mcp, output={"text": str}, read_only=True)
+async def echo(who: Who, text: str):
+    """Says the text back."""
+    return {"text": text, "guidance": ["Read it out."]} if text else refuse("nothing to say")
+```
+
+The first parameter is the caller and no tool parameter. Every result carries `guidance`, what to do now. What a tool throws goes to the log; the client reads "internal error".
+
+With `access`, each client a person connected is a connection that can be listed and revoked, and a person can make API tokens for the app's REST API (`access.create_api_token`, `access.rest_caller(request.headers)`).
+
+## Serving it
+
+`sesamcp.server.run(app_from_env(mcp, mode))` serves the app on `MCP_HOST` and `MCP_PORT`; tests drive the same app (`sesamcp.testing`). `build_http_app(mcp, mode, health=..., mounts={"/": site})` answers `/health` with your own check and serves other ASGI apps next to the MCP endpoint. Mode `open` is a public server without a sign-in.
+
+## TypeScript
+
+```bash
+npm install sesamcp better-auth better-sqlite3 kysely zod @modelcontextprotocol/server
+```
+
+Each entry of the package is for one job, and the server of any framework that answers a `Request` with a `Response` can use it:
+
+| Entry | For |
+|---|---|
+| `sesamcp/signin` | accounts with mail code, passkey or provider (`openAuth`, `signInFromEnv`, `personOf`), on Better Auth |
+| `sesamcp/tokens` | API tokens for the app's REST API |
+| `sesamcp/mcp` | tools (`defineTool`, `refuse`), the endpoint (`mcpRoute`), connections, and the OAuth server for an app with accounts of its own (`oauthPlugins`) |
+| `sesamcp/service` | what a config file describes, as a handler (`openService`) or served (`serve`) |
+| `sesamcp/testing` | a signed-in person and their tool calls, in tests |
+| `sesamcp/cli` | the `sesamcp` command: the service, `check`, `hash`, `token` |
+
+```ts
+import { defineTool, mcpRoute, refuse } from "sesamcp/mcp";
+import { openAuth, signInFromEnv } from "sesamcp/signin";
+
+const signIn = signInFromEnv(process.env, { prefix: "BOX", file: "/data/auth.sqlite", appName: "Box", log });
+const auth = await openAuth(signIn, { apiTokenPrefix: "box_", texts });
+const echo = defineTool({
+  name: "echo",
+  description: "Says the text back.",
+  input: z.object({ text: z.string() }),
+  output: z.object({ text: z.string() }),
+  handle: async ({ text }, who) => (text ? { text, guidance: ["Read it out."] } : refuse("nothing to say")),
+});
+const ctx = { auth, signIn, tools: [echo], serverInfo: { name: "box", version: "1.0.0" }, instructions: "...", log };
+export const POST = (req: Request) => mcpRoute(req, ctx);
+```
+
+An app that has accounts already keeps them: it adds `oauthPlugins({ baseUrl, pages, api })` to its own Better Auth instance and passes `mcpRoute` a context with `person: (id) => ...`, which says who a token's user is, or null for someone who is gone.

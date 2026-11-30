@@ -1,0 +1,17 @@
+# Sesamcp config for OpenBB's MCP server (docs/examples/openbb.yaml upstream).
+# OpenBB has no login of its own; people sign in through authentik (below).
+service_name: OpenBB
+upstream: http://mcp:8001/mcp
+instructions: "OpenBB market data for the trading lab. Find an endpoint with search_tools, then call it with call_tool."
+# Sign-in through authentik at auth.example.com: only the
+# group `trading` gets in, checked here and by the application's binding
+# (stacks/authentik/blueprints/openbb-mcp.yaml), so a mistake on one side alone
+# lets nobody else in. No `fields`: oidc refuses them.
+login:
+  oidc:
+    issuer: https://auth.example.com/application/o/openbb-mcp/
+    client_id: openbb-mcp
+    client_secret: ${OIDC_CLIENT_SECRET}
+    name: Authentik
+    scopes: [openid, profile, email]
+    allowed_groups: [trading]

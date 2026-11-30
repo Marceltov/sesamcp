@@ -3,11 +3,12 @@
 Sesamcp: per-person sign-in (form, OIDC, link once) in front of an OpenAPI-described API (generated tools) or an existing MCP server (proxy); a library (`sesamcp.server.build_server`) and a YAML-configured service (`sesamcp` CLI, image `ghcr.io/marceltov/sesamcp`).
 
 ```bash
-uv sync
-uv run pytest -q                       # unit tests
-SESAMCP_COMPAT=1 uv run pytest -q tests/compat   # sign-ins of mcp-login-proxy 0.2.0–0.5.1 survive the swap to the image (SESAMCP_IMAGE)
+cd python && uv sync && uv run --python 3.12 pytest -q   # unit tests (3.12 is the image's; 3.14 hides a missing import in an annotation)
+cd python && ./run-tests.sh -q                           # against a running image
 uvx --with mkdocs-material==9.7.7 --with 'mkdocs<2' mkdocs build --strict   # docs
-docker build -t sesamcp:dev .
+cd typescript && npm ci && npm run format:check && npm run lint && npm run typecheck && npm test   # Node 26
+cd typescript && npm run build; cd conformance && uv run pytest -q --target python|typescript      # both must pass
+docker build -t sesamcp:dev python
 ```
 
 - AGPL-3.0 plus a commercial licence: outside pull requests need the CLA (`CLA.md`, `.github/workflows/cla.yml`).
