@@ -10,16 +10,19 @@ the signed-in person's own credential.
 without it the server takes the app's own token in the Authorization header (token mode).
 """
 
+import logging
 import os
 import sys
 import traceback
 from collections.abc import Awaitable, Callable, Collection, Mapping
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx2
 import uvicorn
 from fastmcp import FastMCP
+from fastmcp.server.providers.openapi import OpenAPITool
 from pydantic import AnyHttpUrl
 from mcp.server.auth.routes import validate_issuer_url
 from mcp.types import Icon
@@ -33,7 +36,10 @@ from sesamcp.tools.describe import describer
 from sesamcp.tools.files import MAX_FILE_BYTES, answer_files, file_hook
 from sesamcp.tools.refusal import refusal_hook
 from sesamcp.tools.select import select_operations
-from sesamcp.tools.upload import MAX_UPLOAD_BYTES, Fetcher, register_upload_route, take_files
+from sesamcp.uploads import Uploads
+from sesamcp.tools.upload import MAX_UPLOAD_BYTES, Fetcher, add_create_upload, drop_upload_id, register_upload_route, take_files
+
+log = logging.getLogger("sesamcp")
 
 AUTH_MODES = ("token", "oauth", "both")
 HEALTH_PATH = "/health"
@@ -49,7 +55,7 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
                  icons: list[Icon] | None = None, favicon: str | None = None,
                  client: httpx2.AsyncClient | None = None, timeout: float = 60,
                  permission_hint: str | None = None, max_file_bytes: int = MAX_FILE_BYTES,
-                 max_upload_bytes: int = MAX_UPLOAD_BYTES, fetch_hosts: Collection[str] = (),
+                 max_upload_bytes: int = MAX_UPLOAD_BYTES, uploads_dir: Path | None = None, fetch_hosts: Collection[str] = (),
                  fetch_private: bool = False, fetch_transport: httpx2.AsyncBaseTransport | None = None) -> FastMCP:
     """One tool per selected operation (see tools.select), described by tools.describe; every call carries
     `headers_for(grant)` and nothing the client sent."""
@@ -65,11 +71,15 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
     describe = describer(guides, **annotation_sets)
 
     uploads: dict = {}
+    by_url = Uploads(uploads_dir, base_url=str(auth.base_url), max_bytes=max_upload_bytes) if auth and uploads_dir else None
     fetcher = Fetcher(fetch_hosts, max_upload_bytes, fetch_private, fetch_transport) if fetch_hosts else None
+
+    generated: list = []
 
     def component(route, tool) -> None:
         describe(route, tool)
-        if take_files(route, tool, limit=max_upload_bytes, fetcher=fetcher):
+        generated.append(tool)
+        if take_files(route, tool, limit=max_upload_bytes, fetcher=fetcher, uploads=by_url):
             uploads[tool.name] = tool
         else:
             pass_undeclared(route, tool)
@@ -84,6 +94,13 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
         # The client's headers carry the MCP login, never meant for the app.
         forward_client_headers=False,
         mcp_component_fn=component)
+    if uploads and by_url:
+        if any(isinstance(t, OpenAPITool) and t.name == "create_upload" for t in generated):
+            log.warning("create_upload is an operation of the app: uploads have no URL of their own")
+            for tool in uploads.values():
+                drop_upload_id(tool)
+        else:
+            add_create_upload(mcp, by_url)
     if uploads:
         register_upload_route(mcp, uploads, client.auth, client, max_upload_bytes)
     register_routes(mcp, favicon)
