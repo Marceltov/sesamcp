@@ -10,6 +10,7 @@ const root = join(import.meta.dirname, "..");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
   exports: Record<string, string | Record<string, string>>;
   peerDependencies: Record<string, string>;
+  dependencies: Record<string, string>;
   devDependencies: Record<string, string>;
 };
 
@@ -22,6 +23,13 @@ describe("package.json", () => {
 
   it("installs every peer for its own tests at the same version", () => {
     for (const [name, version] of Object.entries(pkg.peerDependencies)) expect(pkg.devDependencies[name], name).toBe(version);
+  });
+
+  it("brings Better Auth's plugins at the exact version of its Better Auth, so a plain npm install resolves", () => {
+    const plugins = Object.entries(pkg.dependencies).filter(([name]) => name.startsWith("@better-auth/"));
+    expect(plugins.length).toBeGreaterThan(0);
+    for (const [name, version] of plugins) expect(version, name).toBe(pkg.peerDependencies["better-auth"]);
+    expect(pkg.dependencies["better-call"]).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
   it("has a built file for every exports entry after the build", () => {

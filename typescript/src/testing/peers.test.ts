@@ -8,6 +8,7 @@ import { checkPeers } from "./index.js";
 
 const kit = JSON.parse(readFileSync(join(import.meta.dirname, "../../package.json"), "utf8")) as {
   peerDependencies: Record<string, string>;
+  dependencies: Record<string, string>;
 };
 
 function install(dir: string, name: string, pkg: Record<string, unknown>) {
@@ -39,6 +40,14 @@ test("peerMismatchNamed: every mismatch and every missing peer is named, in one 
   expect(message).toContain(`better-sqlite3 is not installed, sesamcp needs ${kit.peerDependencies["better-sqlite3"]}`);
   expect(message).toContain("legacy-peer-deps");
   expect(message).not.toContain("kysely");
+});
+
+test("pluginMismatchNamed: a Better Auth plugin comes with Sesamcp, and an app that has its own must have the same version", () => {
+  expect(() => checkPeers(app({ "@better-auth/api-key": "1.8.0" }))).toThrow(
+    `@better-auth/api-key 1.8.0 is installed, sesamcp needs ${kit.dependencies["@better-auth/api-key"]}`,
+  );
+  expect(() => checkPeers(app({ "@better-auth/api-key": kit.dependencies["@better-auth/api-key"]! }))).not.toThrow();
+  expect(() => checkPeers(app({ yaml: "1.0.0" }))).not.toThrow();
 });
 
 test("optionalPeerSkipped: an optional peer that is not installed passes; installed, it must match; the library is the one named", () => {

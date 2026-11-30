@@ -6,7 +6,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-type Manifest = { version?: string; peerDependencies?: Record<string, string>; peerDependenciesMeta?: Record<string, { optional?: boolean }> };
+type Manifest = {
+  version?: string;
+  dependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+};
 
 /** The package.json of `name` as Node resolves it from `dir`, or null when no node_modules up the tree holds it. */
 function installed(dir: string, name: string): Manifest | null {
@@ -31,6 +36,12 @@ export function checkPeers(appDir: string = process.cwd(), library = "sesamcp"):
     if (!got) {
       if (!kit.peerDependenciesMeta?.[name]?.optional) wrong.push(`${name} is not installed, ${library} needs ${needed}`);
     } else if (got.version !== needed) wrong.push(`${name} ${got.version ?? "(no version)"} is installed, ${library} needs ${needed}`);
+  }
+  // Better Auth's plugins are dependencies, not peers: npm installs them by itself. An app's own copy must still be the same version.
+  for (const [name, needed] of Object.entries(kit.dependencies ?? {})) {
+    if (!name.startsWith("@better-auth/")) continue;
+    const got = installed(appDir, name);
+    if (got && got.version !== needed) wrong.push(`${name} ${got.version ?? "(no version)"} is installed, ${library} needs ${needed}`);
   }
   if (wrong.length > 0)
     throw new Error(`${library}'s peers don't match: ${wrong.join("; ")}. Install the versions ${library} names, together, and don't set legacy-peer-deps.`);

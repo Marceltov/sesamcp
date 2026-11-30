@@ -122,21 +122,10 @@ In TypeScript `sesamcp/uploads` has `Uploads`, `createUploadTool`, `uploadOwner`
 ## TypeScript
 
 ```bash
-npm install sesamcp@0.3.0 better-call@1.4.5 \
-  @better-auth/api-key@1.7.23 \
-  @better-auth/cimd@1.7.23 \
-  @better-auth/core@1.7.23 \
-  @better-auth/mcp@1.7.23 \
-  @better-auth/oauth-provider@1.7.23 \
-  @better-auth/passkey@1.7.23 \
-  @modelcontextprotocol/server@2.4.0 \
-  better-auth@1.7.23 \
-  better-sqlite3@13.0.3 \
-  kysely@0.29.8 \
-  zod@4.6.7
+npm install sesamcp
 ```
 
-The versions are exact and belong together: with a second Better Auth beside Sesamcp's, sign-in breaks quietly, so npm refuses the install instead. Update them together.
+npm brings what it needs at the exact versions that belong together. An app that imports one of them itself (`zod`, `better-auth`, …) uses the same version: with a second Better Auth beside Sesamcp's, sign-in breaks quietly, so npm refuses another version of Better Auth, zod, kysely, better-sqlite3 or the MCP SDK. Email codes also need `nodemailer@10.5.0`.
 
 Each entry of the package is for one job, and the server of any framework that answers a `Request` with a `Response` can use it:
 
