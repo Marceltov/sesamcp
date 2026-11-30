@@ -70,6 +70,15 @@ describe("Uploads", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it("takes no part of a file when the timer is ahead of the clock", async () => {
+    uploads = open({ ttlSeconds: 0.05 }); // the clock stands still, the timer doesn't
+    const u = await create();
+    const endless = new ReadableStream({ start: (c) => c.enqueue(new Uint8Array(10)) });
+    expect((await put(u, endless)).status).toBe(404);
+    expect(await take(u)).toHaveProperty("error");
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
   it("keeps a file that comes the moment another was refused", async () => {
     let met = 0;
     for (let i = 0; i < 200; i++) {
