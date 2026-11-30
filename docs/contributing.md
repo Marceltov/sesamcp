@@ -16,3 +16,10 @@ Sesamcp is sold under a commercial licence as well as the AGPL, so the maintaine
 > I have read the CLA and I agree to it.
 
 The [agreement](https://github.com/Marceltov/sesamcp/blob/main/CLA.md) is the Apache Individual Contributor License Agreement, with the maintainer as the party. You keep the rights to your own contribution. A server of your own built on Sesamcp, in your own repository, needs no agreement.
+
+## Releasing
+
+A `v*` tag on `main` builds the image and the GitHub release. It also publishes to PyPI and npm, once each is set up (once, by the maintainer). Both trust the workflow itself, so no token is stored:
+
+1. **PyPI:** under *Your account → Publishing*, add a pending publisher: project `sesamcp`, owner `Marceltov`, repository `sesamcp`, workflow `publish.yml`, environment `pypi`. Then set the repository variable `PUBLISH_PYPI` to `true`.
+2. **npm:** a package must exist before it can trust a workflow, so the first version is published by hand (`npm login`, then `npm publish --access public` in `typescript/`, from the release's tag, after `npm ci && npm run build`). Then, in the package's settings, add a trusted publisher with the same owner, repository and workflow and the environment `npm`, and set `PUBLISH_NPM` to `true`.
