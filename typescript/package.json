@@ -1,6 +1,6 @@
 {
   "name": "sesamcp",
-  "version": "0.2.2",
+  "version": "0.2.1",
   "description": "Per-person sign-in for MCP servers: Better Auth as the OAuth server, API tokens, the MCP endpoint and tools with guidance, for any fetch-style server.",
   "license": "AGPL-3.0-only",
   "author": "Marcel Bruckner",
@@ -49,7 +49,18 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "nodemailer": "10.5.0"
+    "@better-auth/api-key": "1.7.23",
+    "@better-auth/cimd": "1.7.23",
+    "@better-auth/core": "1.7.23",
+    "@better-auth/mcp": "1.7.23",
+    "@better-auth/oauth-provider": "1.7.23",
+    "@better-auth/passkey": "1.7.23",
+    "@modelcontextprotocol/server": "2.4.0",
+    "better-auth": "1.7.23",
+    "better-sqlite3": "13.0.3",
+    "kysely": "0.29.8",
+    "nodemailer": "10.5.0",
+    "zod": "4.6.7"
   },
   "peerDependenciesMeta": {
     "nodemailer": {
@@ -62,34 +73,33 @@
     "directory": "typescript"
   },
   "dependencies": {
+    "jose": "6.2.18",
+    "json-p3": "3.0.3",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
     "@better-auth/api-key": "1.7.23",
     "@better-auth/cimd": "1.7.23",
     "@better-auth/core": "1.7.23",
     "@better-auth/mcp": "1.7.23",
     "@better-auth/oauth-provider": "1.7.23",
     "@better-auth/passkey": "1.7.23",
-    "@modelcontextprotocol/server": "2.4.0",
-    "better-auth": "1.7.23",
-    "better-call": "1.4.5",
-    "better-sqlite3": "13.0.3",
-    "jose": "6.2.18",
-    "json-p3": "3.0.3",
-    "kysely": "0.29.8",
-    "yaml": "2.9.1",
-    "zod": "4.6.7"
-  },
-  "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/server": "2.4.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.6",
     "@types/nodemailer": "^8.0.2",
+    "better-auth": "1.7.23",
+    "better-sqlite3": "13.0.3",
     "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.8",
+    "kysely": "0.29.8",
     "nodemailer": "10.5.0",
     "prettier": "^3.10.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.73.0",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.1",
+    "zod": "4.6.7"
   },
   "allowScripts": {
     "better-sqlite3": false

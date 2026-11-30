@@ -1243,7 +1243,7 @@ wheels = [
 
 [[package]]
 name = "sesamcp"
-version = "0.2.2"
+version = "0.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "argon2-cffi" },
