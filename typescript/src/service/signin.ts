@@ -1,5 +1,5 @@
 // /login: the one page a person sees, the way to the OpenID Connect provider and back, and linking a key once.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Service } from "./config.js";
 import { LoginRejected, type Grant, type Hooks, type Log } from "./login.js";
@@ -12,10 +12,14 @@ const TTL = 600;
 const ATTEMPTS = 5;
 const DELAY = 1000;
 
+// The cookie of a round at the provider, and the hash of its value: the round belongs to the browser that started it. Without that,
+// whoever is handed the provider's address would sign in for the one who started it.
+type Browser = { cookie: string; browser: string };
 type Pending = { query: string; attempts: number; done?: boolean };
-type Round = { pending: string; verifier: string; nonce: string; relink: boolean };
-type Linking = { pending: string; key: string; user: string; attempts: number };
+type Round = { pending: string; verifier: string; nonce: string; relink: boolean } & Browser;
+type Linking = Browser & { pending: string; key: string; user: string; attempts: number };
 
+const digest = (v: string) => createHash("sha256").update(v).digest("hex");
 const id = () => randomBytes(32).toString("base64url");
 const to = (url: string, status = 302) => new Response(null, { status, headers: { location: url, "cache-control": "no-store" } });
 
@@ -33,13 +37,37 @@ export class Login {
     this.oidc = service.login.oidc ? new OidcClient(service.login.oidc) : null;
   }
 
+  private elsewhere = () =>
+    this.dead(
+      "Sign-in started in another browser",
+      "A sign-in can only be finished in the browser that started it. Go back to your app and start the login again.",
+      400,
+      false,
+    );
+
+  /** The answer to a form another site sent, or null. A browser says where a form comes from; what says nothing is no browser, and has no
+   * person's cookies to misuse. */
+  private foreign(req: Request): Response | null {
+    const site = req.headers.get("sec-fetch-site");
+    const origin = req.headers.get("origin");
+    const own = site ? site === "same-origin" || site === "none" : origin === null || origin === new URL(this.oauth.base).origin;
+    if (own) return null;
+    return this.dead("Login not sent from this page", "Another site sent this login. Go back to your app and start the login again.", 403, false);
+  }
+
+  private sameBrowser(req: Request, b: Browser): boolean {
+    const sent = (req.headers.get("cookie") ?? "").split(";").map((c) => c.trim());
+    const value = sent.find((c) => c.startsWith(`${b.cookie}=`))?.slice(b.cookie.length + 1) ?? "";
+    return timingSafeEqual(Buffer.from(digest(value)), Buffer.from(b.browser));
+  }
+
   /** The answer to a request under /login, or null when there is nothing. */
   async route(req: Request): Promise<Response | null> {
     const { pathname, searchParams } = new URL(req.url);
     if (pathname === "/login" && req.method === "GET") return this.show(searchParams);
-    if (pathname === "/login" && req.method === "POST") return this.submit(await fields(req));
-    if (pathname === "/login/callback" && req.method === "GET" && this.oidc) return this.callback(searchParams);
-    if (pathname === "/login/link" && req.method === "POST" && this.service.login.oidc?.link) return this.link(await fields(req));
+    if (pathname === "/login" && req.method === "POST") return this.foreign(req) ?? this.submit(await fields(req));
+    if (pathname === "/login/callback" && req.method === "GET" && this.oidc) return this.callback(req, searchParams);
+    if (pathname === "/login/link" && req.method === "POST" && this.service.login.oidc?.link) return this.foreign(req) ?? this.link(req, await fields(req));
     return null;
   }
 
@@ -85,7 +113,8 @@ export class Login {
   /** The login under way, or the page that says why there is none. */
   private pending(key: string): Pending | Response {
     const p = key ? this.oauth.store.get<Pending>("pending", key) : null;
-    return p ? (p.done ? this.already() : p) : this.expired();
+    if (p?.done) return this.already();
+    return p && p.attempts < ATTEMPTS ? p : this.expired();
   }
 
   /** The form's values through `check`: the grant, or why not. Passwords and tokens are never logged. */
@@ -102,12 +131,24 @@ export class Login {
     return { error: `Could not reach ${this.service.service_name}.`, status: 502, counts: false };
   }
 
-  /** Counts a failed attempt, after the delay that makes guessing slow. */
-  private async failed<T extends { attempts: number }>(collection: string, key: string): Promise<void> {
-    await sleep(DELAY);
-    // read again: another attempt may have been counted meanwhile
-    const now = this.oauth.store.take<T>(collection, key);
-    if (now && now.attempts + 1 < ATTEMPTS) this.oauth.store.put(collection, key, { ...now, attempts: now.attempts + 1 }, TTL);
+  /** Counts an attempt before it is checked, so that attempts sent at once can't exceed the limit: there is no await in between. */
+  private attempt(collection: string, key: string): boolean {
+    const now = this.oauth.store.get<{ attempts: number; done?: boolean }>(collection, key);
+    if (!now || now.done || now.attempts >= ATTEMPTS) return false;
+    this.oauth.store.put(collection, key, { ...now, attempts: now.attempts + 1 }, TTL);
+    return true;
+  }
+
+  /** The app could not be asked: that was no attempt. */
+  private uncount(collection: string, key: string): void {
+    const now = this.oauth.store.get<{ attempts: number; done?: boolean }>(collection, key);
+    if (now && !now.done) this.oauth.store.put(collection, key, { ...now, attempts: Math.max(0, now.attempts - 1) }, TTL);
+  }
+
+  /** After a refusal: the delay that makes guessing slow. */
+  private async after(counts: boolean, collection: string, key: string): Promise<void> {
+    if (counts) await sleep(DELAY);
+    else this.uncount(collection, key);
   }
 
   private async submit(form: Vars): Promise<Response> {
@@ -115,9 +156,10 @@ export class Login {
     const p = this.pending(key);
     if (p instanceof Response) return p;
     if (this.oidc && (!this.service.fields.length || form.way === "oidc")) return this.toProvider(key, p, form.relink === "1");
+    if (!this.attempt("pending", key)) return this.expired();
     const r = await this.check(form, p.query);
     if ("grant" in r) return this.complete(key, { grant: r.grant, linked: false });
-    if (r.counts) await this.failed<Pending>("pending", key);
+    await this.after(r.counts, "pending", key);
     return this.page(key, p, r.error, r.status);
   }
 
@@ -147,15 +189,24 @@ export class Login {
       if (!(e instanceof OidcError)) throw e;
       return this.page(pending, p, e.message, 502);
     }
-    this.oauth.store.put("oidc", round.state, { pending, verifier: round.verifier, nonce: round.nonce, relink } satisfies Round, TTL);
-    return to(url, 303);
+    const https = this.oauth.base.startsWith("https:");
+    const cookie = `${https ? "__Host-" : ""}sesamcp-${digest(round.state).slice(0, 16)}`;
+    const value = id();
+    const kept: Round = { pending, verifier: round.verifier, nonce: round.nonce, relink, cookie, browser: digest(value) };
+    this.oauth.store.put("oidc", round.state, kept, TTL);
+    const answer = to(url, 303);
+    answer.headers.append("set-cookie", `${cookie}=${value}; Max-Age=${TTL}; Path=/; HttpOnly; SameSite=Lax${https ? "; Secure" : ""}`);
+    return answer;
   }
 
-  private async callback(q: URLSearchParams): Promise<Response> {
+  private async callback(req: Request, q: URLSearchParams): Promise<Response> {
     const { oidc } = this.service.login;
     const name = oidc!.name;
     const state = q.get("state") ?? "";
-    const round = state ? this.oauth.store.take<Round>("oidc", state) : null;
+    const waiting = state ? this.oauth.store.get<Round>("oidc", state) : null;
+    // before the state is used up: the browser that started it may still come
+    if (waiting && !this.sameBrowser(req, waiting)) return this.elsewhere();
+    const round = waiting && this.oauth.store.take<Round>("oidc", state);
     if (!round) return this.expired();
     const p = this.pending(round.pending);
     if (p instanceof Response) return p;
@@ -193,7 +244,7 @@ export class Login {
     if (linked) return this.complete(round.pending, { grant: linked, linked: true });
     const linking = id();
     const user = [claims.preferred_username, claims.email].find((v) => typeof v === "string" && v) ?? sub;
-    const l: Linking = { pending: round.pending, key, user: String(user), attempts: 0 };
+    const l: Linking = { pending: round.pending, key, user: String(user), attempts: 0, cookie: round.cookie, browser: round.browser };
     this.oauth.store.put("linking", linking, l, TTL);
     return this.linkPage(linking, l, p);
   }
@@ -214,19 +265,21 @@ export class Login {
     });
   }
 
-  private async link(form: Vars): Promise<Response> {
+  private async link(req: Request, form: Vars): Promise<Response> {
     const linking = form.id ?? "";
     const l = linking ? this.oauth.store.get<Linking>("linking", linking) : null;
     if (!l) return this.expired();
+    if (!this.sameBrowser(req, l)) return this.elsewhere();
     const p = this.pending(l.pending);
     if (p instanceof Response) return p;
+    if (!this.attempt("linking", linking)) return this.expired();
     const r = await this.check(form, p.query);
     if ("grant" in r) {
       if (!this.oauth.store.take("linking", linking)) return this.already();
       this.oauth.store.put("links", l.key, r.grant);
       return this.complete(l.pending, { grant: r.grant, linked: true });
     }
-    if (r.counts) await this.failed<Linking>("linking", linking);
+    await this.after(r.counts, "linking", linking);
     return this.linkPage(linking, l, p, r.error, r.status);
   }
 }

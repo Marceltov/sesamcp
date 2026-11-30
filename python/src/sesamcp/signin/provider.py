@@ -110,6 +110,9 @@ class LoginOAuthProvider(OAuthProvider):
         self.access_ttl, self.refresh_ttl = access_ttl, refresh_ttl
         self.failed_login_delay = failed_login_delay
         self.max_login_attempts = max_login_attempts
+        self._counting = asyncio.Lock()  # a login's row is read and written as one step
+        u = urlsplit(str(self.base_url))
+        self._origin, self._https = f"{u.scheme}://{u.netloc}", u.scheme == "https"
 
     # -- clients and codes ------------------------------------------------------------------
 
@@ -287,6 +290,48 @@ class LoginOAuthProvider(OAuthProvider):
                               "time. If your app now shows the connector without tools, it dropped that "
                               "finished login.", 200)
 
+    def _elsewhere(self) -> Response:
+        return self._dead_end("Sign-in started in another browser",
+                              "A sign-in can only be finished in the browser that started it. Go back to your app "
+                              "and start the login again.", 400, interrupted=False)
+
+    def _foreign(self, request: Request) -> Response | None:
+        """The answer to a form another site sent, or None. A browser says where a form comes from; what says
+        nothing is no browser, and has no person's cookies to misuse."""
+        site, origin = request.headers.get("sec-fetch-site"), request.headers.get("origin")
+        if site in ("same-origin", "none") if site else origin in (None, self._origin):
+            return None
+        return self._dead_end("Login not sent from this page", "Another site sent this login. Go back to your app "
+                              "and start the login again.", 403, interrupted=False)
+
+    # A round at the provider belongs to the browser that started it: a cookie of that round, whose hash waits in
+    # the store. Without it, whoever is handed the provider's address would sign in for the one who started it.
+
+    def _cookie(self, state: str) -> str:
+        return f"{'__Host-' if self._https else ''}sesamcp-{hashlib.sha256(state.encode()).hexdigest()[:16]}"
+
+    def _same_browser(self, request: Request, data: dict) -> bool:
+        value = request.cookies.get(data.get("cookie", ""), "")
+        return hmac.compare_digest(_digest(value), data.get("browser", ""))
+
+    async def _attempt(self, key: str, collection: str) -> bool:
+        """Counts an attempt before it is checked, so that attempts sent at once can't exceed the limit."""
+        async with self._counting:
+            data = await self.store.get(key, collection=collection)
+            if not data or data.get("done") or data["attempts"] >= self.max_login_attempts:
+                return False
+            await self.store.put(key, {**data, "attempts": data["attempts"] + 1}, collection=collection,
+                                 ttl=self.pending_ttl)
+            return True
+
+    async def _uncount(self, key: str, collection: str) -> None:
+        """The service could not be asked: that was no attempt."""
+        async with self._counting:
+            data = await self.store.get(key, collection=collection)
+            if data and not data.get("done"):
+                await self.store.put(key, {**data, "attempts": max(0, data["attempts"] - 1)}, collection=collection,
+                                     ttl=self.pending_ttl)
+
     async def _context(self, pending_id: str, pending: dict):
         """Who the pending login is for, and the page that shows it."""
         params = AuthorizationParams.model_validate(pending["params"])
@@ -310,6 +355,8 @@ class LoginOAuthProvider(OAuthProvider):
         return await (fn(values, who) if _takes_two_arguments(fn) else fn(values))
 
     async def _login(self, request: Request) -> Response:
+        if request.method == "POST" and (foreign := self._foreign(request)):
+            return foreign
         form = await request.form() if request.method == "POST" else request.query_params
         pending_id = form.get("id", "")
         pending = await self.store.get(pending_id, collection="pending") \
@@ -318,6 +365,8 @@ class LoginOAuthProvider(OAuthProvider):
             return self._expired()
         if pending.get("done"):
             return self._already_done()
+        if pending["attempts"] >= self.max_login_attempts:
+            return self._expired()
         params, who, page = await self._context(pending_id, pending)
 
         if request.method == "GET":
@@ -328,18 +377,15 @@ class LoginOAuthProvider(OAuthProvider):
 
         # Only declared fields, only text: a missing field is "", an uploaded file is dropped.
         values = {f.name: v if isinstance(v := form.get(f.name, ""), str) else "" for f in self.fields}
+        if not await self._attempt(pending_id, "pending"):
+            return self._expired()
         try:
             grant = await self._check(values, who)
         except LoginRejected as rejected:
             await asyncio.sleep(self.failed_login_delay)
-            attempts = pending["attempts"] + 1
-            if attempts >= self.max_login_attempts:
-                await self.store.delete(pending_id, collection="pending")
-            else:
-                await self.store.put(pending_id, {**pending, "attempts": attempts}, collection="pending",
-                                     ttl=self.pending_ttl)
             return page(str(rejected), 401)
         except Exception:
+            await self._uncount(pending_id, "pending")
             log.exception("check_login failed")  # never log the form
             return page(f"Could not reach {self.service_name}.", 502)
         return await self._complete(pending_id, params, grant)
@@ -356,9 +402,14 @@ class LoginOAuthProvider(OAuthProvider):
                                                        redirect_uri=self._callback_url())
         except OidcError as e:
             return page(str(e), 502)
+        cookie, value = self._cookie(state), secrets.token_urlsafe(32)
         await self.store.put(state, {"pending_id": pending_id, "verifier": verifier, "nonce": nonce,
-                                     "relink": relink}, collection="oidc", ttl=self.pending_ttl)
-        return RedirectResponse(url, status_code=303)
+                                     "relink": relink, "cookie": cookie, "browser": _digest(value)},
+                             collection="oidc", ttl=self.pending_ttl)
+        response = RedirectResponse(url, status_code=303)
+        response.set_cookie(cookie, value, max_age=self.pending_ttl, path="/", secure=self._https, httponly=True,
+                            samesite="lax")
+        return response
 
     async def _callback(self, request: Request) -> Response:
         """The provider sends the browser back here. The state works once (V2); then the code is traded,
@@ -367,9 +418,13 @@ class LoginOAuthProvider(OAuthProvider):
         state = q.get("state", "")
         data = await self.store.get(state, collection="oidc") if state else None
         if data:
-            await self.store.delete(state, collection="oidc")
+            if not self._same_browser(request, data):
+                return self._elsewhere()  # before the state is used up: the browser that started it may still come
+            async with self._counting:
+                data = await self.store.get(state, collection="oidc")
+                await self.store.delete(state, collection="oidc")
         pending = await self.store.get(data["pending_id"], collection="pending") if data else None
-        if not data or not pending:
+        if not data or not pending or pending.get("attempts", 0) >= self.max_login_attempts:
             return self._expired()
         if pending.get("done"):
             return self._already_done()
@@ -424,7 +479,7 @@ class LoginOAuthProvider(OAuthProvider):
         linking_id = secrets.token_urlsafe(32)
         user = claims.get("preferred_username") or claims.get("email") or sub
         await self.store.put(linking_id, {"pending_id": data["pending_id"], "key": key, "user": str(user),
-                                          "attempts": 0}, collection="linking", ttl=self.pending_ttl)
+                                          "attempts": 0, "cookie": data["cookie"], "browser": data["browser"]}, collection="linking", ttl=self.pending_ttl)
         return await self._link_page(linking_id, data["pending_id"], str(user))
 
     async def _link_page(self, linking_id: str, pending_id: str, user: str, error: str = "",
@@ -440,33 +495,37 @@ class LoginOAuthProvider(OAuthProvider):
                                f"from then on, signing in at {self.oidc.name} is enough.")
 
     async def _link(self, request: Request) -> Response:
+        if foreign := self._foreign(request):
+            return foreign
         form = await request.form()
         linking_id = form.get("id", "")
         data = await self.store.get(linking_id, collection="linking") \
             if isinstance(linking_id, str) and linking_id else None
         pending = await self.store.get(data["pending_id"], collection="pending") if data else None
-        if not data or not pending:
+        if not data or not pending or pending.get("attempts", 0) >= self.max_login_attempts:
             return self._expired()
+        if not self._same_browser(request, data):
+            return self._elsewhere()
         if pending.get("done"):
             return self._already_done()
+        if not await self._attempt(linking_id, "linking"):
+            return self._expired()
         params, who, _ = await self._context(data["pending_id"], pending)
         values = {f.name: v if isinstance(v := form.get(f.name, ""), str) else "" for f in self.fields}
         try:
             grant = await self._check(values, who)
         except LoginRejected as rejected:
             await asyncio.sleep(self.failed_login_delay)
-            attempts = data["attempts"] + 1
-            if attempts >= self.max_login_attempts:
-                await self.store.delete(linking_id, collection="linking")
-            else:
-                await self.store.put(linking_id, {**data, "attempts": attempts}, collection="linking",
-                                     ttl=self.pending_ttl)
             return await self._link_page(linking_id, data["pending_id"], data["user"], str(rejected), 401)
         except Exception:
+            await self._uncount(linking_id, "linking")
             log.exception("check_login failed")  # never log the form
             return await self._link_page(linking_id, data["pending_id"], data["user"],
                                          f"Could not reach {self.service_name}.", 502)
-        await self.store.delete(linking_id, collection="linking")
+        async with self._counting:
+            if not await self.store.get(linking_id, collection="linking"):
+                return self._already_done()
+            await self.store.delete(linking_id, collection="linking")
         grant = {**grant, "linked": True}
         await self.store.put(data["key"], {"grant": grant}, collection="links")
         return await self._complete(data["pending_id"], params, grant)
@@ -477,11 +536,12 @@ class LoginOAuthProvider(OAuthProvider):
 
     async def _complete(self, pending_id: str, params: AuthorizationParams, grant: dict) -> Response:
         """A login was accepted: one code for the client, and the pending login marked done."""
-        pending = await self.store.get(pending_id, collection="pending")
-        if not pending or pending.get("done"):
-            return self._already_done()
-        # Keep a short-lived marker instead of deleting, so a replayed form gets an honest answer.
-        await self.store.put(pending_id, {"done": True}, collection="pending", ttl=self.pending_ttl)
+        async with self._counting:  # of two that were right at once, one gets a code
+            pending = await self.store.get(pending_id, collection="pending")
+            if not pending or pending.get("done"):
+                return self._already_done()
+            # Keep a short-lived marker instead of deleting, so a replayed form gets an honest answer.
+            await self.store.put(pending_id, {"done": True}, collection="pending", ttl=self.pending_ttl)
         redirect = str(params.redirect_uri)
         if self.access:
             client = await self.get_client(pending["client_id"])
@@ -534,6 +594,10 @@ RELINK_BOX = ('<label class="relink"><input type="checkbox" name="relink" value=
 def link_key(issuer: str, sub: str) -> str:
     """Where the key linked to an identity is stored: the provider's issuer and the person's `sub`, hashed."""
     return hashlib.sha256(f"{issuer}\n{sub}".encode()).hexdigest()
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 LOOPBACK = ("localhost", "127.0.0.1", "::1")

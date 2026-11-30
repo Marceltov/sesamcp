@@ -175,8 +175,9 @@ def _page(service_name: str, eyebrow: str, inner: str, status: int, theme: PageT
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f"<title>{e} login</title><style>{style}</style></head><body>"
             f'<main class="card"><p class="eyebrow">{escape(eyebrow)}</p><h1>{heading}</h1>{inner}</main></body></html>')
-    # DENY framing so the form can't be clickjacked.
-    return HTMLResponse(body, status_code=status, headers={"X-Frame-Options": "DENY"})
+    # DENY framing so the form can't be clickjacked. Under no-referrer a browser would send `Origin: null` with
+    # the page's own form.
+    return HTMLResponse(body, status_code=status, headers={"X-Frame-Options": "DENY", "Referrer-Policy": "same-origin"})
 
 
 def _input(field: LoginField, first: bool) -> str:

@@ -6,6 +6,7 @@ import copy
 import json
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -325,6 +326,130 @@ def test_a_round_at_the_provider_is_used_once(alone):
     assert browser.get(back.copy_remove_param("code").copy_add_param("error", "access_denied")).status_code == 400
     again = browser.get(back)
     assert again.status_code == 400 and "location" not in again.headers
+
+
+def to_callback(browser, r) -> httpx.URL:
+    """Follows the provider up to the address that leads back, without opening it."""
+    while not r.headers["location"].split("?")[0].endswith("/login/callback"):
+        r = browser.get(httpx.URL(r.url).join(r.headers["location"]))
+    return httpx.URL(r.headers["location"])
+
+
+def test_a_round_belongs_to_the_browser_that_started_it(alone):
+    browser, page, _, _ = alone.open()
+    r = alone.post(browser, page, "oidc")
+    back = to_callback(httpx.Client(), r)
+    other = httpx.Client(timeout=30)
+    other.cookies.update({k: "x" * 43 for k in browser.cookies})
+    for stranger in (httpx.Client(timeout=30), other):
+        refused = stranger.get(back)
+        assert refused.status_code == 400 and "location" not in refused.headers and "another browser" in refused.text
+    assert browser.get(back).headers["location"].startswith(REDIRECT)  # and the round was not used up
+
+
+def test_a_cookie_of_one_round_does_not_open_another(alone):
+    mine, page, _, _ = alone.open()
+    alone.post(mine, page, "oidc")
+    browser, page, _, _ = alone.open()
+    back = to_callback(httpx.Client(), alone.post(browser, page, "oidc"))
+    assert mine.get(back).status_code == 400
+    value = next(iter(dict(mine.cookies).values()))
+    forged = httpx.Client(timeout=30, cookies={k: value for k in browser.cookies})
+    assert forged.get(back).status_code == 400
+
+
+def test_rounds_in_two_tabs_both_work(alone):
+    browser, page, _, _ = alone.open()
+    _, second, _, _ = alone.open()
+    backs = [to_callback(httpx.Client(), alone.post(browser, p, "oidc")) for p in (page, second)]
+    for back in backs:
+        assert browser.get(back).headers["location"].startswith(REDIRECT)
+
+
+def test_the_rounds_cookie_is_out_of_reach(target, backend, tmp_path, alone):
+    browser, page, _, _ = alone.open()
+    cookie = alone.post(browser, page, "oidc").headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=lax" in cookie and "max-age=600" in cookie and "domain=" not in cookie
+    c = proxy(backend.url, fields=[], login={"oidc": oidc(backend.url)}, revoke=None, static_tokens=None, vars={}, upstream_headers={"X-User": "{user}"})
+    with running(target, c, backend, tmp_path, MCP_BASE_URL="https://mcp.example") as s:
+        # reached without TLS here, as behind a proxy
+        def local(url):
+            u = httpx.URL(url)
+            return httpx.URL(s.base).copy_with(raw_path=u.raw_path) if u.host == "mcp.example" else u
+        meta = httpx.get(f"{s.base}/.well-known/oauth-authorization-server").json()
+        client = httpx.post(local(meta["registration_endpoint"]), json={"client_name": "Claude", "redirect_uris": [REDIRECT], "token_endpoint_auth_method": "none",
+                            "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"]})
+        assert client.status_code in (200, 201), client.text
+        r = httpx.get(local(meta["authorization_endpoint"]), params={
+            "response_type": "code", "client_id": client.json()["client_id"], "redirect_uri": REDIRECT, "state": "st",
+            "code_challenge": "a" * 43, "code_challenge_method": "S256", "resource": "https://mcp.example/mcp"}, headers={"accept": "text/html"})
+        page = httpx.get(local(httpx.URL("https://mcp.example").join(r.headers["location"])))
+        assert page.status_code == 200, page.text
+        action, hidden = Page(str(page.url), 200, page.text).form("oidc")
+        r = httpx.post(local(action), data={**hidden, "way": "oidc"}, headers={"origin": "https://mcp.example"})
+        cookie = r.headers["set-cookie"].lower()
+        assert cookie.startswith("__host-") and "; secure" in cookie and "; path=/;" in cookie + ";"
+
+
+CROSS = [{"origin": "https://evil.example"}, {"sec-fetch-site": "cross-site", "origin": "null"}, {"sec-fetch-site": "same-site"},
+         {"origin": "null"}]
+
+
+@pytest.mark.parametrize("headers", CROSS)
+def test_another_site_cannot_send_the_form(alone, headers):
+    browser, page, _, _ = alone.open()
+    action, hidden = page.form("oidc")
+    r = browser.post(action, data={**hidden, "way": "oidc"}, headers=headers)
+    assert r.status_code == 403 and "location" not in r.headers and "set-cookie" not in r.headers
+    assert isinstance(alone.submit(browser, page, "oidc"), str)  # the login itself still stands
+
+
+@pytest.mark.parametrize("headers", [{"sec-fetch-site": "same-origin"}, {"sec-fetch-site": "same-origin", "origin": "null"}, {}])
+def test_the_pages_own_form_is_taken(alone, headers):
+    browser, page, _, _ = alone.open()
+    action, hidden = page.form("oidc")
+    assert browser.post(action, data={**hidden, "way": "oidc"}, headers=headers).status_code == 303
+
+
+def test_the_page_lets_a_browser_name_its_origin(alone):
+    browser, page, _, _ = alone.open()  # under no-referrer a browser sends `Origin: null` with the page's own form
+    assert browser.get(page.url).headers["referrer-policy"] == "same-origin"
+
+
+def test_the_form_and_the_link_are_guarded_too(target, backend, tmp_path):
+    login = {"verify": config(backend.url)["login"]["verify"], "oidc": oidc(backend.url, link=True)}
+    with running(target, proxy(backend.url, fields=[KEY_FIELD], login=login, revoke=None), backend, tmp_path) as s:
+        for headers in CROSS:
+            browser, page, _, _ = s.open()
+            action, hidden = page.form("form")
+            assert browser.post(action, data={**hidden, "way": "form", "api_key": "key-ada"}, headers=headers).status_code == 403
+        ask = s.submit(browser, page, "oidc")
+        action, hidden = ask.form("form")
+        data = {**hidden, "way": "form", "api_key": "key-anna"}
+        assert browser.post(action, data=data, headers={"origin": "https://evil.example"}).status_code == 403
+        stranger = httpx.post(action, data=data, headers={"origin": s.base})
+        assert stranger.status_code == 400 and "another browser" in stranger.text and not backend.to("/api/me")
+        assert isinstance(s.submit(browser, ask, api_key="key-ada"), str)
+
+
+@pytest.mark.parametrize("linking", [False, True])
+def test_guesses_sent_at_once_are_counted_before_they_are_checked(target, backend, tmp_path, linking):
+    login = {"verify": config(backend.url)["login"]["verify"], "oidc": oidc(backend.url, link=True)}
+    with running(target, proxy(backend.url, fields=[KEY_FIELD], login=login, revoke=None), backend, tmp_path) as s:
+        browser, page, _, _ = s.open()
+        if linking:
+            page = s.submit(browser, page, "oidc")
+        with ThreadPoolExecutor(12) as pool:
+            answers = list(pool.map(lambda n: s.post(browser, page, api_key=f"nope-{n}").status_code, range(12)))
+        assert len(backend.to("/api/me")) == 5 and sorted(answers) == [400] * 7 + [401] * 5
+        assert s.post(browser, page, api_key="key-ada").status_code == 400
+
+
+def test_a_right_login_sent_twice_at_once_gives_one_code(pets):
+    browser, page, _, _ = pets.open()
+    with ThreadPoolExecutor(4) as pool:
+        answers = list(pool.map(lambda _: pets.post(browser, page, api_key="key-ada"), range(4)))
+    assert sum(a.is_redirect for a in answers) == 1
 
 
 @pytest.mark.parametrize("person, says", [

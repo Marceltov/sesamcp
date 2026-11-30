@@ -27,7 +27,7 @@ const HEADERS = {
   "content-type": "text/html; charset=utf-8",
   "x-frame-options": "DENY",
   "cache-control": "no-store",
-  "referrer-policy": "no-referrer",
+  "referrer-policy": "same-origin", // no-referrer would make a browser send `Origin: null` with the page's own form
   "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'",
 };
 
