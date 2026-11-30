@@ -56,11 +56,19 @@ jobs:
           node-version: 26
       - run: npm ci
       - run: npm run format:check && npm run lint && npm run typecheck && npm test
-      - name: The documented command installs into an empty project, without the lockfile
+      - name: The documented command installs into an empty project, without the lockfile, and a second version is refused
         run: |
           npm run build && npm pack --silent && tgz=$PWD/$(ls sesamcp-*.tgz)
-          command=$(sed -n '/^npm install sesamcp@/,/[^\\]$/p' ../docs/library.md)
+          grep -qx 'npm install sesamcp' ../docs/library.md
           mkdir "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app" && npm init -y >/dev/null
-          eval "$(sed "s#sesamcp@[0-9.]*#$tgz#" <<<"$command")"
-          echo 'for (const p of ["signin", "tokens", "mcp", "service"]) console.log(p, Object.keys(await import("sesamcp/" + p)).length)' > t.mjs && node t.mjs
-          [ "$(find node_modules -path '*/better-auth/package.json' -not -path '*/dist/*' | wc -l)" = 1 ]
+          npm install "$tgz"
+          echo 'for (const p of ["signin", "tokens", "mcp", "uploads", "service"]) console.log(p, Object.keys(await import("sesamcp/" + p)).length)' > t.mjs && node t.mjs
+          for name in better-auth @better-auth/core @better-auth/api-key better-call zod kysely better-sqlite3 @modelcontextprotocol/server; do
+            [ "$(find node_modules -path "*/node_modules/$name/package.json" -o -path "node_modules/$name/package.json" | wc -l)" = 1 ] || { echo "not exactly one $name"; exit 1; }
+          done
+          for other in better-auth@1.7.22 @better-auth/api-key@1.7.22 zod@4.0.0; do
+            mkdir "$RUNNER_TEMP/other" && cd "$RUNNER_TEMP/other" && npm init -y >/dev/null
+            if npm install --ignore-scripts "$tgz" "$other" >log 2>&1; then echo "npm accepted $other"; exit 1; fi
+            grep -q ERESOLVE log || { cat log; exit 1; }
+            cd .. && mv other "refused-$(tr -c 'a-z0-9\n' - <<<"$other")"
+          done
