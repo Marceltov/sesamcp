@@ -19,7 +19,7 @@ In `/data`, encrypted with a key derived from `MCP_OAUTH_SECRET`: the registered
 |---|---|
 | `users` | the user name only |
 | `verify`, `upstream` | the form values the headers use (an API key) |
-| `exchange` | the token from the login answer, plus form values the headers use |
+| `exchange` | the token from the login answer, form values the headers use, and a keyed hash of the account |
 | `oidc` | the user name, plus a `credential` if one is made; the provider's tokens are dropped after the check |
 | `email` | the address; with `link` the linked key instead, under a hash of the address |
 | `oidc` with `link` | the user name and the linked key; the link itself under a hash of the issuer and `sub` |
@@ -40,7 +40,7 @@ A signed-in client has whatever the app gives that credential. The app's own por
 
 ## Upload URLs
 
-`create_upload` hands a URL to the model, so treat it as seen. It is 32 random bytes, stored only as a hash, works for 15 minutes, takes one file and can read nothing. The file is usable only by the person and client that made the upload. Number per person, size and total on disk are limited. A reverse proxy's access log holds the URL; by then it has been used or has expired.
+`create_upload` hands a URL to the model, so treat it as seen. It is 32 random bytes, stored only as a hash, works for 15 minutes, takes one file and can read nothing. The file is usable only by the person and client that made the upload. Number and room per person, size and total on disk are limited; one person is at most half of the room, over all their clients and sign-ins. When the room is full, the oldest file of whoever holds the most makes way for someone who holds less. A pasted key counts as a person: the app alone knows whose it is. A reverse proxy's access log holds the URL; by then it has been used or has expired.
 
 ## Reporting
 

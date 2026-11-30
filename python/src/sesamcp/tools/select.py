@@ -7,7 +7,7 @@ def toolset_of(path: str, prefix: str = "") -> str:
     """`/pets/{petId}` -> `pets`; with prefix `/api/`, `/api/documents/1/` -> `documents`."""
     if prefix and path.startswith(prefix):
         path = path[len(prefix):]
-    return path.strip("/").split("/")[0]
+    return path.strip("/").split("/")[0].lower()
 
 
 def resolve_toolsets(default: Iterable[str], env_value: str) -> set[str] | None:
@@ -20,6 +20,8 @@ def resolve_toolsets(default: Iterable[str], env_value: str) -> set[str] | None:
     if not raw:
         return default or None
     names = {n.strip() for n in raw.split(",") if n.strip()}
+    if not names:
+        return default or None
     if "all" in names:
         return None
     if "default" in names:

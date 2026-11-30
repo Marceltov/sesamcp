@@ -8,6 +8,8 @@ export type Place = { in: Location; name: string; schema: Node; style?: string; 
 export type Body = { type: string; required: boolean; schema: Node; encoding: Record<string, Node>; properties: boolean };
 export type Operation = {
   name: string;
+  /** The operationId, as the spec writes it. */
+  id?: string;
   method: string;
   path: string;
   text: string;
@@ -459,7 +461,7 @@ export function operation(spec: Spec, name: string, method: string, path: string
   return { name, method, path, text: String(text), input: (inlined(input) ?? input) as Operation["input"], places, path_args, body: b, schemas: own };
 }
 
-const slug = (s: string) =>
+export const slug = (s: string) =>
   s
     .replace(/[\s\-.]+/g, "_")
     .replace(/[^a-zA-Z0-9_]/g, "")

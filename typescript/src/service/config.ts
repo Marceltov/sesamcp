@@ -6,6 +6,7 @@ import { dirname, extname, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { has, isObject, placeholders, VAR_FUNCTIONS, type Json } from "./credentials.js";
+import { yamlWhere } from "./urls.js";
 import { IMAGE_TYPES, THEME_VARIABLES } from "./style.js";
 import { allowedEntry, goodFrom, parseSmtp } from "./email.js";
 
@@ -463,7 +464,8 @@ export function loadServiceConfig(path: string, env: Env): Service {
   try {
     data = parseYaml(filled, { version: "1.1" });
   } catch (e) {
-    throw new ConfigError(`${path} is not valid YAML: ${(e as Error).message}`);
+    // Where, without the line itself: the values from the environment stand in it.
+    throw new ConfigError(`${path} is not valid YAML${yamlWhere(e)}`);
   }
   resolvePaths(data, dirname(resolve(path)));
   const parsed = Service.safeParse(data ?? {});

@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from starlette.requests import Request
 
-from sesamcp.uploads import UploadError, Uploads, plain_name
+from sesamcp.uploads import UploadError, Uploads, owner_of, plain_name
 
 
 @pytest.fixture
@@ -87,3 +87,64 @@ def test_a_restart_clears_what_waited(uploads, tmp_path):
 
 def test_a_name_only():
     assert [plain_name(n) for n in ("a/b.3mf", "..\\c", "d\n", "..", "x/", " e ")] == ["b.3mf", "c", "d", "", "", "e"]
+
+
+def big(uploads, owner):
+    return put(uploads, uploads.create(owner, "f"), {"type": "http.request", "body": b"x" * 100})
+
+
+def test_one_person_takes_half_of_the_room_over_all_their_clients(tmp_path):
+    u = Uploads(tmp_path / "w", base_url="https://x.test", max_bytes=100, max_total_bytes=400)
+    assert [big(u, owner_of(*who)) for who in (("a", "1"), ("a", "2"), ("a", "3"), ("b", "1"))] == [201, 201, 503, 201]
+
+
+def test_all_of_them_take_no_more_than_the_room(tmp_path):
+    u = Uploads(tmp_path / "w", base_url="https://x.test", max_bytes=100, max_total_bytes=250)
+    assert [big(u, owner_of(who, "1")) for who in "abc"] == [201, 201, 503]
+
+
+def test_another_client_of_the_same_person(tmp_path):
+    u = Uploads(tmp_path / "w", base_url="https://x.test", max_bytes=100, per_owner=1)
+    made = u.create(owner_of("a", "1"), "f")
+    put(u, made)
+    with pytest.raises(UploadError, match="no upload"):
+        u.take(owner_of("a", "2"), [made["upload_id"]])
+    with pytest.raises(UploadError, match="uploads are open"):
+        u.create(owner_of("a", "2"), "f")
+    u.create(owner_of("b", "1"), "f")
+
+
+def test_who_holds_more_makes_room_for_who_holds_less(tmp_path):
+    u = Uploads(tmp_path / "w", base_url="https://x.test", max_bytes=100, max_total_bytes=400)
+    for who in "aabb":
+        assert big(u, owner_of(who, "1")) == 201
+    first = next(iter(u._by_id))
+    assert [big(u, owner_of(who, "1")) for who in "cd"] == [201, 201]
+    assert first not in u._by_id and len(left(u)) == 4 and u._bytes == 400
+    assert big(u, owner_of("e", "1")) == 503  # everyone holds one
+    assert len(left(u)) == 4 and u._bytes == 400
+
+
+def test_a_body_that_dawdles_makes_room_too(tmp_path):
+    u = Uploads(tmp_path / "w", base_url="https://x.test", max_bytes=100, max_total_bytes=200)
+    slow = u.create(owner_of("a", "1"), "f")
+    scope = lambda made: {"type": "http", "method": "PUT", "path": "/", "query_string": b"", "headers": [],  # noqa: E731
+                          "path_params": {"token": made["upload_url"].rsplit("/", 1)[-1]}}
+
+    async def main():
+        first = [{"type": "http.request", "body": b"x" * 99, "more_body": True}]
+
+        async def dawdle():
+            return first.pop() if first else await asyncio.sleep(3600)
+
+        async def send(made, size):
+            async def receive():
+                return {"type": "http.request", "body": b"x" * size}
+            return (await u.receive(Request(scope(made), receive))).status_code
+        waiting = asyncio.create_task(u.receive(Request(scope(slow), dawdle)))
+        await asyncio.sleep(0.05)
+        assert await send(u.create(owner_of("b", "1"), "f"), 60) == 201
+        assert await send(u.create(owner_of("c", "1"), "f"), 60) == 201
+        assert (await asyncio.wait_for(waiting, 2)).status_code == 503
+    asyncio.run(main())
+    assert u._bytes == 120 and len(left(u)) == 2

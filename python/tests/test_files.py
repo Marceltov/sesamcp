@@ -97,8 +97,8 @@ async def test_a_declared_length_over_the_limit_is_not_read_at_all():
     assert result.is_error and "6000" in result.content[0].text and body.read == 0
 
 
-async def test_the_limit_is_for_files_not_json():
-    assert not (await get(b'["' + b"x" * 5000 + b'"]', "application/json", limit=1000)).is_error
+async def test_the_limit_is_for_json_too():
+    assert (await get(b'["' + b"x" * 5000 + b'"]', "application/json", limit=1000)).is_error
 
 
 async def test_an_error_answer_stays_an_error_whatever_its_type():

@@ -35,6 +35,23 @@ def address(peer: str | None, forwarded: Sequence[str], hops: int) -> str | None
     return str(ipaddress.ip_network((ip, 64), strict=False)) if ip.version == 6 else str(ip)
 
 
+HOPS_HINT = ("the address sign-ins are counted under is a private one, although X-Forwarded-For names another before it: "
+             "MCP_PROXY_HOPS is probably too low, and everyone counts as one")
+
+
+def _private(ip) -> bool:
+    return any(ip in n for n in PRIVATE if n.version == ip.version)
+
+
+def too_few_hops(peer: str | None, forwarded: Sequence[str], hops: int) -> bool:
+    """Whether the entry chosen is a proxy's: private, with another before it."""
+    ip, chain = _ip(peer or ""), [p for value in forwarded for p in value.split(",")]
+    if ip is None or not _private(ip) or len(chain) <= hops:
+        return False
+    chosen = _ip(chain[-hops])
+    return chosen is not None and _private(chosen)
+
+
 class Limit:
     def __init__(self):
         self._tries: dict[str, list[float]] = {}

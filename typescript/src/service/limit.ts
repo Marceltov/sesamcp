@@ -58,6 +58,20 @@ export function address(req: Request, hops: number): string | null {
   return isIP(who) === 6 ? network(who) : who;
 }
 
+export const HOPS_HINT =
+  "the address sign-ins are counted under is a private one, although X-Forwarded-For names another before it: MCP_PROXY_HOPS is probably too low, and everyone counts as one";
+
+const isPrivate = (who: string) => PRIVATE.check(who, isIP(who) === 4 ? "ipv4" : "ipv6");
+
+/** Whether the entry chosen is a proxy's: private, with another before it. */
+export function tooFewHops(req: Request, hops: number): boolean {
+  const peer = ip(peers.get(req) ?? "");
+  const chain = req.headers.get("x-forwarded-for")?.split(",") ?? [];
+  if (!peer || !isPrivate(peer) || chain.length <= hops) return false;
+  const chosen = ip(chain[chain.length - hops]!);
+  return chosen !== null && isPrivate(chosen);
+}
+
 export class Limit {
   private tries = new Map<string, number[]>();
 

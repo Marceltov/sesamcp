@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 import yaml
 from mcp.server.auth.routes import validate_issuer_url
+from sesamcp.tools.urls import yaml_where
 from sesamcp.signin import LoginField, PageTheme
 from pydantic import field_validator, AnyHttpUrl, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
@@ -563,7 +564,7 @@ def load_service_config(path: Path, env: Mapping[str, str]) -> ServiceConfig:
     try:
         data = yaml.safe_load(_substitute(text, env))
     except yaml.YAMLError as e:
-        raise ConfigError(f"{path} is not valid YAML: {e}") from None
+        raise ConfigError(f"{path} is not valid YAML{yaml_where(e)}") from None
     try:
         _resolve_paths(data, path.parent)
         proxy = ServiceConfig.model_validate(data or {})

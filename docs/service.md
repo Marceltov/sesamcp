@@ -14,7 +14,7 @@ openapi:
     documents_list: Filter on the server; never page through every document.
 ```
 
-At start-up Sesamcp loads the spec (retrying while the app boots, up to `spec.wait` seconds), turns each selected operation into a tool, and serves them behind the sign-in. Each call carries `upstream_headers`, filled from the person's login, and nothing the client sent. A spec that can't be loaded starts an error server instead, whose `startup_error` tool says why.
+At start-up Sesamcp loads the spec (retrying while the app boots, up to `spec.wait` seconds), turns each selected operation into a tool, and serves them behind the sign-in. Each call carries `upstream_headers`, filled from the person's login, and nothing the client sent. A spec that can't be loaded starts an error server instead, whose `startup_error` tool says why, without credentials: whoever can reach the server may call it.
 
 ## Proxy mode
 
@@ -49,7 +49,9 @@ The service exists in Python and in TypeScript, and the same file describes it i
 
 Wrong logins are limited over all sign-ins: 20 from one address (an IPv6 network counts as one) and 50 for one account in 15 minutes, besides the five of each sign-in. Who is over the limit waits, also with the right password. The counts live in memory.
 
-Behind reverse proxies the address comes from `X-Forwarded-For`, which is believed only from a private address. `MCP_PROXY_HOPS` says how many proxies there are (default 1; 2 for a CDN before your own): with too few, everyone behind the CDN counts as one; with too many, a client can write its own address.
+Behind reverse proxies the address comes from `X-Forwarded-For`, which is believed only from a private address. `MCP_PROXY_HOPS` says how many proxies there are (default 1; 2 for a CDN before your own): with too few, everyone behind the CDN counts as one; with too many, a client can write its own address. When the address chosen is a private one although the header names another before it, a warning is logged once: the number is probably too low.
+
+A request to the server behind a proxy-mode service may have 64 MiB.
 
 ## Endpoints
 

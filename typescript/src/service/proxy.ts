@@ -58,8 +58,7 @@ export class Forwarder {
     private readonly log: Log,
   ) {}
 
-  async forward(req: Request, added: Vars): Promise<Response> {
-    const body = Buffer.from(await req.arrayBuffer());
+  async forward(req: Request, body: Buffer, added: Vars): Promise<Response> {
     const rewrite = this.instructions !== undefined && isInitialize(body);
     const drop = new Set([...HOP_BY_HOP, "host", "authorization", "content-length", ...listed(req.headers.get("connection")), ...Object.keys(added)]);
     const headers = Object.fromEntries([...req.headers].filter(([k]) => !drop.has(k)));

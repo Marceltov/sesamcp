@@ -6,7 +6,7 @@
 // And, beside it or alone, oidc: an OpenID Connect provider says who it is (oidc.ts), and the person gets in when their name or one of their
 // groups is allowed. With `credential` the provider's access token buys the upstream's credential; with `link` the person links their key
 // through the form, once. Passwords and tokens from the form are never logged.
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { formKind, formWays, grantNames, parseUsers, type HttpRequest, type Service, type Way } from "./config.js";
 import { computeVars, headersFor, isObject, pick, placeholders, render, renderJson, type Vars } from "./credentials.js";
 import { hashPassword, passwordMatches } from "./password.js";
@@ -30,6 +30,11 @@ const INITIALIZE = {
 type Answer = { status: number; ok: boolean; json: unknown };
 
 async function ask(url: string, init: RequestInit): Promise<Answer> {
+  try {
+    new Headers(init.headers);
+  } catch {
+    throw new LoginRejected("This login holds characters that cannot be sent."); // no key the app could know
+  }
   const r = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT) });
   const text = await r.text();
   let json: unknown;
@@ -76,6 +81,20 @@ function refusal(s: Service, r: Answer, way: Way): string {
   return said(s, r.json, way.reason) ?? `The login was refused (HTTP ${r.status}).`;
 }
 
+export const ACCOUNT = "@account"; // no placeholder's name
+
+/** Who signed in, where each sign-in gets a key of its own: a hash only this deployment can make, so their sign-ins count as one person's. */
+function account(key: string, names: string[]): Vars {
+  const plain = names.map((n) => n.trim().toLowerCase());
+  return plain.some(Boolean)
+    ? {
+        [ACCOUNT]: createHmac("sha256", key)
+          .update(["account", ...plain].join("\0"))
+          .digest("hex"),
+      }
+    : {};
+}
+
 const today = (): string => {
   const d = new Date();
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
@@ -91,7 +110,7 @@ export type Hooks = {
   raw: (token: string) => Grant | null;
 };
 
-export function loginHooks(s: Service, log: Log): Hooks {
+export function loginHooks(s: Service, log: Log, secret: string): Hooks {
   const keep = kept(s);
   const trimmed = (values: Vars): Vars => Object.fromEntries(Object.entries(values).filter(([k]) => keep.has(k)));
   const labels = new Map(s.fields.map((f) => [f.name, f.label]));
@@ -101,6 +120,7 @@ export function loginHooks(s: Service, log: Log): Hooks {
     try {
       return await call();
     } catch (e) {
+      if (e instanceof LoginRejected) throw e;
       log(`login check: ${what} is unreachable: ${(e as Error).name}`);
       throw new LoginRejected("The service is unreachable, try again later.");
     }
@@ -126,7 +146,8 @@ export function loginHooks(s: Service, log: Log): Hooks {
         vars[name] = String(value);
       }
     }
-    return trimmed(vars);
+    const names = s.fields.filter((f) => exchange!.fields.includes(f.name) && f.type !== "password").map((f) => values[f.name] ?? "");
+    return { ...trimmed(vars), ...account(secret, names) };
   };
   const only = (values: Vars, names: string[]): Vars => Object.fromEntries(names.map((n) => [n, values[n] ?? ""]));
   const missing = (values: Vars, names: string[]) => {
@@ -197,7 +218,7 @@ export function loginHooks(s: Service, log: Log): Hooks {
       if (!r.ok) throw new LoginRejected(`${s.service_name} refused to create a login for ${user} (HTTP ${r.status}).`);
       const token = isObject(r.json) ? r.json[credential.token] : undefined;
       if (typeof token !== "string" || !token) throw new LoginRejected(`The answer holds no '${credential.token}'.`);
-      return { user, [credential.variable]: token };
+      return { user, [credential.variable]: token, ...account(secret, [user]) };
     },
     async revoke(grant) {
       // a pasted key has no id to revoke: it stays the person's

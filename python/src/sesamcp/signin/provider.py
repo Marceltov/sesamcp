@@ -20,6 +20,7 @@ import inspect
 import logging
 import secrets
 import time
+import unicodedata
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -44,7 +45,7 @@ from starlette.routing import Route
 
 from sesamcp.access import Access
 from sesamcp.signin.email import PER_INBOX, PER_SENDER, TTL as CODE_TTL, EmailLogin, code_hash, mail_address, new_code, typed_code
-from sesamcp.signin.limit import PER_ACCOUNT, PER_ADDRESS, Limit, address
+from sesamcp.signin.limit import HOPS_HINT, PER_ACCOUNT, PER_ADDRESS, Limit, address, too_few_hops
 from sesamcp.signin.oidc import OidcClient, OidcError, OidcLogin, pkce_pair
 from sesamcp.signin.pages import LoginField, PageTheme, code_page, dead_end_page, login_page
 
@@ -120,6 +121,7 @@ class LoginOAuthProvider(OAuthProvider):
         self.max_login_attempts = max_login_attempts
         self.proxy_hops = proxy_hops
         self._limit = Limit()
+        self._warned = False
         self._mails = Limit()
         self._counting = asyncio.Lock()  # a login's row is read and written as one step
         u = urlsplit(str(self.base_url))
@@ -132,7 +134,14 @@ class LoginOAuthProvider(OAuthProvider):
         return OAuthClientInformationFull.model_validate(data) if data else None
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
-        for uri in client_info.redirect_uris or []:
+        # The name is shown on the login page, so no control or format characters (a bidi override could disguise it).
+        # A registration is a row anyone can make, so it stays small.
+        name, uris = client_info.client_name, client_info.redirect_uris or []
+        if name and (len(name) > 100 or any(unicodedata.category(c) in ("Cc", "Cf") for c in name)):
+            raise RegistrationError("invalid_client_metadata", "client_name: at most 100 printable characters.")
+        if len(uris) > 5 or any(len(str(u)) > 512 for u in uris) or len(client_info.model_dump_json()) > 16 * 1024:
+            raise RegistrationError("invalid_client_metadata", "This registration is too large.")
+        for uri in uris:
             if not _safe_redirect(str(uri)):
                 raise RegistrationError("invalid_redirect_uri", "A redirect URI is https, http on this computer "
                                                                 "(localhost), or an app's own scheme.")
@@ -153,10 +162,11 @@ class LoginOAuthProvider(OAuthProvider):
 
     async def exchange_authorization_code(self, client: OAuthClientInformationFull,
                                           authorization_code: AuthorizationCode) -> OAuthToken:
-        data = await self.store.get(authorization_code.code, collection="codes")
-        if not data:
-            raise TokenError("invalid_grant", "Authorization code not found or already used.")
-        await self.store.delete(authorization_code.code, collection="codes")
+        async with self._counting:  # of two that come at once, one gets tokens
+            data = await self.store.get(authorization_code.code, collection="codes")
+            if not data:
+                raise TokenError("invalid_grant", "Authorization code not found or already used.")
+            await self.store.delete(authorization_code.code, collection="codes")
         if not await self._stands(data["grant"]):
             raise TokenError("invalid_grant", "This connection was revoked.")
         return await self._issue(client.client_id, authorization_code.scopes, data["grant"],
@@ -183,7 +193,10 @@ class LoginOAuthProvider(OAuthProvider):
             raise TokenError("invalid_grant", "This connection was revoked.")
         if not set(scopes) <= set(refresh_token.scopes):
             raise TokenError("invalid_scope", "Requested scopes exceed the original grant.")
-        await self._drop(data["access"], refresh_token.token)  # rotate: the old pair dies, the grant lives on
+        async with self._counting:  # of two that come at once, one gets the new pair
+            if not await self.store.get(refresh_token.token, collection="refresh"):
+                raise TokenError("invalid_grant", "Refresh token not found or already used.")
+            await self._drop(data["access"], refresh_token.token)  # rotate: the old pair dies, the grant lives on
         return await self._issue(client.client_id, scopes or refresh_token.scopes, data["grant"],
                                  data.get("resource"))
 
@@ -333,8 +346,11 @@ class LoginOAuthProvider(OAuthProvider):
         return response
 
     def _address(self, request: Request) -> str | None:
-        return address(request.client.host if request.client else None, request.headers.getlist("x-forwarded-for"),
-                       self.proxy_hops)
+        peer, forwarded = request.client.host if request.client else None, request.headers.getlist("x-forwarded-for")
+        if not self._warned and too_few_hops(peer, forwarded, self.proxy_hops):
+            self._warned = True
+            log.warning(HOPS_HINT)
+        return address(peer, forwarded, self.proxy_hops)
 
     def _keys(self, request: Request, values: dict) -> dict[str, int]:
         """Whom a try counts against: the address it came from, and the account it names."""

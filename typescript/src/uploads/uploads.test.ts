@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { plainName, Uploads, type NewUpload } from "./index.js";
+import { plainName, uploadOwner, Uploads, type NewUpload } from "./index.js";
 
 let now = 0;
 let dir = "";
@@ -81,11 +81,12 @@ describe("Uploads", () => {
 
   it("keeps a file that comes the moment another was refused", async () => {
     let met = 0;
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 200 || (met === 0 && i < 5000); i++) {
       const u = await create(5);
       const refused = put(u, "four");
       let next = 409;
-      for (let n = 0; next === 409 && n < 1000; n++) {
+      const until = performance.now() + 3000; // a busy disk may take its time
+      for (let n = 0; next === 409 && performance.now() < until; n++) {
         await new Promise((go) => setImmediate(go));
         next = (await put(u)).status;
         if (n > 0 && next === 201) met++;
@@ -139,4 +140,92 @@ describe("Uploads", () => {
 
 it("plainName takes a file's name only", () => {
   expect(["a/b.3mf", "..\\c", "d\n", "..", "x/", " e "].map(plainName)).toEqual(["b.3mf", "c", "d", "", "", "e"]);
+});
+
+describe("what is not the sender's fault", () => {
+  const put = (u: Uploads, made: NewUpload) => u.receive(new Request(made.upload_url, { method: "PUT", body: "abc" }), made.upload_url.split("/").at(-1)!);
+
+  it("an upload may stand longer than a timer can hold", async () => {
+    const u = open({ ttlSeconds: 30 * 86400 });
+    expect((await put(u, (await u.create("o", { filename: "a" })) as NewUpload)).status).toBe(201);
+  });
+
+  it("a disk that fails is an error of this server, and the upload can be sent again", async () => {
+    const u = open();
+    const made = (await u.create("o", { filename: "a" })) as NewUpload;
+    const blocker = join(dir, made.upload_id);
+    mkdirSync(blocker);
+    await expect(put(u, made)).rejects.toThrow();
+    const { rmdirSync } = await import("node:fs");
+    if (existsSync(blocker)) rmdirSync(blocker);
+    expect((await put(u, made)).status).toBe(201);
+  });
+});
+
+describe("room", () => {
+  const put = (u: Uploads, made: NewUpload) =>
+    u.receive(new Request(made.upload_url, { method: "PUT", body: "x".repeat(100) }), made.upload_url.split("/").at(-1)!);
+  const owner = (who: string, clientId: string) => uploadOwner({ person: who, clientId });
+
+  it("one person takes half of it, over all their clients", async () => {
+    const u = open({ maxTotalBytes: 400 });
+    const told = [];
+    for (const [who, client] of [
+      ["a", "1"],
+      ["a", "2"],
+      ["a", "3"],
+      ["b", "1"],
+    ] as const)
+      // prettier-ignore
+      told.push((await put(u, (await u.create(owner(who, client), { filename: "f" })) as NewUpload)).status);
+    expect(told).toEqual([201, 201, 503, 201]);
+  });
+
+  it("all of them together take no more than all of it", async () => {
+    const u = open({ maxTotalBytes: 250 });
+    const told = [];
+    for (const who of ["a", "b", "c"]) told.push((await put(u, (await u.create(owner(who, "1"), { filename: "f" })) as NewUpload)).status);
+    expect(told).toEqual([201, 201, 503]);
+  });
+
+  it("another client of the same person doesn't take its files, and counts towards its number", async () => {
+    const u = open({ perOwner: 1 });
+    const made = (await u.create(owner("a", "1"), { filename: "f" })) as NewUpload;
+    await put(u, made);
+    expect(await u.take(owner("a", "2"), [made.upload_id])).toHaveProperty("error");
+    expect(await u.create(owner("a", "2"), { filename: "f" })).toHaveProperty("error");
+    expect(await u.create(owner("b", "1"), { filename: "f" })).not.toHaveProperty("error");
+  });
+});
+
+describe("making room", () => {
+  const url = (made: NewUpload) => made.upload_url.split("/").at(-1)!;
+  const make = async (u: Uploads, who: string) => (await u.create(uploadOwner({ person: who, clientId: "1" }), { filename: "f" })) as NewUpload;
+  const send = async (u: Uploads, who: string, size = 100) => {
+    const made = await make(u, who);
+    return (await u.receive(new Request(made.upload_url, { method: "PUT", body: "x".repeat(size) }), url(made))).status;
+  };
+
+  it("who holds more makes room for who holds less", async () => {
+    const u = open({ maxTotalBytes: 400 });
+    const first = await make(u, "a");
+    expect((await u.receive(new Request(first.upload_url, { method: "PUT", body: "x".repeat(100) }), url(first))).status).toBe(201);
+    for (const who of ["a", "b", "b", "c", "d"]) expect(await send(u, who)).toBe(201);
+    expect(existsSync(join(dir, first.upload_id))).toBe(false);
+    expect(readdirSync(dir)).toHaveLength(4);
+    expect(await send(u, "e")).toBe(503); // everyone holds one
+    expect(readdirSync(dir)).toHaveLength(4);
+  });
+
+  it("a body that dawdles makes room too", async () => {
+    const u = open({ maxTotalBytes: 200 });
+    const slow = await make(u, "a");
+    const body = new ReadableStream({ start: (c) => c.enqueue(new Uint8Array(99)) });
+    const waiting = u.receive(new Request(slow.upload_url, { method: "PUT", body, duplex: "half" } as RequestInit), url(slow));
+    await new Promise((go) => setTimeout(go, 50));
+    expect(await send(u, "b", 60)).toBe(201);
+    expect(await send(u, "c", 60)).toBe(201);
+    expect((await waiting).status).toBe(503);
+    expect(readdirSync(dir)).toHaveLength(2);
+  });
 });

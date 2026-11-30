@@ -83,7 +83,7 @@ theme:
 | `read_only`, `destructive`, `not_destructive`, `open_world` | none | Operation IDs whose hint differs from the HTTP method's. Every DELETE is destructive and says it cannot be undone, unless it is in `not_destructive` |
 | `overlays` | none | Spec patches as [OpenAPI Overlay 1.0](https://spec.openapis.org/overlay/v1.0.0.html) files, relative to the config file, applied in order |
 | `headers` | none | Sent with every call. A header parameter of the spec that `headers` or `upstream_headers` sends is no parameter of the tools. `{spec.info.version}` is a value of the spec; `{value, match}` takes only the part of it the pattern's group captures; a header that carries the credential is refused |
-| `max_file_bytes` | 10 MiB | The largest file a tool returns ([files](#files)) |
+| `max_file_bytes` | 10 MiB | The largest answer a tool or the upload route returns, a file or text ([files](#files)) |
 | `max_upload_bytes` | 50 MiB | The largest file a tool or the upload route takes |
 | `fetch_hosts` | none | A list, or one comma-separated text (`${FETCH_HOSTS:-}`). Hosts an upload's `url` may name; without them there is no `url` |
 | `fetch_private` | `false` | `true`: a host in `fetch_hosts` may have a private address. Loopback and link-local addresses are always refused |
@@ -108,7 +108,7 @@ For a file too big to pass through a model, `create_upload` gives out a URL that
 curl -sS --fail-with-body -T receipt.pdf "https://mcp.example.com/uploads/<token>"
 ```
 
-The tool then takes the `upload_id` instead of `content_base64` or `url`. An upload belongs to the person and the client that made it; a call the app refuses leaves it for another try. Files wait in `SESAMCP_DATA/uploads`, at most four of the largest together, and a restart clears them, so this is for one process. Whoever calls with the app's own key (`static_tokens`) has no upload URL. The tool is there when an operation takes a file and the app has no `create_upload` of its own; an operation with an `upload_id` of its own keeps it and takes no upload URL.
+The tool then takes the `upload_id` instead of `content_base64` or `url`. An upload belongs to the person and the client that made it; a call the app refuses leaves it for another try. Files wait in `SESAMCP_DATA/uploads`, at most four of the largest together and two of them one person's (a full room takes from whoever holds the most), and a restart clears them, so this is for one process. Whoever calls with the app's own key (`static_tokens`) has no upload URL. The tool is there when an operation takes a file and the app has no `create_upload` of its own; an operation with an `upload_id` of its own keeps it and takes no upload URL.
 
 With a token in the shell, the same operations take a file over plain HTTP, behind the same sign-in:
 

@@ -40,8 +40,12 @@ type Upload = {
   expires: number;
   size: number;
   state: "waiting" | "receiving" | "sent" | "used";
+  /** It made way for someone else's file. */
+  evicted?: boolean;
+  cancel?: (() => void) | undefined;
 };
 
+const CROWDED = "this upload made way for others' files: make a new one in a few minutes";
 const MAX_UPLOADS = 1000;
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const answer = (status: number, body: object) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -53,11 +57,21 @@ export function plainName(name: string): string {
   return plain === "." || plain === ".." ? "" : plain;
 }
 
+/** Who an owner is, whatever the client. */
+const personOf = (owner: string): string => /^([0-9a-f]{64})\./.exec(owner)?.[1] ?? owner;
+
+/** The disk failed, not the sender. */
+class DiskError extends Error {}
+const disk = (cause: unknown): never => {
+  throw new DiskError("the disk failed", { cause });
+};
+
 export class Uploads {
   private readonly byToken = new Map<string, Upload>();
   private readonly byId = new Map<string, Upload>();
   private readonly ttl: number;
   private readonly total: number;
+  private readonly share: number; // one person never takes all of the room
   private readonly perOwner: number;
   private readonly now: () => number;
   private bytes = 0;
@@ -65,11 +79,15 @@ export class Uploads {
   constructor(private readonly o: UploadsOptions) {
     this.ttl = (o.ttlSeconds ?? 15 * 60) * 1000;
     this.total = o.maxTotalBytes ?? 4 * o.maxBytes;
+    this.share = Math.max(o.maxBytes, Math.floor(this.total / 2));
     this.perOwner = o.perOwner ?? 20;
     this.now = o.now ?? Date.now;
     rmSync(o.dir, { recursive: true, force: true });
     mkdirSync(o.dir, { recursive: true, mode: 0o700 });
   }
+
+  /** What one person's files take, over all their clients. */
+  private taken = (owner: string) => [...this.byId.values()].reduce((sum, u) => (personOf(u.owner) === personOf(owner) ? sum + u.size : sum), 0);
 
   private path = (u: Upload) => join(this.o.dir, u.id);
 
@@ -96,7 +114,7 @@ export class Uploads {
     const { size } = file;
     if (size !== undefined && (!Number.isSafeInteger(size) || size < 1)) return { error: "size: the file's size in bytes" };
     if (size !== undefined && size > this.o.maxBytes) return { error: `the file is over this server's limit of ${this.o.maxBytes} bytes` };
-    if ([...this.byId.values()].filter((u) => u.owner === owner).length >= this.perOwner)
+    if ([...this.byId.values()].filter((u) => personOf(u.owner) === personOf(owner)).length >= this.perOwner)
       return { error: `${this.perOwner} uploads are open already: use them, or wait until they expire` };
     if (this.byId.size >= MAX_UPLOADS) return { error: "too many uploads are open: try again in a few minutes" };
     const token = randomBytes(32).toString("base64url");
@@ -118,28 +136,59 @@ export class Uploads {
     if (Number(req.headers.get("content-length") ?? 0) > limit) return answer(413, { error: `over this server's limit of ${limit} bytes` });
     u.state = "receiving";
     let refused: Response;
+    let failed: DiskError | null = null;
     try {
       const status = await this.write(req, u);
+      if (u.evicted) {
+        await rm(this.path(u), { force: true });
+        return answer(503, { error: CROWDED });
+      }
       if (!status) {
         u.state = "sent";
         return answer(201, { upload_id: u.id, size: u.size });
       }
       refused = status;
-    } catch {
+    } catch (e) {
+      if (e instanceof DiskError) failed = e;
       refused = answer(400, { error: "the file did not arrive whole" });
+    }
+    if (u.evicted) {
+      await rm(this.path(u), { force: true });
+      return answer(503, { error: CROWDED });
     }
     this.bytes -= u.size;
     u.size = 0;
-    await rm(this.path(u), { force: true }); // before it takes another, which would be the one removed
-    u.state = "waiting";
+    try {
+      await rm(this.path(u), { force: true }); // before it takes another, which would be the one removed
+    } finally {
+      u.state = "waiting";
+    }
     if (u.expires <= this.now()) await this.drop(u);
+    if (failed) throw failed.cause; // this server's fault, not the sender's: the app's own 500 and log
     return refused;
+  }
+
+  /** Whether `u` fits. Who holds more makes way for who holds less: their oldest goes, unless it is in use. */
+  private async roomFor(u: Upload): Promise<boolean> {
+    while (this.bytes > this.total && !u.evicted) {
+      const mine = this.taken(u.owner);
+      let most: Upload | undefined;
+      let held = mine;
+      for (const o of this.byId.values())
+        if (o.size && (o.state === "sent" || o.state === "receiving") && this.taken(o.owner) > held) [most, held] = [o, this.taken(o.owner)];
+      if (!most) return false;
+      most.evicted = true;
+      most.cancel?.();
+      await this.drop(most);
+    }
+    return true;
   }
 
   /** The body into the upload's file; an answer when it can't be taken. */
   private async write(req: Request, u: Upload): Promise<Response | null> {
-    const file = await open(this.path(u), "w", 0o600);
+    const file = await open(this.path(u), "w", 0o600).catch(disk);
     const reader = req.body?.getReader();
+    u.cancel = () => void reader?.cancel().catch(() => {});
     // A body that never ends must not hold its place longer than the upload stands.
     let cut = false; // cancelled, the body looks like one that ended
     const late = setTimeout(
@@ -147,18 +196,21 @@ export class Uploads {
         cut = true;
         void reader?.cancel().catch(() => {});
       },
-      Math.max(0, u.expires - this.now()),
+      Math.min(2 ** 31 - 1, Math.max(0, u.expires - this.now())), // what a timer can hold
     );
     try {
       for (;;) {
         const { done, value } = reader ? await reader.read() : { done: true, value: undefined };
         if (done || !value) break;
+        if (u.evicted) return answer(503, { error: CROWDED });
         u.size += value.byteLength;
         this.bytes += value.byteLength;
         if (u.size > this.o.maxBytes) return answer(413, { error: `over this server's limit of ${this.o.maxBytes} bytes` });
-        if (this.bytes > this.total) return answer(503, { error: "too many files are waiting: try again in a few minutes" });
-        await file.writeFile(value);
+        if (this.taken(u.owner) > this.share) return answer(503, { error: "your files take up too much room: use them, or try again in a few minutes" });
+        if (!(await this.roomFor(u))) return answer(503, { error: "too many files are waiting: try again in a few minutes" });
+        await file.writeFile(value).catch(disk);
       }
+      if (u.evicted) return answer(503, { error: CROWDED });
       if (cut || u.expires <= this.now()) return answer(404, { error: "no such upload, or it has expired" });
       if (!u.size) return answer(400, { error: "the file is empty" });
       if (u.expected !== undefined && u.size !== u.expected)
@@ -166,6 +218,7 @@ export class Uploads {
       return null;
     } finally {
       clearTimeout(late);
+      u.cancel = undefined;
       void reader?.cancel().catch(() => {});
       await file.close();
     }
@@ -201,8 +254,10 @@ export class Uploads {
   }
 }
 
-/** Whose an upload is: the person's, through this one client. */
-export const uploadOwner = (who: Pick<Who, "person" | "clientId">): string => hash(JSON.stringify([who.person, who.clientId]));
+/** Whose an upload is: the person's, through this one client. All of one person's share that person's room; `of` names who that is where
+ * `person` is only one login. */
+export const uploadOwner = (who: Pick<Who, "person" | "clientId">, of: string = who.person): string =>
+  `${hash(of)}.${hash(JSON.stringify([who.person, who.clientId]))}`;
 
 /** What to do with a new upload. */
 export const uploadGuidance = (u: NewUpload): string[] => [

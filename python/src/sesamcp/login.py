@@ -18,9 +18,13 @@ And, beside it or alone:
 Passwords and tokens from the form are never logged.
 """
 
+import asyncio
+import re
+import hmac
 import logging
 import secrets
 from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -40,6 +44,8 @@ TOKEN_PREFIX, STORE_SALT = "sesamcp_", "sesamcp-oauth"
 log = logging.getLogger("sesamcp")
 
 _HASHER = PasswordHasher()
+# A check takes a moment and 64 MiB: not on the event loop, and few at a time.
+_VERIFIERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sesamcp-password")
 # Checked for an unknown user name, so it takes as long as a wrong password and doesn't reveal names.
 _DUMMY_HASH = _HASHER.hash("not a password anyone has")
 WRONG_USER_OR_PASSWORD = "Wrong user name or password."
@@ -76,6 +82,15 @@ def grant_variables(proxy: ServiceConfig) -> set[str]:
     return keep | {"user"} if proxy.login.form_kind == "users" or proxy.login.oidc else keep
 
 
+ACCOUNT = "@account"  # no placeholder's name
+
+
+def _account(key: str, names: list[str]) -> dict[str, str]:
+    """Who signed in, where each sign-in gets a key of its own: a hash only this deployment can make, so their sign-ins count as one person's."""
+    names = [n.strip().lower() for n in names]
+    return {ACCOUNT: hmac.digest(key.encode(), ("account\0" + "\0".join(names)).encode(), "sha256").hex()} if key and any(names) else {}
+
+
 def form_values(proxy: ServiceConfig, form: dict) -> dict[str, str]:
     """The form's values by field; text fields are trimmed (a pasted code), passwords never are."""
     return {f.name: (v.strip() if (f.type != "password" if f.trim is None else f.trim) else v)
@@ -109,14 +124,21 @@ def _refusal(proxy: ServiceConfig, r: httpx.Response, field: str | None, reason:
     return _said(proxy, r, reason) or f"The login was refused (HTTP {r.status_code})."
 
 
+def _header(value: str) -> bytes:
+    """A header's bytes; what no header can hold is no key the app could know."""
+    if not re.fullmatch(r"[\t\x20-\x7e\x80-\xff]*", value):
+        raise LoginRejected("This login holds characters that cannot be sent.")
+    return value.encode("latin-1")
+
+
 async def _send(client: httpx.AsyncClient, request: HttpRequest, variables: dict) -> httpx.Response:
     return await client.request(request.method, render(request.url, variables),
-                                headers={k: render(v, variables) for k, v in request.headers.items()},
+                                headers=[(k.encode(), _header(render(v, variables))) for k, v in request.headers.items()],
                                 json=render_json(request.json_body, variables)
                                 if request.json_body is not None else None)
 
 
-def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str]):
+def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str], secret: str = ""):
     def trimmed(values: dict) -> dict:
         return {k: v for k, v in values.items() if k in keep}
 
@@ -126,7 +148,9 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str])
         async def check_login(form: dict) -> dict:
             name, password = form.get("user", "").strip(), form.get("password", "")
             try:
-                ok = _HASHER.verify(users.get(name, _DUMMY_HASH), password) and name in users
+                verified = await asyncio.get_running_loop().run_in_executor(
+                    _VERIFIERS, _HASHER.verify, users.get(name, _DUMMY_HASH), password)
+                ok = verified and name in users
             except (VerificationError, InvalidHashError):
                 ok = False
             if not ok:
@@ -138,10 +162,13 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str])
     if proxy.login.form_kind == "upstream":
         async def check_login(form: dict) -> dict:
             values = form_values(proxy, form)
-            headers = [(k.decode(), v.decode()) for k, v in headers_for(proxy, values)]
+            try:
+                headers = [(k, _header(v.decode("latin-1"))) for k, v in headers_for(proxy, values)]
+            except UnicodeEncodeError:
+                raise LoginRejected("This login holds characters that cannot be sent.") from None
             try:
                 r = await client.post(proxy.upstream, json=INITIALIZE, headers=[
-                    ("accept", "application/json, text/event-stream"), *headers])
+                    (b"accept", b"application/json, text/event-stream"), *headers])
             except httpx.HTTPError as e:
                 log.warning("login check: the upstream is unreachable: %s", type(e).__name__)
                 raise LoginRejected("The service is unreachable, try again later.") from None
@@ -188,7 +215,8 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str])
                 if not isinstance(value, (str, int)) or value == "":
                     raise LoginRejected(f"The login answer holds no {path!r}.")
                 variables[name] = str(value)
-        return trimmed(variables)
+        return {**trimmed(variables), **_account(secret, [values.get(f.name, "") for f in proxy.fields
+                                                  if f.name in exchange.fields and f.type != "password"])}
 
     async def check_login(form: dict, who: LoginClient | None = None) -> dict:
         values = form_values(proxy, form)
@@ -208,7 +236,7 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str])
     return check_login
 
 
-def _identity_check(proxy: ServiceConfig, client: httpx.AsyncClient):
+def _identity_check(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = ""):
     oidc = proxy.login.oidc
     allowed_users, allowed_groups = set(oidc.allowed_users), set(oidc.allowed_groups)
 
@@ -243,15 +271,15 @@ def _identity_check(proxy: ServiceConfig, client: httpx.AsyncClient):
             raise LoginRejected(f"The answer holds no {credential.token!r}.") from None
         if not isinstance(token, str) or not token:
             raise LoginRejected(f"The answer holds no {credential.token!r}.")
-        return {"user": name, credential.variable: token}
+        return {"user": name, credential.variable: token, **_account(key, [name])}
     return check_login
 
 
-def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient) -> LoginHooks:
+def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = "") -> LoginHooks:
     keep = grant_variables(proxy)
-    check_identity = _identity_check(proxy, client) if proxy.login.oidc else None
+    check_identity = _identity_check(proxy, client, key) if proxy.login.oidc else None
     # Without a form the provider is the only way in, and check_login is its check.
-    check_login = _form_check(proxy, client, keep) if proxy.login.form_kind else check_identity
+    check_login = _form_check(proxy, client, keep, key) if proxy.login.form_kind else check_identity
 
     on_revoke = None
     if proxy.revoke:
@@ -278,7 +306,7 @@ def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient) -> LoginHooks:
 def build_provider(config: Config, client: httpx.AsyncClient, store_dir: Path, **overrides) -> LoginOAuthProvider:
     """The sign-in for this config: its form, its provider, or both."""
     service = config.service
-    hooks = build_hooks(service, client)
+    hooks = build_hooks(service, client, config.oauth_secret)
     args = dict(base_url=config.base_url,
                 store=build_store(store_dir, secret=config.oauth_secret, salt=STORE_SALT),
                 service_name=service.service_name,

@@ -14,6 +14,8 @@ from pathlib import Path
 import httpx2
 import yaml
 
+from sesamcp.tools.urls import host_of, yaml_where
+
 
 class SpecError(RuntimeError):
     pass
@@ -49,7 +51,7 @@ def parse_spec(text: str, origin: str) -> dict:
         try:
             spec = _string_keys(yaml.safe_load(text))
         except yaml.YAMLError as e:
-            raise SpecError(f"OpenAPI spec from {origin} is neither JSON nor YAML: {e}") from e
+            raise SpecError(f"OpenAPI spec from {origin} is neither JSON nor YAML{yaml_where(e)}.") from None
     if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
         raise SpecError(f"OpenAPI spec from {origin} is not a valid OpenAPI document.")
     return spec
@@ -72,13 +74,13 @@ def fetch(url: str, wait: float, *, transport=None, headers=(), sleep: Callable[
                 response = client.get(url)
                 if response.status_code < 500:
                     if response.is_error and not refusal_ok:
-                        raise SpecError(f"{url} answered HTTP {response.status_code}.")
+                        raise SpecError(f"{host_of(url)} answered HTTP {response.status_code}.")
                     return response
                 problem = f"HTTP {response.status_code}"
-            except httpx2.HTTPError as e:
-                problem = str(e) or e.__class__.__name__
+            except (httpx2.HTTPError, httpx2.InvalidURL, ValueError) as e:
+                problem = type(e).__name__  # its text may quote the URL
             if time.monotonic() >= deadline:
-                raise SpecError(f"{url} not reachable after {wait:g}s ({problem}).")
+                raise SpecError(f"{host_of(url)} not reachable after {wait:g}s ({problem}).")
             sleep(2)
 
 
@@ -86,12 +88,12 @@ def _release_url(source: SpecSource, get) -> str:
     if source.version_header:
         version = get(source.version_url, source.wait, refusal_ok=True).headers.get(source.version_header)
         if not version:
-            raise SpecError(f"{source.version_url} sent no {source.version_header} header.")
+            raise SpecError(f"{host_of(source.version_url)} sent no {source.version_header} header.")
         return source.template.format(version=version.removeprefix("v"))
     try:
         version = get(source.version_url, source.wait).json()[source.version_field]
     except (ValueError, KeyError, TypeError) as e:
-        raise SpecError(f"{source.version_url} did not name a {source.version_field!r}.") from e
+        raise SpecError(f"{host_of(source.version_url)} did not name a {source.version_field!r}.") from None
     return source.template.format(version=str(version).removeprefix("v"))
 
 
@@ -104,7 +106,7 @@ def resolve_spec(source: SpecSource, *, transport=None, sleep: Callable[[float],
     if source.url or (source.version_url and source.template):
         try:
             url = source.url or _release_url(source, get)
-            return parse_spec(get(url, source.wait if source.url else 0).text, url), url
+            return parse_spec(get(url, source.wait if source.url else 0).text, host_of(url)), host_of(url)
         except SpecError as e:
             if not source.bundled:
                 raise

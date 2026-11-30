@@ -5,7 +5,7 @@ import { createMcpHandler, Server, type CallToolResult, type Tool } from "@model
 import { has, headersFor, type Vars } from "./credentials.js";
 import { refuse, result, ToolError, type App } from "./answer.js";
 import type { Env, Service } from "./config.js";
-import type { Grant, Log } from "./login.js";
+import { ACCOUNT, type Grant, type Log } from "./login.js";
 import { namer, operation, type Operation } from "./operation.js";
 import { build, takesMore, type Args, type Outgoing } from "./request.js";
 import { checkNames, patched, resolveSpec, resolveToolsets, selected, specValues, type Node, type Spec } from "./spec.js";
@@ -26,16 +26,21 @@ export type Signed = { person: string; clientId: string };
 
 type Generated = { op: Operation; tool: Tool; upload?: Upload };
 
+// The config names operations as the spec does; the tool's name is made from that.
+const lists = (names: string[], op: Operation): boolean => names.includes(op.name) || (op.id !== undefined && names.includes(op.id));
+const named = (texts: Record<string, string>, op: Operation): string | undefined =>
+  op.id !== undefined && has(texts, op.id) ? texts[op.id] : has(texts, op.name) ? texts[op.name] : undefined;
+
 /** The endpoint, then a guide where there is one, else the spec's text; a DELETE says it is final. */
 function description(op: Operation, s: Service): string {
   const o = s.openapi!;
   const parts = [`${op.method} ${op.path}`];
-  if (has(o.guides, op.name)) parts.push(o.guides[op.name]!.trim());
+  if (named(o.guides, op)) parts.push(named(o.guides, op)!.trim());
   else {
     if (op.text.trim()) parts.push(op.text.trim());
     if (Object.values(op.places).some((p) => p.in !== "body" && p.name === "cursor")) parts.push(CURSOR_NOTE);
   }
-  if (op.method === "DELETE" && !o.not_destructive.includes(op.name) && !/cannot be undone/i.test(parts.at(-1)!)) parts.push(DELETE_NOTE);
+  if (op.method === "DELETE" && !lists(o.not_destructive, op) && !/cannot be undone/i.test(parts.at(-1)!)) parts.push(DELETE_NOTE);
   return parts.join("\n\n");
 }
 
@@ -43,15 +48,16 @@ function description(op: Operation, s: Service): string {
  * GET reads. DELETE is destructive and idempotent, and so is PUT (it replaces). PATCH is an idempotent edit. POST creates. The config's
  * sets name the operations the method gets wrong, and the ones that reach beyond the app.
  */
-function annotations({ method, name }: Operation, s: Service): Tool["annotations"] {
+function annotations(op: Operation, s: Service): Tool["annotations"] {
   const o = s.openapi!;
-  const reads = method === "GET" || o.read_only.includes(name);
-  const replaces = ["DELETE", "PUT"].includes(method) && !o.not_destructive.includes(name);
+  const { method } = op;
+  const reads = method === "GET" || lists(o.read_only, op);
+  const replaces = ["DELETE", "PUT"].includes(method) && !lists(o.not_destructive, op);
   return {
     readOnlyHint: reads,
-    destructiveHint: !reads && (o.destructive.includes(name) || replaces),
+    destructiveHint: !reads && (lists(o.destructive, op) || replaces),
     idempotentHint: reads || ["DELETE", "PUT", "PATCH"].includes(method),
-    openWorldHint: o.open_world.includes(name),
+    openWorldHint: lists(o.open_world, op),
   };
 }
 
@@ -60,6 +66,7 @@ function generate(spec: Spec, s: Service, env: Env, log: Log, withId: boolean): 
   const name = namer();
   return selected(spec, o, resolveToolsets(o.toolsets, env.MCP_TOOLSETS)).map(({ path, method, op: node, item }) => {
     let op = operation(spec, name(method, path, node), method, path, node, item);
+    if (typeof node.operationId === "string") op.id = node.operationId;
     const form = formOf(op);
     const asUpload = form && uploadTool(op, form, o.fetch_hosts.length > 0, withId);
     if (Array.isArray(asUpload)) log(`${op.name} has its own ${asUpload.join(", ")}: it does not become an upload tool`);
@@ -96,6 +103,10 @@ const CREATE = {
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
 } satisfies Tool;
+
+/** Each login is a person of its own here; what it stands for at the app says whose room its files take. */
+const ownerOf = (who: Signed, grant: Grant): string =>
+  uploadOwner(who, grant[ACCOUNT] ?? JSON.stringify(Object.entries(grant).sort(([a], [b]) => (a < b ? -1 : 1))));
 
 const failed = (text: string): CallToolResult => ({ content: [{ type: "text", text }], isError: true });
 
@@ -136,7 +147,7 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
     if (id !== undefined && id !== null) {
       if (args.content_base64 != null || args.url != null) throw new ToolError("Give upload_id without content_base64 or url.");
       if (!who) throw new ToolError(KEY_ONLY);
-      const taken = await files.take(uploadOwner(who), [String(id)]);
+      const taken = await files.take(ownerOf(who, grant), [String(id)]);
       if ("error" in taken) throw new ToolError(taken.error);
       let answer: CallToolResult | undefined;
       try {
@@ -188,13 +199,13 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
 
   const info = { name: o.name ?? `${s.service_name} MCP`, version, ...(s.icons.length ? { icons: icons(s) } : {}) };
   const options = { capabilities: { tools: {} }, ...(s.instructions ? { instructions: s.instructions } : {}) };
-  const create = async (args: Args, who: Signed | null): Promise<CallToolResult> => {
+  const create = async (args: Args, who: Signed | null, grant: Grant): Promise<CallToolResult> => {
     const unknown = Object.keys(args).find((k) => !(k in CREATE.inputSchema.properties));
     if (unknown !== undefined) return failed(`${CREATE.name} takes no ${unknown}.`);
     if (!who) return failed(KEY_ONLY);
     const { filename, size } = args;
     if (typeof filename !== "string" || !(size === undefined || size === null || typeof size === "number")) return failed("filename is a text, size a number.");
-    const made = await files.create(uploadOwner(who), { filename, ...(typeof size === "number" ? { size } : {}) });
+    const made = await files.create(ownerOf(who, grant), { filename, ...(typeof size === "number" ? { size } : {}) });
     if ("error" in made) return failed(made.error);
     const result = { ...made, guidance: uploadGuidance(made) };
     return { structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }] };
@@ -203,7 +214,7 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
     const mcp = new Server(info, options);
     mcp.setRequestHandler("tools/list", () => ({ tools: [...(urls ? [CREATE] : []), ...[...tools.values()].map((t) => t.tool)] }));
     mcp.setRequestHandler("tools/call", async ({ params }) => {
-      if (urls && params.name === CREATE.name) return create(params.arguments ?? {}, who);
+      if (urls && params.name === CREATE.name) return create(params.arguments ?? {}, who, grant);
       const found = tools.get(params.name);
       if (!found) return failed(`Unknown tool: '${params.name}'`);
       try {
@@ -238,11 +249,10 @@ function withoutSent(spec: Spec, names: Set<string>): Spec {
 
 /** A stand-in that reports a startup failure over a live connection instead of dying opaquely. */
 export function errorServer(name: string, error: Error): (req: Request) => Promise<Response> {
+  // Whoever reaches the server may read this: the reason, without credentials and without the stack.
   const summary = error.message.trim() || error.name;
-  const instructions =
-    `This ${name} server FAILED TO START and exposes none of its tools.\n\nReason: ${summary}\n\n` +
-    "Fix the configuration and restart. Call the `startup_error` tool for the full error.";
-  const text = `The ${name} server failed to start, so none of its tools are available.\n\n--- Full error ---\n${error.stack ?? summary}`;
+  const instructions = `This ${name} server FAILED TO START and exposes none of its tools.\n\nReason: ${summary}\n\n` + "Fix the configuration and restart.";
+  const text = `The ${name} server failed to start, so none of its tools are available.\n\nReason: ${summary}`;
   const tool = { name: "startup_error", description: "Explain why this server failed to start.", inputSchema: { type: "object" as const, properties: {} } };
   const handler = createMcpHandler(
     () => {

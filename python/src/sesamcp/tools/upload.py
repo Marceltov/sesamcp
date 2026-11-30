@@ -27,9 +27,10 @@ from mcp.types import TextContent, ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from sesamcp.tools.body import refuse_empty_path
 from sesamcp.signin.provider import STATIC_CLIENT_ID
 from sesamcp.uploads import CREATE_UPLOAD, FILENAME, SIZE, UploadError, Uploads, guidance, owner_of, plain_name
-from sesamcp.tools.files import _FileTool, filename_of
+from sesamcp.tools.files import OverLimit, _FileTool, _in_route, filename_of
 
 log = logging.getLogger("sesamcp")
 
@@ -96,6 +97,7 @@ class _UploadDirector:
                                                              or v["openapi_name"] in form.constants))}
 
     def build(self, route, arguments, base_url="http://localhost"):
+        refuse_empty_path(route, arguments)
         elsewhere = {k: v for k, v in arguments.items() if self.places[k]["location"] != "body"}
         request = self.inner.build(route, elsewhere, base_url)
         parts = [(self.form.field, file) for file in _files.get()]
@@ -119,6 +121,16 @@ async def resolve(host: str) -> list[str]:
     return list(dict.fromkeys(info[4][0] for info in found))
 
 
+# The same as in typescript/src/service/download.ts.
+PRIVATE = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")]
+# This machine, link-local (a cloud's metadata), multicast, IPv6 that wraps an IPv4 address, and everything else that isn't the
+# public internet.
+NEVER = [ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15",
+    "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4", "::/96", "::ffff:0:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64",
+    "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20", "fe80::/10", "fec0::/10", "ff00::/8")]
+
+
 class Fetcher:
     """Downloads from the hosts the operator listed, and from nowhere else."""
 
@@ -130,9 +142,9 @@ class Fetcher:
     def _allowed(self, address: str) -> bool:
         ip = ipaddress.ip_address(address)
         ip = getattr(ip, "ipv4_mapped", None) or ip
-        if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        if getattr(ip, "scope_id", None) or any(ip in n for n in NEVER if n.version == ip.version):
             return False
-        return ip.is_global or (self.private and ip.is_private)
+        return self.private or not any(ip in n for n in PRIVATE if n.version == ip.version)
 
     async def get(self, url: str) -> File:
         try:
@@ -174,7 +186,10 @@ def _owner() -> str:
     access = get_access_token()
     if access is None or access.client_id == STATIC_CLIENT_ID:
         raise ToolError(KEY_ONLY)
-    return owner_of(json.dumps(access.claims.get("grant"), sort_keys=True), access.client_id)
+    grant = access.claims.get("grant") or {}
+    same = {k: v for k, v in grant.items() if k not in ("connection", "client_name", "linked")}  # over all clients
+    of = same.get("@account") or json.dumps(same, sort_keys=True)  # login.ACCOUNT
+    return owner_of(json.dumps(grant, sort_keys=True), access.client_id, of=of)
 
 
 def add_create_upload(mcp, uploads: Uploads) -> None:
@@ -340,16 +355,19 @@ def register_upload_route(mcp, tools: dict[str, OpenAPITool], auth, client, limi
         bad = [k for k in fields if director.places.get(k, {}).get("location") != "body"]
         if bad:
             return refuse(400, f"unknown form fields {bad}")
-        token = _files.set(files)
+        token, route = _files.set(files), _in_route.set(True)
         try:
             built = director.build(tool._route, {**arguments, **fields}, str(client.base_url))
             answer = await client.send(client.build_request(
                 built.method, str(built.url), headers=list(built.headers.raw), content=built.read()))
+        except OverLimit as e:
+            return refuse(502, str(e))
         except ToolError as e:  # the app's 401/403, explained (tools.refusal)
             return refuse(403, str(e))
         except httpx2.HTTPError as e:
             return refuse(502, f"the app is unreachable: {type(e).__name__}")
         finally:
+            _in_route.reset(route)
             _files.reset(token)
         return Response(answer.content, answer.status_code,
                         media_type=answer.headers.get("content-type", "text/plain"),

@@ -54,7 +54,7 @@ class TokenCaptureMiddleware:
         if scope["type"] != "http" or scope.get("path") in self.open_paths:
             await self.app(scope, receive, send)
             return
-        authorization = dict(scope.get("headers") or []).get(b"authorization", b"").decode()
+        authorization = dict(scope.get("headers") or []).get(b"authorization", b"").decode("latin-1")
         if not authorization:
             await send({"type": "http.response.start", "status": 401,
                         "headers": [(b"content-type", b"application/json"), (b"www-authenticate", b"Bearer")]})
