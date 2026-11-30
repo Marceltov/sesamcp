@@ -1138,3 +1138,34 @@ def test_a_start_without_its_settings(target, backend, tmp_path, env, says):
     with pytest.raises(AssertionError, match=says):
         with running(target, proxy(backend.url), backend, tmp_path, **env):
             pass
+
+
+def test_an_operation_with_an_upload_id_of_its_own_keeps_it(target, backend, tmp_path):
+    def form(**more):
+        properties = {"f": {"type": "string", "format": "binary"}, **more}
+        return {"post": {"responses": {}, "requestBody": {"content": {"multipart/form-data": {"schema": {"type": "object", "properties": properties}}}}}}
+
+    def op(name, **more):
+        return {"post": {**form(**more)["post"], "operationId": name}}
+    own = {"/own": op("own", upload_id={"type": "string"})}
+    for where, paths, offered in (("alone", own, False), ("beside", {**own, "/a": op("add")}, True),
+                                  ("theirs", {**own, "/c": {"post": {"operationId": "create_upload", "responses": {}}}}, False)):
+        (tmp_path / where).mkdir()
+        (tmp_path / where / "spec.json").write_text(json.dumps({"openapi": "3.0.3", "info": {"title": "t", "version": "1"}, "paths": paths}))
+        c = config(backend.url)
+        c["openapi"] = {"spec": {"file": "spec.json"}, "api_url": f"{backend.url}/api"}
+        with running(target, c, backend, tmp_path / where) as s:
+            token = s.connect(api_key="key-ada").access
+            tools = {t["name"]: t for t in body_of(s.rpc("tools/list", token=token))["result"]["tools"]}
+            assert {"filename", "content_base64", "upload_id"} <= set(tools["own"]["inputSchema"]["properties"])
+            assert tools["own"]["inputSchema"]["properties"]["upload_id"].get("description") is None
+            assert ("create_upload" in tools) == (offered or where == "theirs")
+            backend.requests.clear()
+            s.call(token, "own", filename="a", content_base64=b64(b"x"), upload_id="theirs-7")
+            assert sorted(parts(backend.to("/api/own")[0])) == sorted([("f", "a", b"x"), ("upload_id", None, b"theirs-7")])
+
+
+@pytest.mark.parametrize("given", [["x"], {"a": 1}, 5])
+def test_an_upload_id_is_a_text(pets, ada, given):
+    r = pets.call(ada, "addPhoto", petId="p1", upload_id=given)
+    assert r["isError"] and "no upload" in r["content"][0]["text"]

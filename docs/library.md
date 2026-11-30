@@ -122,7 +122,7 @@ In TypeScript `sesamcp/uploads` has `Uploads`, `createUploadTool`, `uploadOwner`
 ## TypeScript
 
 ```bash
-npm install sesamcp@0.2.1 better-call@1.4.5 \
+npm install sesamcp@0.3.0 better-call@1.4.5 \
   @better-auth/api-key@1.7.23 \
   @better-auth/cimd@1.7.23 \
   @better-auth/core@1.7.23 \

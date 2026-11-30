@@ -71,6 +71,9 @@ function generate(spec: Spec, s: Service, env: Env, log: Log, withId: boolean): 
   });
 }
 
+/** Whether an upload tool takes create_upload's upload_id: not when the operation has an upload_id of its own. */
+const takesId = ({ op, upload }: Pick<Generated, "op" | "upload">) => upload !== undefined && !has(op.places, "upload_id");
+
 const KEY_ONLY = "Uploads by URL need a sign-in. With the app's own key, send the file to POST /upload/<tool> with that key.";
 
 const icons = (s: Service) => s.icons.map((i) => ({ src: i.src, ...(i.mime_type ? { mimeType: i.mime_type } : {}), ...(i.sizes ? { sizes: i.sizes } : {}) }));
@@ -107,7 +110,7 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
   spec = withoutSent(spec, new Set([...Object.keys(s.upstream_headers), ...Object.keys(fixed), "authorization"].map((h) => h.toLowerCase())));
   let generated = generate(spec, s, env, log, true);
   // create_upload is this server's own, unless the app has an operation of that name; it is only there when something takes its upload_id.
-  let urls = generated.some((t) => t.upload);
+  let urls = generated.some(takesId);
   if (urls && generated.some((t) => t.op.name === CREATE.name)) {
     log(`${CREATE.name} is an operation of the app: uploads have no URL of their own`);
     generated = generate(spec, s, env, log, false);
@@ -128,7 +131,8 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
 
   const call = async ({ op, upload }: Generated, given: Args, grant: Grant, who: Signed | null): Promise<CallToolResult> => {
     const args = { ...given };
-    const id = upload && urls ? args.upload_id : undefined;
+    const byId = urls && takesId({ op, upload });
+    const id = byId ? args.upload_id : undefined;
     if (id !== undefined && id !== null) {
       if (args.content_base64 != null || args.url != null) throw new ToolError("Give upload_id without content_base64 or url.");
       if (!who) throw new ToolError(KEY_ONLY);
@@ -142,7 +146,7 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
         await taken.done(answer !== undefined && !answer.isError);
       }
     }
-    if (urls && upload) delete args.upload_id;
+    if (byId) delete args.upload_id;
     return run({ op, upload }, args, grant);
   };
 

@@ -37,7 +37,7 @@ from sesamcp.tools.files import MAX_FILE_BYTES, answer_files, file_hook
 from sesamcp.tools.refusal import refusal_hook
 from sesamcp.tools.select import select_operations
 from sesamcp.uploads import Uploads
-from sesamcp.tools.upload import MAX_UPLOAD_BYTES, Fetcher, add_create_upload, drop_upload_id, register_upload_route, take_files
+from sesamcp.tools.upload import MAX_UPLOAD_BYTES, Fetcher, add_create_upload, drop_upload_id, register_upload_route, take_files, takes_upload_id
 
 log = logging.getLogger("sesamcp")
 
@@ -94,7 +94,7 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
         # The client's headers carry the MCP login, never meant for the app.
         forward_client_headers=False,
         mcp_component_fn=component)
-    if uploads and by_url:
+    if by_url and any(map(takes_upload_id, uploads.values())):
         if any(isinstance(t, OpenAPITool) and t.name == "create_upload" for t in generated):
             log.warning("create_upload is an operation of the app: uploads have no URL of their own")
             for tool in uploads.values():

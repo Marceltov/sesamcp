@@ -130,9 +130,9 @@ export class Uploads {
     }
     this.bytes -= u.size;
     u.size = 0;
+    await rm(this.path(u), { force: true }); // before it takes another, which would be the one removed
     u.state = "waiting";
     if (u.expires <= this.now()) await this.drop(u);
-    else await rm(this.path(u), { force: true });
     return refused;
   }
 

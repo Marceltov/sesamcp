@@ -38,10 +38,10 @@ Anyone with the volume *and* the secret could use what is stored: keep `MCP_OAUT
 
 A signed-in client has whatever the app gives that credential. The app's own port must not be reachable from where Sesamcp is published. Connect only clients you trust, and remove the ones you no longer use.
 
-## Reporting
-
-Report a vulnerability privately through GitHub's *Report a vulnerability* on the repository, not in an issue.
-
 ## Upload URLs
 
 `create_upload` hands a URL to the model, so treat it as seen. It is 32 random bytes, stored only as a hash, works for 15 minutes, takes one file and can read nothing. The file is usable only by the person and client that made the upload. Number per person, size and total on disk are limited. A reverse proxy's access log holds the URL; by then it has been used or has expired.
+
+## Reporting
+
+Report a vulnerability privately through GitHub's *Report a vulnerability* on the repository, not in an issue.

@@ -200,11 +200,11 @@ class Uploads:
     def take(self, owner: str, ids: Sequence[str]) -> Taken:
         """The owner's uploads, for use now: nobody else takes them until the `with` block ends."""
         self._sweep()
-        if len(set(ids)) != len(ids):
+        if len({str(i) for i in ids}) != len(ids):
             raise UploadError("the same upload_id is given twice")
         found = []
         for one in ids:
-            u = self._by_id.get(one)
+            u = self._by_id.get(one) if isinstance(one, str) else None
             if not u or u.owner != owner or u.expires <= self.now():
                 raise UploadError(f"no upload {one}: it was used, has expired, or was never made")
             if u.state in ("waiting", "receiving"):

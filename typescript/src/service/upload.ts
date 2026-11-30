@@ -45,13 +45,13 @@ const hiddenBy = (form: Form, name: string) => name === form.field || has(form.c
 export function uploadTool(op: Operation, form: Form, withUrl: boolean, withId: boolean): Operation | string[] {
   const hidden = (arg: string) => op.places[arg]?.in === "body" && hiddenBy(form, op.places[arg].name);
   const properties = Object.fromEntries(Object.entries(op.input.properties).filter(([k]) => !hidden(k)));
-  const taken = [...Object.keys(INPUTS), ...(withId ? ["upload_id"] : [])].filter((k) => has(properties, k));
+  const taken = Object.keys(INPUTS).filter((k) => has(properties, k));
   if (taken.length) return taken;
   const inputs = Object.fromEntries(Object.entries(INPUTS).filter(([k]) => k !== "url" || withUrl));
   const places = Object.fromEntries(Object.entries(op.places).filter(([k]) => !hidden(k)));
   const input = {
     ...op.input,
-    properties: { ...properties, ...inputs, ...(withId ? { upload_id: UPLOAD_ID } : {}) },
+    properties: { ...properties, ...inputs, ...(withId && !has(properties, "upload_id") ? { upload_id: UPLOAD_ID } : {}) },
     required: op.input.required.filter((r) => !hidden(r)),
   };
   return { ...op, places, input };

@@ -191,8 +191,14 @@ def add_create_upload(mcp, uploads: Uploads) -> None:
     uploads.register_route(mcp)
 
 
+def takes_upload_id(tool) -> bool:
+    return tool._director.uploads is not None
+
+
 def drop_upload_id(tool) -> None:
     """The app has a create_upload of its own: the tool takes no upload_id after all."""
+    if not takes_upload_id(tool):
+        return
     tool._director.uploads = None
     properties = {k: v for k, v in tool.parameters["properties"].items() if k != "upload_id"}
     tool.parameters = {**tool.parameters, "properties": properties}
@@ -263,11 +269,13 @@ def take_files(route, tool, *, limit: int, fetcher: Fetcher | None, uploads: Upl
     director = _ToolDirector(tool._director, route, form, limit, fetcher, uploads)
     hidden = set(route.parameter_map) - set(director.places)
     properties = {k: v for k, v in tool.parameters.get("properties", {}).items() if k not in hidden}
-    if taken := set(properties) & {*INPUTS, *(["upload_id"] if uploads else [])}:
+    if taken := set(properties) & set(INPUTS):
         log.warning("%s has its own %s: it does not become an upload tool", tool.name, ", ".join(sorted(taken)))
         return False
+    if "upload_id" in properties:  # the operation's own
+        director.uploads = None
     inputs = {k: v for k, v in INPUTS.items() if k != "url" or fetcher}
-    tool.parameters = {**tool.parameters, "properties": {**properties, **inputs, **({"upload_id": UPLOAD_ID} if uploads else {})},
+    tool.parameters = {**tool.parameters, "properties": {**properties, **inputs, **({"upload_id": UPLOAD_ID} if director.uploads else {})},
                        "required": [n for n in tool.parameters.get("required", []) if n not in hidden]}
     tool._director = director
     tool.__class__ = _UploadTool

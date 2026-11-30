@@ -70,6 +70,26 @@ describe("Uploads", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it("keeps a file that comes the moment another was refused", async () => {
+    let met = 0;
+    for (let i = 0; i < 200; i++) {
+      const u = await create(5);
+      const refused = put(u, "four");
+      let next = 409;
+      for (let n = 0; next === 409 && n < 1000; n++) {
+        await new Promise((go) => setImmediate(go));
+        next = (await put(u)).status;
+        if (n > 0 && next === 201) met++;
+      }
+      expect([(await refused).status, next]).toEqual([400, 201]);
+      const t = await take(u);
+      if ("error" in t) throw new Error(t.error);
+      expect(existsSync(t.files[0]!.path)).toBe(true);
+      await t.done(true);
+    }
+    expect(met).toBeGreaterThan(0); // else nothing came in between
+  });
+
   it("refuses a second file while one arrives", async () => {
     const u = await create();
     let end = () => {};
