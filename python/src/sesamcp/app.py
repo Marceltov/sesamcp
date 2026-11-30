@@ -31,7 +31,7 @@ from sesamcp.config import SpecHeader, Config, ConfigError
 from sesamcp.credentials import headers_for, pick
 from sesamcp.login import build_provider
 from sesamcp.proxy.forward import Forwarder
-from sesamcp.server import allowed_hosts, build_error_server, build_http_app, build_server, without_secrets
+from sesamcp.server import allowed_hosts, build_error_server, build_http_app, build_server
 from sesamcp.signin import BearerPrefixMiddleware, OriginMiddleware
 from sesamcp.tools.overlay import OverlayError, apply_overlay
 from sesamcp.tools.select import is_operation, resolve_toolsets, without_headers
@@ -156,7 +156,7 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
     source = SpecSource(**openapi.spec.model_dump())
 
     def failed(e: Exception):
-        print(f"sesamcp: {without_secrets(str(e))}", file=sys.stderr)
+        print(f"sesamcp: {e}", file=sys.stderr)
         return build_http_app(build_error_server(name, e), "token", **http_app_args)
 
     try:
@@ -169,7 +169,7 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
         spec = without_headers(spec, {*service.upstream_headers, *static_headers, "Authorization"})
     except Exception as e:  # noqa: BLE001 — every cause is shown by the error server
         return failed(e)
-    print(f"OpenAPI spec: {without_secrets(origin)}", file=sys.stderr)
+    print(f"OpenAPI spec: {origin}", file=sys.stderr)
     login_client = httpx.AsyncClient(timeout=30)
     provider = build_provider(config, login_client, store_dir, **provider_overrides)
     toolsets = resolve_toolsets(openapi.toolsets or (), (env or {}).get("MCP_TOOLSETS", ""))

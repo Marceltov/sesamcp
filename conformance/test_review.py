@@ -250,7 +250,9 @@ def test_a_guide_for_no_operation_is_refused(target, backend, tmp_path, name, fi
 
 
 URLS = ["http://localhost:1/hunter2/openapi.json", "http://localhost:1/a?k=hunter2", "http://u:hunter2@localhost:1/a",
-        "http://localhost:1/a#hunter2", "http://u:p@localhost:1/hunter2@x"]
+        "http://localhost:1/a#hunter2", "http://u:p@localhost:1/hunter2@x",
+        "http://u:x hunter2@localhost:1/a", "http://u:'hunter2@localhost:1/a", 'http://u:"hunter2@localhost:1/a', "http://localhost:1/a?k='hunter2'",
+        "http://localhost:1/x y/hunter2", "http:/u:hunter2@localhost:1/a", "//u:hunter2@localhost:1/a", "u:hunter2@localhost:1/a", "http://localhost:1/a\nhunter2"]
 
 
 @pytest.mark.parametrize("url", URLS)
@@ -260,4 +262,17 @@ def test_no_part_of_a_url_but_its_host_is_told(target, backend, tmp_path, url, f
     c["openapi"]["spec"] = {"url": url, "wait": 0, **({"bundled": "spec.json"} if fallback else {})}
     with running(target, c, backend, tmp_path) as s:
         said = (tmp_path / "server.log").read_text() + ("" if fallback else startup_error(s))
-    assert "hunter2" not in said and "http" in said
+    assert "hunter2" not in said and ("http://localhost:1" in said or "the configured URL" in said or fallback)
+
+
+@pytest.mark.parametrize("answer", [(404, "text/plain", b""), (200, "application/json", b"[]"), (200, "text/plain", b"a: [")])
+def test_nor_of_one_that_answers(target, backend, tmp_path, answer):
+    app = App()
+    app.answers["/hunter2/spec?k=hunter2"] = answer
+    c = bundled(backend, tmp_path)
+    for spec in ({"url": f"{app.url}/hunter2/spec?k=hunter2", "wait": 0},
+                 {"version_url": f"{app.url}/hunter2/spec?k=hunter2", "template": "http://localhost:1/{version}", "wait": 0}):
+        c["openapi"]["spec"] = spec
+        with running(target, c, backend, tmp_path) as s:
+            assert "hunter2" not in startup_error(s) + (tmp_path / "server.log").read_text()
+    app.server.shutdown()

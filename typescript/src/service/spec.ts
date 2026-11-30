@@ -7,7 +7,7 @@ import { parse as parseYaml } from "yaml";
 import { ConfigError, type OpenApi, type SpecSource } from "./config.js";
 import { has, isObject, pick } from "./credentials.js";
 import { slug } from "./operation.js";
-import { withoutSecrets } from "./urls.js";
+import { hostOf } from "./urls.js";
 import type { Log } from "./login.js";
 
 export type Node = Record<string, unknown>;
@@ -51,15 +51,15 @@ async function get(url: string, wait: number, refusalOk = false): Promise<Respon
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
       if (r.status < 500) {
-        if (!r.ok && !refusalOk) throw new SpecError(`${url} answered HTTP ${r.status}.`);
+        if (!r.ok && !refusalOk) throw new SpecError(`${hostOf(url)} answered HTTP ${r.status}.`);
         return r;
       }
       problem = `HTTP ${r.status}`;
     } catch (e) {
       if (e instanceof SpecError) throw e;
-      problem = ((e as Error).cause as NodeJS.ErrnoException | undefined)?.code ?? (e as Error).message;
+      problem = ((e as Error).cause as NodeJS.ErrnoException | undefined)?.code ?? (e as Error).name; // its text may quote the URL
     }
-    if (Date.now() >= until) throw new SpecError(`${url} not reachable after ${wait}s (${problem}).`);
+    if (Date.now() >= until) throw new SpecError(`${hostOf(url)} not reachable after ${wait}s (${problem}).`);
     await sleep(2000);
   }
 }
@@ -69,7 +69,8 @@ async function releaseUrl(s: SpecSource): Promise<string> {
   let version: unknown;
   if (s.version_header) version = r.headers.get(s.version_header);
   else version = pick(await r.json().catch(() => null), s.version_field);
-  if (!version) throw new SpecError(`${s.version_url} ${s.version_header ? `sent no ${s.version_header} header` : `did not name a '${s.version_field}'`}.`);
+  if (!version)
+    throw new SpecError(`${hostOf(s.version_url!)} ${s.version_header ? `sent no ${s.version_header} header` : `did not name a '${s.version_field}'`}.`);
   return s.template!.replaceAll("{version}", String(version).replace(/^v/, ""));
 }
 
@@ -79,12 +80,10 @@ export async function resolveSpec(s: SpecSource, log: Log): Promise<[Spec, strin
   if (s.url || s.version_url) {
     try {
       const url = s.url ?? (await releaseUrl(s));
-      return [parseSpec(await (await get(url, s.url ? s.wait : 0)).text(), url), url];
+      return [parseSpec(await (await get(url, s.url ? s.wait : 0)).text(), hostOf(url)), hostOf(url)];
     } catch (e) {
       if (!(e instanceof SpecError) || !s.bundled) throw e;
-      log(
-        `Could not download the OpenAPI spec: ${withoutSecrets(e.message)} Falling back to the bundled ${basename(s.bundled)}, which may not match the running version.`,
-      );
+      log(`Could not download the OpenAPI spec: ${e.message} Falling back to the bundled ${basename(s.bundled)}, which may not match the running version.`);
     }
   }
   return load(s.bundled!, `${basename(s.bundled!)} (bundled)`);

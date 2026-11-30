@@ -31,7 +31,7 @@ def test_parse_json_and_yaml():
 def test_url_source():
     spec, origin = resolve_spec(SpecSource(url="http://app/openapi.json"),
                                 transport=transport({"http://app/openapi.json": TEXT}))
-    assert spec["paths"] and origin == "http://app/openapi.json"
+    assert spec["paths"] and origin == "http://app"
 
 
 def test_file_source():
@@ -45,7 +45,7 @@ def test_version_template_source():
     spec, origin = resolve_spec(SpecSource(version_url="http://app/api/version", version_field="v",
                                            template="https://releases.example/v{version}/openapi.json"),
                                 transport=transport(routes))
-    assert origin == "https://releases.example/v1.2.3/openapi.json"
+    assert origin == "https://releases.example"
 
 
 def test_version_failure_falls_back_to_bundled(capsys):
@@ -81,7 +81,7 @@ def test_the_version_can_be_a_header_even_of_a_refusal(status):
               "https://releases.example/v1.2.3/o.json": TEXT}
     _, origin = resolve_spec(SpecSource(version_url="http://app/ping", version_header="X-App-Version",
                                         template="https://releases.example/v{version}/o.json"), transport=transport(routes))
-    assert origin == "https://releases.example/v1.2.3/o.json"
+    assert origin == "https://releases.example"
 
 
 def test_an_answer_without_the_version_header_says_so():

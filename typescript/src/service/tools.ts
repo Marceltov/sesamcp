@@ -8,7 +8,6 @@ import type { Env, Service } from "./config.js";
 import type { Grant, Log } from "./login.js";
 import { namer, operation, type Operation } from "./operation.js";
 import { build, takesMore, type Args, type Outgoing } from "./request.js";
-import { withoutSecrets } from "./urls.js";
 import { checkNames, patched, resolveSpec, resolveToolsets, selected, specValues, type Node, type Spec } from "./spec.js";
 import { buildUpload, fileOf, formOf, uploadRoute, uploadTool, type Upload, type UploadFile } from "./upload.js";
 import { CREATE_UPLOAD, plainName, uploadGuidance, uploadOwner, type Taken, type Uploads } from "../uploads/index.js";
@@ -128,7 +127,7 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
     urls = false;
   }
   const tools = new Map(generated.map((t) => [t.op.name, t]));
-  log(`OpenAPI spec: ${withoutSecrets(origin)}, ${tools.size} tools`);
+  log(`OpenAPI spec: ${origin}, ${tools.size} tools`);
 
   const base = o.api_url.replace(/\/+$/, "");
   const app: App = { service: s.service_name, prefix: new URL(base).pathname.replace(/\/+$/, ""), hint: s.permission_hint, limit: o.max_file_bytes };
@@ -250,7 +249,7 @@ function withoutSent(spec: Spec, names: Set<string>): Spec {
 /** A stand-in that reports a startup failure over a live connection instead of dying opaquely. */
 export function errorServer(name: string, error: Error): (req: Request) => Promise<Response> {
   // Whoever reaches the server may read this: the reason, without credentials and without the stack.
-  const summary = withoutSecrets(error.message.trim()) || error.name;
+  const summary = error.message.trim() || error.name;
   const instructions = `This ${name} server FAILED TO START and exposes none of its tools.\n\nReason: ${summary}\n\n` + "Fix the configuration and restart.";
   const text = `The ${name} server failed to start, so none of its tools are available.\n\nReason: ${summary}`;
   const tool = { name: "startup_error", description: "Explain why this server failed to start.", inputSchema: { type: "object" as const, properties: {} } };

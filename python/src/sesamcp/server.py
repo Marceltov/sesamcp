@@ -35,11 +35,15 @@ from sesamcp.tools.describe import describer
 from sesamcp.tools.files import MAX_FILE_BYTES, answer_files, file_hook
 from sesamcp.tools.refusal import refusal_hook
 from sesamcp.tools.select import select_operations
-from sesamcp.tools.urls import without_secrets
 from sesamcp.uploads import Uploads
 from sesamcp.tools.upload import MAX_UPLOAD_BYTES, Fetcher, add_create_upload, drop_upload_id, register_upload_route, take_files, takes_upload_id
 
 log = logging.getLogger("sesamcp")
+
+# The HTTP clients log the URL of every request, and a query can hold a credential or what a person looked for.
+for _client in ("httpx", "httpx2"):
+    if logging.getLogger(_client).level == logging.NOTSET:
+        logging.getLogger(_client).setLevel(logging.WARNING)
 
 AUTH_MODES = ("token", "oauth", "both")
 HEALTH_PATH = "/health"
@@ -123,7 +127,7 @@ def register_routes(mcp: FastMCP, favicon: str | None = None) -> None:
 def build_error_server(name: str, error: BaseException) -> FastMCP:
     """A stand-in that reports a startup failure over a live connection instead of dying opaquely."""
     # Whoever reaches the server may read this: the reason, without credentials and without the stack.
-    summary = without_secrets(str(error).strip()) or error.__class__.__name__
+    summary = str(error).strip() or error.__class__.__name__
     mcp = FastMCP(name=f"{name} (startup failed)",
                   instructions=(f"This {name} server FAILED TO START and exposes none of its tools.\n\n"
                                 f"Reason: {summary}\n\nFix the configuration and restart."))

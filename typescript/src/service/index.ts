@@ -9,7 +9,6 @@ import { readUpTo } from "./answer.js";
 import { allowedHosts, type Config, type Env } from "./config.js";
 import { headersFor } from "./credentials.js";
 import { loginHooks, type Log } from "./login.js";
-import { withoutSecrets } from "./urls.js";
 import { peers } from "./limit.js";
 import { OAuth } from "./oauth.js";
 import { Forwarder } from "./proxy.js";
@@ -39,7 +38,7 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
       files = new Uploads({ dir: join(dir, "uploads"), url: (token) => `${base}/uploads/${token}`, maxBytes: s.openapi.max_upload_bytes });
       tools = await openTools(s, env, log, files);
     } catch (e) {
-      log(`sesamcp: ${withoutSecrets((e as Error).message)}`);
+      log(`sesamcp: ${(e as Error).message}`);
       return broken(errorServer(s.openapi.name ?? `${s.service_name} MCP`, e as Error));
     }
   }
