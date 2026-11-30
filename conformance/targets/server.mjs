@@ -1,5 +1,5 @@
 // The example server of the TypeScript library, as the conformance suite wants it (README.md). Build the library first: npm run build.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -23,12 +23,27 @@ import {
   revokeApiToken,
 } from "../../typescript/dist/tokens/index.js";
 
+import {
+  createUploadTool,
+  uploadOwner,
+  Uploads,
+} from "../../typescript/dist/uploads/index.js";
+
 const z = createRequire(
   new URL("../../typescript/package.json", import.meta.url),
 )("zod");
 const base = process.env.PUBLIC_URL;
 const data = process.env.DATA_DIR;
 const log = (line) => console.log(line);
+
+const uploads = new Uploads({
+  dir: join(data, "uploads"),
+  url: (token) => `${base}/uploads/${token}`,
+  maxBytes: 1000,
+  maxTotalBytes: 2500,
+  perOwner: 4,
+  ttlSeconds: Number(process.env.UPLOAD_TTL ?? 900),
+});
 
 const signIn = {
   prefix: "CONFORMANCE",
@@ -62,6 +77,27 @@ const token = {
 };
 const outcome = (r) => (r.ok ? { guidance: [] } : refuse(r.error));
 const tools = [
+  createUploadTool(uploads),
+  defineTool({
+    name: "read_files",
+    description: "Reads uploads; `keep` leaves them.",
+    input: z.object({
+      upload_ids: z.array(z.string()),
+      keep: z.boolean().default(false),
+    }),
+    output: z.object({ files: z.array(z.record(z.string(), z.unknown())) }),
+    handle: async ({ upload_ids, keep }, who) => {
+      const taken = await uploads.take(uploadOwner(who), upload_ids);
+      if ("error" in taken) return refuse(taken.error);
+      const files = taken.files.map((f) => ({
+        filename: f.filename,
+        size: f.size,
+        text: readFileSync(f.path, "utf8"),
+      }));
+      await taken.done(!keep);
+      return { files, guidance: [] };
+    },
+  }),
   defineTool({
     name: "whoami",
     description: "Who this call acts for.",
@@ -170,6 +206,8 @@ const mcp = {
 async function route(req) {
   const path = new URL(req.url).pathname;
   if (path === "/health") return new Response("ok");
+  if (path.startsWith("/uploads/"))
+    return uploads.receive(req, path.slice("/uploads/".length));
   if (path === "/mcp")
     return req.method === "POST"
       ? mcpRoute(req, mcp)

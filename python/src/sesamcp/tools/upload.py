@@ -20,10 +20,15 @@ from urllib.parse import unquote, urlsplit
 
 import httpx2
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.providers.openapi import OpenAPITool
+from fastmcp.tools import Tool, ToolResult
+from mcp.types import TextContent, ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from sesamcp.signin.provider import STATIC_CLIENT_ID
+from sesamcp.uploads import CREATE_UPLOAD, FILENAME, SIZE, UploadError, Uploads, guidance, owner_of, plain_name
 from sesamcp.tools.files import _FileTool, filename_of
 
 log = logging.getLogger("sesamcp")
@@ -33,6 +38,9 @@ INPUTS = {
     "filename": {"type": "string", "description": "The file's name, with its extension."},
     "content_base64": {"type": "string", "description": "The file's content, base64-encoded."},
     "url": {"type": "string", "description": "Where this server downloads the file from instead (https)."}}
+
+UPLOAD_ID = {"type": "string", "description": "The upload_id from create_upload, once its file was sent: instead of content_base64 or url."}
+KEY_ONLY = "Uploads by URL need a sign-in. With the app's own key, send the file to POST /upload/<tool> with that key."
 
 File = tuple[str, bytes]
 _files: ContextVar[list[File]] = ContextVar("sesamcp_files", default=[])
@@ -161,12 +169,67 @@ class Fetcher:
 
 # -- the tool ------------------------------------------------------------------------------------
 
+def _owner() -> str:
+    """Whose uploads these are. Only a sign-in's: an app's own key is checked by the app alone, and anyone can send one that isn't."""
+    access = get_access_token()
+    if access is None or access.client_id == STATIC_CLIENT_ID:
+        raise ToolError(KEY_ONLY)
+    return owner_of(json.dumps(access.claims.get("grant"), sort_keys=True), access.client_id)
+
+
+def add_create_upload(mcp, uploads: Uploads) -> None:
+    async def create_upload(filename: FILENAME, size: SIZE = None) -> ToolResult:
+        try:
+            made = uploads.create(_owner(), filename, size)
+        except UploadError as e:
+            raise ToolError(str(e)) from None
+        result = {**made, "guidance": guidance(made)}
+        return ToolResult(content=[TextContent(type="text", text=json.dumps(result))], structured_content=result)
+
+    mcp.add_tool(Tool.from_function(create_upload, description=CREATE_UPLOAD, output_schema=None, annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)))
+    uploads.register_route(mcp)
+
+
+def takes_upload_id(tool) -> bool:
+    return tool._director.uploads is not None
+
+
+def drop_upload_id(tool) -> None:
+    """The app has a create_upload of its own: the tool takes no upload_id after all."""
+    if not takes_upload_id(tool):
+        return
+    tool._director.uploads = None
+    properties = {k: v for k, v in tool.parameters["properties"].items() if k != "upload_id"}
+    tool.parameters = {**tool.parameters, "properties": properties}
+
+
 class _UploadTool(_FileTool):
     async def run(self, arguments):
         arguments = dict(arguments)
         name, content, url = (arguments.pop(k, None) for k in INPUTS)
+        uploads: Uploads | None = getattr(self._director, "uploads", None)
+        upload_id = arguments.pop("upload_id", None) if uploads else None
         if unknown := self._director.unknown(arguments):
             raise ToolError(f"This upload takes no {', '.join(unknown)}.")
+        if upload_id is not None:
+            if content is not None or url is not None:
+                raise ToolError("Give upload_id without content_base64 or url.")
+            try:
+                taken = uploads.take(_owner(), [upload_id])
+            except UploadError as e:
+                raise ToolError(str(e)) from None
+            with taken:
+                [sent] = taken.files
+                data = await asyncio.to_thread(sent.path.read_bytes)
+                token = _files.set([(plain_name(name or "") or sent.filename, data)])
+                try:
+                    result = await super().run(arguments)
+                finally:
+                    _files.reset(token)
+                if not result.is_error:
+                    taken.used()
+                return result
         token = _files.set([await self._director.file(name, content, url)])
         try:
             return await super().run(arguments)
@@ -175,9 +238,9 @@ class _UploadTool(_FileTool):
 
 
 class _ToolDirector(_UploadDirector):
-    def __init__(self, inner, route, form, limit: int, fetcher: Fetcher | None):
+    def __init__(self, inner, route, form, limit: int, fetcher: Fetcher | None, uploads: Uploads | None):
         super().__init__(inner, route, form)
-        self.limit, self.fetcher = limit, fetcher
+        self.limit, self.fetcher, self.uploads = limit, fetcher, uploads
 
     async def file(self, name, content, url) -> File:
         if (url is None) == (content is None) or (url is not None and not self.fetcher):
@@ -198,19 +261,21 @@ class _ToolDirector(_UploadDirector):
         return name, data
 
 
-def take_files(route, tool, *, limit: int, fetcher: Fetcher | None) -> bool:
+def take_files(route, tool, *, limit: int, fetcher: Fetcher | None, uploads: Uploads | None = None) -> bool:
     """Turn a generated tool for a multipart operation into one that takes a file. False when it isn't one."""
     form = form_of(route) if isinstance(tool, OpenAPITool) else None
     if not form:
         return False
-    director = _ToolDirector(tool._director, route, form, limit, fetcher)
+    director = _ToolDirector(tool._director, route, form, limit, fetcher, uploads)
     hidden = set(route.parameter_map) - set(director.places)
     properties = {k: v for k, v in tool.parameters.get("properties", {}).items() if k not in hidden}
     if taken := set(properties) & set(INPUTS):
         log.warning("%s has its own %s: it does not become an upload tool", tool.name, ", ".join(sorted(taken)))
         return False
+    if "upload_id" in properties:  # the operation's own
+        director.uploads = None
     inputs = {k: v for k, v in INPUTS.items() if k != "url" or fetcher}
-    tool.parameters = {**tool.parameters, "properties": {**properties, **inputs},
+    tool.parameters = {**tool.parameters, "properties": {**properties, **inputs, **({"upload_id": UPLOAD_ID} if director.uploads else {})},
                        "required": [n for n in tool.parameters.get("required", []) if n not in hidden]}
     tool._director = director
     tool.__class__ = _UploadTool

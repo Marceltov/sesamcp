@@ -168,6 +168,12 @@ export class OAuth {
     }
   }
 
+  /** Who a request with one of our access tokens is; null for any other credential. Asked after `grantOf` let it through. */
+  async signedIn(authorization: string | null): Promise<{ person: string; clientId: string } | null> {
+    const c = await this.claims(authorization?.trim().replace(/^\S+\s+/, "") ?? "");
+    return c && { person: c.person, clientId: c.client };
+  }
+
   /**
    * The grant a request's Authorization header stands for: one of our access tokens, or (`static_tokens`) the app's own key, raw or as a
    * Bearer token. A token that says it is ours is never taken for the app's, valid or not.

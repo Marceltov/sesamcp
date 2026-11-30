@@ -1,6 +1,6 @@
 {
   "name": "sesamcp",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Per-person sign-in for MCP servers: Better Auth as the OAuth server, API tokens, the MCP endpoint and tools with guidance, for any fetch-style server.",
   "license": "AGPL-3.0-only",
   "author": "Marcel Bruckner",
@@ -17,6 +17,10 @@
     "./mcp": {
       "types": "./dist/mcp/index.d.ts",
       "default": "./dist/mcp/index.js"
+    },
+    "./uploads": {
+      "types": "./dist/uploads/index.d.ts",
+      "default": "./dist/uploads/index.js"
     },
     "./testing": {
       "types": "./dist/testing/index.d.ts",

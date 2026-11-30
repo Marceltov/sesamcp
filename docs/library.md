@@ -89,6 +89,32 @@ The first parameter is the caller and no tool parameter. Every result carries `g
 
 With `access`, each client a person connected is a connection that can be listed and revoked, and a person can make API tokens for the app's REST API (`access.create_api_token`, `access.rest_caller(request.headers)`).
 
+## Files by URL
+
+A hand-written tool that takes a file takes an `upload_id` instead of bytes. `create_upload` gives out the URL; the file never passes through the model.
+
+```python
+from sesamcp.uploads import UploadError, Uploads, add_create_upload, owner_of
+
+uploads = Uploads(data / "uploads", base_url=BASE, max_bytes=50 * 1024 * 1024)
+add_create_upload(mcp, uploads)   # the tool, and PUT /uploads/{token}
+
+@add_tool(mcp, output={"name": str})
+async def add_photo(who: Who, upload_id: str):
+    """Adds a photo."""
+    try:
+        taken = uploads.take(owner_of(who.person, who.client_id), [upload_id])
+    except UploadError as e:
+        return refuse(str(e))
+    with taken:                    # nobody else takes it meanwhile
+        [photo] = taken.files      # filename, path, size
+        ...
+        taken.used()               # deletes it; without this it stays for another try
+    return {"name": photo.filename, "guidance": []}
+```
+
+In TypeScript `sesamcp/uploads` has `Uploads`, `createUploadTool`, `uploadOwner` and `take`, which answers with `done(used)`; the app's route for the URL calls `uploads.receive(req, token)`. Both keep the list in memory: one process, and a restart forgets what was waiting.
+
 ## Serving it
 
 `sesamcp.server.run(app_from_env(mcp, mode))` serves the app on `MCP_HOST` and `MCP_PORT`; tests drive the same app (`sesamcp.testing`). `build_http_app(mcp, mode, health=..., mounts={"/": site})` answers `/health` with your own check and serves other ASGI apps next to the MCP endpoint. Mode `open` is a public server without a sign-in.
@@ -96,7 +122,7 @@ With `access`, each client a person connected is a connection that can be listed
 ## TypeScript
 
 ```bash
-npm install sesamcp@0.2.1 better-call@1.4.5 \
+npm install sesamcp@0.3.0 better-call@1.4.5 \
   @better-auth/api-key@1.7.23 \
   @better-auth/cimd@1.7.23 \
   @better-auth/core@1.7.23 \

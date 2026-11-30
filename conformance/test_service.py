@@ -704,7 +704,7 @@ def tools(pets, ada):
 
 def test_which_operations_become_tools(tools):
     assert set(tools) == {"listPets", "createPet", "getPet", "updatePet", "deletePet", "searchPets", "movePet", "detachOwner", "addPhoto",
-                          "addPhotos", "addNote", "sendForm", "setTags", "getFile"}
+                          "addPhotos", "addNote", "sendForm", "setTags", "getFile", "create_upload"}
 
 
 def test_MCP_TOOLSETS_chooses(target, backend, tmp_path):
@@ -751,7 +751,7 @@ def test_inputs(tools):
     assert set(p) == {"id__path", "id"} and sorted(s["required"]) == ["id", "id__path"]
     assert schema(tools, "setTags")[0]["required"] == ["body"] and schema(tools, "addNote")[0]["required"] == ["body"]
     s, p = schema(tools, "addPhoto")
-    assert set(p) == {"petId", "note", "title", "filename", "content_base64", "url"} and s["required"] == ["petId"]
+    assert set(p) == {"petId", "note", "title", "filename", "content_base64", "url", "upload_id"} and s["required"] == ["petId"]
     assert p["petId"]["type"] == "string"
 
 
@@ -1000,6 +1000,69 @@ def test_uploads_that_are_refused(pets, backend, kw, status):
     assert status == 403 or not backend.requests
 
 
+# -- uploads by URL ----------------------------------------------------------------------------------------
+
+def test_an_upload_by_url(pets, backend, ada):
+    assert pets.call(ada, "create_upload", filename="a.png", other=1)["isError"]
+    made = pets.call(ada, "create_upload", filename="a.png", size=None)["structuredContent"]
+    assert made["upload_url"].startswith(f"{pets.base}/uploads/") and made["max_bytes"] == 2000 and len(made["guidance"]) == 2
+    r = pets.call(ada, "addPhoto", petId="p1", upload_id=made["upload_id"])
+    assert r["isError"] and "no file yet" in r["content"][0]["text"]
+    assert httpx.put(made["upload_url"], content=fake.PNG).status_code == 201
+    r = pets.call(ada, "addPhoto", petId="p1", upload_id=made["upload_id"], content_base64="eA==", filename="a")
+    assert r["isError"] and "upload_id without" in r["content"][0]["text"]
+    seen = sent(pets, backend, ada, "addPhoto", petId="p1", title="T", upload_id=made["upload_id"])
+    assert seen["headers"]["x-api-key"] == "key-ada"
+    assert sorted(parts(seen)) == sorted([("photo", "a.png", fake.PNG), ("kind", None, b"photo"), ("title", None, b"T")])
+    r = pets.call(ada, "addPhoto", petId="p1", upload_id=made["upload_id"])
+    assert r["isError"] and "no upload" in r["content"][0]["text"]
+
+
+def test_a_call_the_app_refuses_leaves_the_upload(pets, backend, ada):
+    made = pets.call(ada, "create_upload", filename="a.png")["structuredContent"]
+    assert httpx.put(made["upload_url"], content=fake.PNG).status_code == 201
+    r = pets.call(ada, "addPhoto", petId="p1", upload_id=made["upload_id"], other=1)
+    assert r["isError"] and "takes no other" in r["content"][0]["text"], r
+    seen = sent(pets, backend, ada, "addPhoto", petId="p1", upload_id=made["upload_id"], filename="b.png")
+    assert ("photo", "b.png", fake.PNG) in parts(seen)
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 413, 500])
+def test_a_file_the_app_itself_refuses_may_be_tried_again(pets, backend, ada, status, monkeypatch):
+    made = pets.call(ada, "create_upload", filename="a.png")["structuredContent"]
+    assert httpx.put(made["upload_url"], content=fake.PNG).status_code == 201
+    with monkeypatch.context() as m:
+        m.setattr(backend, "answer", lambda h, r, q: h.send(status, {"message": "not now"}))
+        backend.requests.clear()
+        assert pets.call(ada, "addPhoto", petId="p1", upload_id=made["upload_id"])["isError"] and backend.requests
+    seen = sent(pets, backend, ada, "addPhoto", petId="p1", upload_id=made["upload_id"])
+    assert ("photo", "a.png", fake.PNG) in parts(seen)
+
+
+def test_an_apps_own_key_makes_no_upload(pets, backend, ada):
+    made = pets.call(ada, "create_upload", filename="a.png")["structuredContent"]
+    assert httpx.put(made["upload_url"], content=fake.PNG).status_code == 201
+    for call in (("create_upload", {"filename": "a"}), ("addPhoto", {"petId": "p1", "upload_id": made["upload_id"]})):
+        r = pets.call("key-ada", call[0], **call[1])
+        assert r["isError"] and "need a sign-in" in r["content"][0]["text"], r
+
+
+def test_create_upload_is_there_for_uploads_only(target, backend, tmp_path):
+    def names(spec, where):
+        (tmp_path / where).mkdir()
+        (tmp_path / where / "spec.json").write_text(json.dumps(spec))
+        c = config(backend.url)
+        c["openapi"] = {"spec": {"file": "spec.json"}, "api_url": f"{backend.url}/api"}
+        with running(target, c, backend, tmp_path / where) as s:
+            listed = {t["name"]: t for t in body_of(s.rpc("tools/list", token="key-ada"))["result"]["tools"]}
+        return {n: "upload_id" in t["inputSchema"].get("properties", {}) for n, t in listed.items()}
+    form = {"requestBody": {"content": {"multipart/form-data": {"schema": {"type": "object", "properties": {"f": {"type": "string", "format": "binary"}}}}}}}
+    spec = {"openapi": "3.0.3", "info": {"title": "t", "version": "1"}, "paths": {"/a": {"post": {"operationId": "add", "responses": {}, **form}}}}
+    assert names(spec, "both") == {"add": True, "create_upload": False}
+    assert names({**spec, "paths": {**spec["paths"], "/b": {"post": {"operationId": "create_upload", "responses": {}}}}}, "own") == {"add": False, "create_upload": False}
+    assert names({**spec, "paths": {"/c": {"get": {"operationId": "look", "responses": {}}}}}, "none") == {"look": False}
+
+
 # -- the config file -------------------------------------------------------------------------------------
 
 def test_check_accepts(target, backend, tmp_path):
@@ -1087,3 +1150,34 @@ def test_a_start_without_its_settings(target, backend, tmp_path, env, says):
     with pytest.raises(AssertionError, match=says):
         with running(target, proxy(backend.url), backend, tmp_path, **env):
             pass
+
+
+def test_an_operation_with_an_upload_id_of_its_own_keeps_it(target, backend, tmp_path):
+    def form(**more):
+        properties = {"f": {"type": "string", "format": "binary"}, **more}
+        return {"post": {"responses": {}, "requestBody": {"content": {"multipart/form-data": {"schema": {"type": "object", "properties": properties}}}}}}
+
+    def op(name, **more):
+        return {"post": {**form(**more)["post"], "operationId": name}}
+    own = {"/own": op("own", upload_id={"type": "string"})}
+    for where, paths, offered in (("alone", own, False), ("beside", {**own, "/a": op("add")}, True),
+                                  ("theirs", {**own, "/c": {"post": {"operationId": "create_upload", "responses": {}}}}, False)):
+        (tmp_path / where).mkdir()
+        (tmp_path / where / "spec.json").write_text(json.dumps({"openapi": "3.0.3", "info": {"title": "t", "version": "1"}, "paths": paths}))
+        c = config(backend.url)
+        c["openapi"] = {"spec": {"file": "spec.json"}, "api_url": f"{backend.url}/api"}
+        with running(target, c, backend, tmp_path / where) as s:
+            token = s.connect(api_key="key-ada").access
+            tools = {t["name"]: t for t in body_of(s.rpc("tools/list", token=token))["result"]["tools"]}
+            assert {"filename", "content_base64", "upload_id"} <= set(tools["own"]["inputSchema"]["properties"])
+            assert tools["own"]["inputSchema"]["properties"]["upload_id"].get("description") is None
+            assert ("create_upload" in tools) == (offered or where == "theirs")
+            backend.requests.clear()
+            s.call(token, "own", filename="a", content_base64=b64(b"x"), upload_id="theirs-7")
+            assert sorted(parts(backend.to("/api/own")[0])) == sorted([("f", "a", b"x"), ("upload_id", None, b"theirs-7")])
+
+
+@pytest.mark.parametrize("given", [["x"], {"a": 1}, 5])
+def test_an_upload_id_is_a_text(pets, ada, given):
+    r = pets.call(ada, "addPhoto", petId="p1", upload_id=given)
+    assert r["isError"] and "no upload" in r["content"][0]["text"]

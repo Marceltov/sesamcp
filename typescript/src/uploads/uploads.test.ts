@@ -1,0 +1,133 @@
+// What conformance/test_uploads.py can't reach over HTTP: time running out, a body that breaks off, and what is left on disk.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeEach, describe, expect, it } from "vitest";
+import { plainName, Uploads, type NewUpload } from "./index.js";
+
+let now = 0;
+let dir = "";
+let uploads: Uploads;
+const open = (o: object = {}) => new Uploads({ dir, url: (t) => `https://x.test/uploads/${t}`, maxBytes: 100, ttlSeconds: 60, now: () => now, ...o });
+beforeEach(() => {
+  now = Date.UTC(2026, 10, 29);
+  dir = join(mkdtempSync(join(process.env.DATA_DIR!, "up-")), "waiting");
+  uploads = open();
+});
+
+async function create(size?: number): Promise<NewUpload> {
+  const made = await uploads.create("ada", { filename: "a.3mf", size });
+  if ("error" in made) throw new Error(made.error);
+  return made;
+}
+const put = (u: NewUpload, body: string | ReadableStream = "hello") =>
+  uploads.receive(new Request(u.upload_url, { method: "PUT", body, duplex: "half" } as RequestInit), u.upload_url.split("/").at(-1)!);
+const take = async (u: NewUpload) => uploads.take("ada", [u.upload_id]);
+
+describe("Uploads", () => {
+  it("expires, with its file", async () => {
+    const [sent, waiting] = [await create(), await create()];
+    expect((await put(sent)).status).toBe(201);
+    expect(statSync(join(dir, sent.upload_id)).mode & 0o777).toBe(0o600);
+    now += 60_000;
+    expect((await put(waiting)).status).toBe(404);
+    expect(await take(sent)).toHaveProperty("error");
+    expect(uploads.open).toBe(0);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("keeps a file that is in use past its time, and gives it up afterwards", async () => {
+    const u = await create();
+    await put(u);
+    const taken = await take(u);
+    if ("error" in taken) throw new Error(taken.error);
+    expect(await take(u)).toEqual({ error: `upload ${u.upload_id} is in use` });
+    now += 60_000;
+    await create();
+    expect(existsSync(taken.files[0]!.path)).toBe(true);
+    await taken.done(false);
+    await taken.done(true);
+    await create();
+    expect(existsSync(taken.files[0]!.path)).toBe(false);
+  });
+
+  it("forgets a body that breaks off, and takes the file again", async () => {
+    const u = await create();
+    const broken = new ReadableStream({
+      start: (c) => c.enqueue(new Uint8Array(50)),
+      pull: (c) => c.error(new Error("gone")),
+    });
+    expect((await put(u, broken)).status).toBe(400);
+    expect(readdirSync(dir)).toEqual([]);
+    expect((await put(u, "x".repeat(100))).status).toBe(201);
+  });
+
+  it("drops a body that never ends once the time is up", async () => {
+    uploads = open({ ttlSeconds: 0.05, now: Date.now });
+    const u = await create();
+    const endless = new ReadableStream({ start: (c) => c.enqueue(new Uint8Array(10)) });
+    expect((await put(u, endless)).status).toBe(404);
+    expect(uploads.open).toBe(0);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("keeps a file that comes the moment another was refused", async () => {
+    let met = 0;
+    for (let i = 0; i < 200; i++) {
+      const u = await create(5);
+      const refused = put(u, "four");
+      let next = 409;
+      for (let n = 0; next === 409 && n < 1000; n++) {
+        await new Promise((go) => setImmediate(go));
+        next = (await put(u)).status;
+        if (n > 0 && next === 201) met++;
+      }
+      expect([(await refused).status, next]).toEqual([400, 201]);
+      const t = await take(u);
+      if ("error" in t) throw new Error(t.error);
+      expect(existsSync(t.files[0]!.path)).toBe(true);
+      await t.done(true);
+    }
+    expect(met).toBeGreaterThan(0); // else nothing came in between
+  });
+
+  it("refuses a second file while one arrives", async () => {
+    const u = await create();
+    let end = () => {};
+    const slow = new ReadableStream({
+      start: (c) => {
+        c.enqueue(new Uint8Array(10));
+        end = () => c.close();
+      },
+    });
+    const first = put(u, slow);
+    expect((await put(u)).status).toBe(409);
+    end();
+    expect((await first).status).toBe(201);
+  });
+
+  it("gives back the room of everything that is gone", async () => {
+    uploads = open({ maxTotalBytes: 100 });
+    for (let i = 0; i < 3; i++) {
+      const u = await create();
+      expect((await put(u, "x".repeat(100))).status).toBe(201);
+      const more = await create();
+      expect((await put(more, "x")).status).toBe(503);
+      const taken = await take(u);
+      if ("error" in taken) throw new Error(taken.error);
+      await taken.done(true);
+      expect((await put(more, "x")).status).toBe(201);
+      now += 60_000;
+    }
+  });
+
+  it("clears what a restart left", () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "old"), "x");
+    open();
+    expect(readdirSync(dir)).toEqual([]);
+  });
+});
+
+it("plainName takes a file's name only", () => {
+  expect(["a/b.3mf", "..\\c", "d\n", "..", "x/", " e "].map(plainName)).toEqual(["b.3mf", "c", "d", "", "", "e"]);
+});

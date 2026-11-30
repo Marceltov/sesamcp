@@ -65,6 +65,8 @@ PATHS = {
     "/names": {"get": op(operationId="get-pet.by id__extra", summary="One"), "post": op(operationId="getpet"), "delete": op(operationId="x" * 70)},
     "/names2": {"get": op(operationId="get_pet_by_id", description="Two"), "post": op(operationId="get_pet_by_id__b", summary="")},
     "/cursor": {"get": op(operationId="cursor", parameters=[{"name": "cursor", "in": "query", "schema": TEXT}])},
+    "/photo": {"post": op({"type": "object", "properties": {"title": TEXT, "photo": {"type": "string", "format": "binary"}}}, kind="multipart/form-data",
+                          operationId="photo")},
     "/gone": {"delete": op(operationId="gone", summary="Cannot be undone, says the app.")},
 }
 

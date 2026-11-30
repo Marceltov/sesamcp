@@ -1,0 +1,89 @@
+"""What conformance/test_uploads.py can't reach over HTTP: time running out, a body that breaks off, and what is left on disk."""
+
+import asyncio
+
+import pytest
+from starlette.requests import Request
+
+from sesamcp.uploads import UploadError, Uploads, plain_name
+
+
+@pytest.fixture
+def clock():
+    return [1_800_000_000.0]
+
+
+@pytest.fixture
+def uploads(tmp_path, clock):
+    return Uploads(tmp_path / "waiting", base_url="https://x.test/", max_bytes=100, ttl=60, now=lambda: clock[0])
+
+
+def put(uploads, made, *messages):
+    sent = list(messages or ({"type": "http.request", "body": b"hello"},))
+
+    async def receive():
+        if not sent:
+            await asyncio.sleep(60)
+        return sent.pop(0)
+    scope = {"type": "http", "method": "PUT", "path": "/", "query_string": b"", "headers": [],
+             "path_params": {"token": made["upload_url"].rsplit("/", 1)[-1]}}
+    return asyncio.run(uploads.receive(Request(scope, receive))).status_code
+
+
+def left(uploads):
+    return [p.name for p in uploads.directory.iterdir()]
+
+
+def test_it_expires_with_its_file(uploads, clock):
+    sent, waiting = uploads.create("ada", "a"), uploads.create("ada", "b")
+    assert sent["upload_url"].startswith("https://x.test/uploads/")
+    assert put(uploads, sent) == 201 and left(uploads) == [sent["upload_id"]]
+    assert (uploads.directory / sent["upload_id"]).stat().st_mode & 0o777 == 0o600
+    clock[0] += 60
+    assert put(uploads, waiting) == 404 and left(uploads) == []
+    with pytest.raises(UploadError):
+        uploads.take("ada", [sent["upload_id"]])
+
+
+def test_one_in_use_outlives_its_time(uploads, clock):
+    made = uploads.create("ada", "a")
+    put(uploads, made)
+    with uploads.take("ada", [made["upload_id"]]) as taken:
+        with pytest.raises(UploadError, match="in use"):
+            uploads.take("ada", [made["upload_id"]])
+        clock[0] += 60
+        uploads.create("ada", "b")
+        assert taken.files[0].path.read_bytes() == b"hello"
+    uploads.create("ada", "c")
+    assert left(uploads) == []
+
+
+def test_a_failure_leaves_the_upload(uploads):
+    made = uploads.create("ada", "a")
+    put(uploads, made)
+    with pytest.raises(RuntimeError), uploads.take("ada", [made["upload_id"]]):
+        raise RuntimeError
+    with uploads.take("ada", [made["upload_id"]]) as taken:
+        taken.used()
+    assert left(uploads) == []
+
+
+def test_a_body_that_breaks_off_or_never_ends(uploads, clock):
+    made = uploads.create("ada", "a")
+    half = {"type": "http.request", "body": b"x" * 50, "more_body": True}
+    assert put(uploads, made, half, {"type": "http.disconnect"}) == 400 and left(uploads) == []
+    uploads.ttl = 0.05
+    late = uploads.create("ada", "b")
+    assert put(uploads, late, half) == 400 and left(uploads) == []
+    assert put(uploads, made, {"type": "http.request", "body": b"x" * 100}) == 201
+    assert uploads._bytes == 100
+
+
+def test_a_restart_clears_what_waited(uploads, tmp_path):
+    put(uploads, uploads.create("ada", "a"))
+    Uploads(tmp_path / "waiting", base_url="https://x.test", max_bytes=1)
+    assert left(uploads) == []
+
+
+def test_a_name_only():
+    assert [plain_name(n) for n in ("a/b.3mf", "..\\c", "d\n", "..", "x/", " e ")] == ["b.3mf", "c", "d", "", "", "e"]
