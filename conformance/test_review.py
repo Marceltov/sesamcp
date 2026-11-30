@@ -276,3 +276,59 @@ def test_nor_of_one_that_answers(target, backend, tmp_path, answer):
         with running(target, c, backend, tmp_path) as s:
             assert "hunter2" not in startup_error(s) + (tmp_path / "server.log").read_text()
     app.server.shutdown()
+
+
+@pytest.mark.parametrize("make", [config, proxy])
+@pytest.mark.parametrize("value", ["kéy", "k€y", "k\U0001f600", "k\ny", "k\x00y"])
+def test_a_key_no_header_can_hold_is_a_wrong_key(target, backend, tmp_path, make, value):
+    with running(target, make(backend.url), backend, tmp_path) as s:
+        browser, page, _, _ = s.open()
+        for _ in range(5):
+            r = s.post(browser, page, api_key=value)
+            assert r.status_code == 401 and "unreachable" not in r.text
+        assert s.post(browser, page, api_key="key-ada").status_code == 400  # each of them was a try
+        assert "Traceback" not in (tmp_path / "server.log").read_text()
+
+
+def upload(s, token):
+    r = body_of(s.rpc("tools/call", {"name": "create_upload", "arguments": {"filename": "a"}}, token=token))["result"]
+    made = r["structuredContent"]
+    return httpx.put(made["upload_url"], content=b"x" * 1000).status_code
+
+
+def test_signing_in_again_makes_no_new_person(target, backend, tmp_path):
+    app = App()
+    app.answers["/openapi.json"] = (200, "application/json", json.dumps(ANSWERS).encode())
+    c = config(backend.url)
+    c["openapi"] = {"spec": {"url": f"{app.url}/openapi.json", "wait": 1}, "api_url": app.url, "max_upload_bytes": 1000}
+    c["login"]["exchange"]["steps"][-1]["request"] = {"method": "GET", "url": f"{app.url}/key"}
+    c["login"]["exchange"]["steps"][-1]["take"] = {"api_key": "key", "key_id": "key"}
+    with running(target, c, backend, tmp_path) as s:
+        def login(n, email):  # a new key each time
+            app.answers["/key"] = (200, "application/json", json.dumps({"key": f"key-{n}"}).encode())
+            return s.connect(email=email, password="pw").access
+        assert [upload(s, login(n, e)) for n, e in enumerate(("ada@example.com", " ADA@example.com", "ada@example.com"))] == [201, 201, 503]
+    app.server.shutdown()
+
+
+def test_a_failed_disk_tells_no_upload_url(target, backend, tmp_path):
+    with running(target, config(backend.url), backend, tmp_path) as s:
+        token = s.connect(api_key="key-ada").access
+        made = body_of(s.rpc("tools/call", {"name": "create_upload", "arguments": {"filename": "a"}}, token=token))["result"]["structuredContent"]
+        (tmp_path / "data" / "uploads").rmdir()
+        assert httpx.put(made["upload_url"], content=b"x").status_code == 500
+        log = (tmp_path / "server.log").read_text()
+        assert made["upload_url"].rsplit("/", 1)[1] not in log and log.strip()
+
+
+@pytest.mark.parametrize("broken", ["spec", "overlay"])
+def test_a_broken_file_is_not_quoted(target, backend, tmp_path, broken):
+    (tmp_path / "broken.yaml").write_text("a: 1\nb: hunter2: oops: [\n")
+    c = bundled(backend, tmp_path)
+    if broken == "spec":
+        c["openapi"]["spec"] = {"file": "broken.yaml"}
+    else:
+        c["openapi"]["overlays"] = ["broken.yaml"]
+    with running(target, c, backend, tmp_path) as s:
+        said = startup_error(s) + (tmp_path / "server.log").read_text()
+        assert "hunter2" not in said and "broken.yaml" in said and "line 2" in said

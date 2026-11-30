@@ -7,7 +7,7 @@ import { parse as parseYaml } from "yaml";
 import { ConfigError, type OpenApi, type SpecSource } from "./config.js";
 import { has, isObject, pick } from "./credentials.js";
 import { slug } from "./operation.js";
-import { hostOf } from "./urls.js";
+import { hostOf, yamlWhere } from "./urls.js";
 import type { Log } from "./login.js";
 
 export type Node = Record<string, unknown>;
@@ -23,7 +23,7 @@ export function parseSpec(text: string, origin: string): Spec {
     try {
       spec = parseYaml(text, { version: "1.1" });
     } catch (e) {
-      throw new SpecError(`OpenAPI spec from ${origin} is neither JSON nor YAML: ${(e as Error).message}`, { cause: e });
+      throw new SpecError(`OpenAPI spec from ${origin} is neither JSON nor YAML${yamlWhere(e)}.`, { cause: e });
     }
   }
   if (!isObject(spec) || !isObject(spec.paths)) throw new SpecError(`OpenAPI spec from ${origin} is not a valid OpenAPI document.`);
@@ -144,7 +144,14 @@ export function applyOverlay(input: Spec, overlay: unknown, log: Log): Spec {
 
 export function patched(spec: Spec, path: string, log: Log): Spec {
   try {
-    return applyOverlay(spec, parseYaml(readFileSync(path, "utf8"), { version: "1.1" }), log);
+    const text = readFileSync(path, "utf8");
+    let overlay: unknown;
+    try {
+      overlay = parseYaml(text, { version: "1.1" });
+    } catch (e) {
+      throw new Error(`not valid YAML${yamlWhere(e)}`, { cause: e });
+    }
+    return applyOverlay(spec, overlay, log);
   } catch (e) {
     throw new ConfigError(`overlay ${basename(path)}: ${(e as Error).message}`, { cause: e });
   }

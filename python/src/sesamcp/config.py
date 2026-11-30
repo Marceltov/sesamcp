@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 import yaml
 from mcp.server.auth.routes import validate_issuer_url
+from sesamcp.tools.urls import yaml_where
 from sesamcp.signin import LoginField, PageTheme
 from pydantic import field_validator, AnyHttpUrl, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
@@ -555,12 +556,6 @@ def _resolve_paths(data: Any, base: Path) -> None:
         at("openapi")["overlays"] = [str(base / str(p)) for p in overlays]
 
 
-def _where(e: yaml.YAMLError) -> str:
-    """What is wrong and where, without the line itself: the values from the environment stand in it."""
-    mark = getattr(e, "problem_mark", None)
-    return f": line {mark.line + 1}, column {mark.column + 1}" if mark else ""
-
-
 def load_service_config(path: Path, env: Mapping[str, str]) -> ServiceConfig:
     try:
         text = path.read_text()
@@ -569,7 +564,7 @@ def load_service_config(path: Path, env: Mapping[str, str]) -> ServiceConfig:
     try:
         data = yaml.safe_load(_substitute(text, env))
     except yaml.YAMLError as e:
-        raise ConfigError(f"{path} is not valid YAML{_where(e)}") from None
+        raise ConfigError(f"{path} is not valid YAML{yaml_where(e)}") from None
     try:
         _resolve_paths(data, path.parent)
         proxy = ServiceConfig.model_validate(data or {})

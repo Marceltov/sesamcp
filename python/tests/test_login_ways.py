@@ -142,3 +142,10 @@ def test_pick_follows_names_and_list_positions():
     for path in ("data.1", "data.x", "nope", "data.0.token.token.deeper", "data.-1"):
         with pytest.raises(KeyError):
             pick(data, path)
+
+
+async def test_an_account_is_kept_as_a_hash_of_this_deployment(tmp_path):
+    from sesamcp.login import _account
+    one, again, other = _account("s1", [" A@b.c"]), _account("s1", ["a@B.C "]), _account("s2", ["a@b.c"])
+    assert one == again != other and "a@b.c" not in str(one)
+    assert _account("s1", ["", " "]) == {}

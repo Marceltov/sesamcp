@@ -5,7 +5,7 @@ import { createMcpHandler, Server, type CallToolResult, type Tool } from "@model
 import { has, headersFor, type Vars } from "./credentials.js";
 import { refuse, result, ToolError, type App } from "./answer.js";
 import type { Env, Service } from "./config.js";
-import type { Grant, Log } from "./login.js";
+import { ACCOUNT, type Grant, type Log } from "./login.js";
 import { namer, operation, type Operation } from "./operation.js";
 import { build, takesMore, type Args, type Outgoing } from "./request.js";
 import { checkNames, patched, resolveSpec, resolveToolsets, selected, specValues, type Node, type Spec } from "./spec.js";
@@ -105,7 +105,8 @@ const CREATE = {
 } satisfies Tool;
 
 /** Each login is a person of its own here; what it stands for at the app says whose room its files take. */
-const ownerOf = (who: Signed, grant: Grant): string => uploadOwner(who, JSON.stringify(Object.entries(grant).sort(([a], [b]) => (a < b ? -1 : 1))));
+const ownerOf = (who: Signed, grant: Grant): string =>
+  uploadOwner(who, grant[ACCOUNT] ?? JSON.stringify(Object.entries(grant).sort(([a], [b]) => (a < b ? -1 : 1))));
 
 const failed = (text: string): CallToolResult => ({ content: [{ type: "text", text }], isError: true });
 

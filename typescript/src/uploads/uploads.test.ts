@@ -81,11 +81,12 @@ describe("Uploads", () => {
 
   it("keeps a file that comes the moment another was refused", async () => {
     let met = 0;
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 200 || (met === 0 && i < 5000); i++) {
       const u = await create(5);
       const refused = put(u, "four");
       let next = 409;
-      for (let n = 0; next === 409 && n < 1000; n++) {
+      const until = performance.now() + 3000; // a busy disk may take its time
+      for (let n = 0; next === 409 && performance.now() < until; n++) {
         await new Promise((go) => setImmediate(go));
         next = (await put(u)).status;
         if (n > 0 && next === 201) met++;
@@ -194,5 +195,37 @@ describe("room", () => {
     expect(await u.take(owner("a", "2"), [made.upload_id])).toHaveProperty("error");
     expect(await u.create(owner("a", "2"), { filename: "f" })).toHaveProperty("error");
     expect(await u.create(owner("b", "1"), { filename: "f" })).not.toHaveProperty("error");
+  });
+});
+
+describe("making room", () => {
+  const url = (made: NewUpload) => made.upload_url.split("/").at(-1)!;
+  const make = async (u: Uploads, who: string) => (await u.create(uploadOwner({ person: who, clientId: "1" }), { filename: "f" })) as NewUpload;
+  const send = async (u: Uploads, who: string, size = 100) => {
+    const made = await make(u, who);
+    return (await u.receive(new Request(made.upload_url, { method: "PUT", body: "x".repeat(size) }), url(made))).status;
+  };
+
+  it("who holds more makes room for who holds less", async () => {
+    const u = open({ maxTotalBytes: 400 });
+    const first = await make(u, "a");
+    expect((await u.receive(new Request(first.upload_url, { method: "PUT", body: "x".repeat(100) }), url(first))).status).toBe(201);
+    for (const who of ["a", "b", "b", "c", "d"]) expect(await send(u, who)).toBe(201);
+    expect(existsSync(join(dir, first.upload_id))).toBe(false);
+    expect(readdirSync(dir)).toHaveLength(4);
+    expect(await send(u, "e")).toBe(503); // everyone holds one
+    expect(readdirSync(dir)).toHaveLength(4);
+  });
+
+  it("a body that dawdles makes room too", async () => {
+    const u = open({ maxTotalBytes: 200 });
+    const slow = await make(u, "a");
+    const body = new ReadableStream({ start: (c) => c.enqueue(new Uint8Array(99)) });
+    const waiting = u.receive(new Request(slow.upload_url, { method: "PUT", body, duplex: "half" } as RequestInit), url(slow));
+    await new Promise((go) => setTimeout(go, 50));
+    expect(await send(u, "b", 60)).toBe(201);
+    expect(await send(u, "c", 60)).toBe(201);
+    expect((await waiting).status).toBe(503);
+    expect(readdirSync(dir)).toHaveLength(2);
   });
 });

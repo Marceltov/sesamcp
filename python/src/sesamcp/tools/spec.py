@@ -14,7 +14,7 @@ from pathlib import Path
 import httpx2
 import yaml
 
-from sesamcp.tools.urls import host_of
+from sesamcp.tools.urls import host_of, yaml_where
 
 
 class SpecError(RuntimeError):
@@ -51,7 +51,7 @@ def parse_spec(text: str, origin: str) -> dict:
         try:
             spec = _string_keys(yaml.safe_load(text))
         except yaml.YAMLError as e:
-            raise SpecError(f"OpenAPI spec from {origin} is neither JSON nor YAML: {e}") from e
+            raise SpecError(f"OpenAPI spec from {origin} is neither JSON nor YAML{yaml_where(e)}.") from None
     if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
         raise SpecError(f"OpenAPI spec from {origin} is not a valid OpenAPI document.")
     return spec

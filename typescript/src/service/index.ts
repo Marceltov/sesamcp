@@ -46,7 +46,7 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
     await import("nodemailer").catch(() => {
       throw new Error("login.email needs nodemailer: npm install nodemailer");
     });
-  const hooks = loginHooks(s, log);
+  const hooks = loginHooks(s, log, config.secret);
   const oauth = await OAuth.open(config, dir, hooks, log);
   const login = new Login(s, oauth, hooks, log, config.proxyHops);
   const forwarder = s.upstream ? new Forwarder(new URL(s.upstream), s.instructions, log) : null;

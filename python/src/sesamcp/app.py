@@ -35,6 +35,7 @@ from sesamcp.server import allowed_hosts, build_error_server, build_http_app, bu
 from sesamcp.signin import BearerPrefixMiddleware, OriginMiddleware
 from sesamcp.tools.overlay import OverlayError, apply_overlay
 from sesamcp.tools.select import is_operation, resolve_toolsets, without_headers
+from sesamcp.tools.urls import yaml_where
 from sesamcp.tools.spec import SpecSource, resolve_spec
 
 MCP_PATH = "/mcp"
@@ -87,7 +88,9 @@ def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"),
 def patched(spec: dict, overlay: Path) -> dict:
     try:
         return apply_overlay(spec, yaml.safe_load(overlay.read_text()))
-    except (OSError, yaml.YAMLError, OverlayError) as e:
+    except yaml.YAMLError as e:
+        raise ConfigError(f"overlay {overlay.name} is not valid YAML{yaml_where(e)}") from None
+    except (OSError, OverlayError) as e:
         raise ConfigError(f"overlay {overlay.name}: {e}") from None
 
 

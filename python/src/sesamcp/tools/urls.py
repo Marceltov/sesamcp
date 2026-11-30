@@ -9,3 +9,9 @@ def host_of(url: str) -> str:
     """Its scheme, host and port: anything else may be a credential. A URL that isn't plainly one is not told at all."""
     found = _PLAIN.fullmatch(url)
     return found.group(1) + found.group(2) if found else "the configured URL"
+
+
+def yaml_where(e: Exception) -> str:
+    """Where a YAML error is, without the line itself: a value that stands there may be a secret."""
+    mark = getattr(e, "problem_mark", None)
+    return f": line {mark.line + 1}, column {mark.column + 1}" if mark else ""

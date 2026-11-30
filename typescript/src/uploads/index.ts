@@ -40,8 +40,12 @@ type Upload = {
   expires: number;
   size: number;
   state: "waiting" | "receiving" | "sent" | "used";
+  /** It made way for someone else's file. */
+  evicted?: boolean;
+  cancel?: (() => void) | undefined;
 };
 
+const CROWDED = "this upload made way for others' files: make a new one in a few minutes";
 const MAX_UPLOADS = 1000;
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const answer = (status: number, body: object) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -135,6 +139,10 @@ export class Uploads {
     let failed: DiskError | null = null;
     try {
       const status = await this.write(req, u);
+      if (u.evicted) {
+        await rm(this.path(u), { force: true });
+        return answer(503, { error: CROWDED });
+      }
       if (!status) {
         u.state = "sent";
         return answer(201, { upload_id: u.id, size: u.size });
@@ -143,6 +151,10 @@ export class Uploads {
     } catch (e) {
       if (e instanceof DiskError) failed = e;
       refused = answer(400, { error: "the file did not arrive whole" });
+    }
+    if (u.evicted) {
+      await rm(this.path(u), { force: true });
+      return answer(503, { error: CROWDED });
     }
     this.bytes -= u.size;
     u.size = 0;
@@ -156,10 +168,27 @@ export class Uploads {
     return refused;
   }
 
+  /** Whether `u` fits. Who holds more makes way for who holds less: their oldest goes, unless it is in use. */
+  private async roomFor(u: Upload): Promise<boolean> {
+    while (this.bytes > this.total && !u.evicted) {
+      const mine = this.taken(u.owner);
+      let most: Upload | undefined;
+      let held = mine;
+      for (const o of this.byId.values())
+        if (o.size && (o.state === "sent" || o.state === "receiving") && this.taken(o.owner) > held) [most, held] = [o, this.taken(o.owner)];
+      if (!most) return false;
+      most.evicted = true;
+      most.cancel?.();
+      await this.drop(most);
+    }
+    return true;
+  }
+
   /** The body into the upload's file; an answer when it can't be taken. */
   private async write(req: Request, u: Upload): Promise<Response | null> {
     const file = await open(this.path(u), "w", 0o600).catch(disk);
     const reader = req.body?.getReader();
+    u.cancel = () => void reader?.cancel().catch(() => {});
     // A body that never ends must not hold its place longer than the upload stands.
     let cut = false; // cancelled, the body looks like one that ended
     const late = setTimeout(
@@ -173,13 +202,15 @@ export class Uploads {
       for (;;) {
         const { done, value } = reader ? await reader.read() : { done: true, value: undefined };
         if (done || !value) break;
+        if (u.evicted) return answer(503, { error: CROWDED });
         u.size += value.byteLength;
         this.bytes += value.byteLength;
         if (u.size > this.o.maxBytes) return answer(413, { error: `over this server's limit of ${this.o.maxBytes} bytes` });
         if (this.taken(u.owner) > this.share) return answer(503, { error: "your files take up too much room: use them, or try again in a few minutes" });
-        if (this.bytes > this.total) return answer(503, { error: "too many files are waiting: try again in a few minutes" });
+        if (!(await this.roomFor(u))) return answer(503, { error: "too many files are waiting: try again in a few minutes" });
         await file.writeFile(value).catch(disk);
       }
+      if (u.evicted) return answer(503, { error: CROWDED });
       if (cut || u.expires <= this.now()) return answer(404, { error: "no such upload, or it has expired" });
       if (!u.size) return answer(400, { error: "the file is empty" });
       if (u.expected !== undefined && u.size !== u.expected)
@@ -187,6 +218,7 @@ export class Uploads {
       return null;
     } finally {
       clearTimeout(late);
+      u.cancel = undefined;
       void reader?.cancel().catch(() => {});
       await file.close();
     }

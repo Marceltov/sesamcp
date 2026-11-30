@@ -108,7 +108,7 @@ For a file too big to pass through a model, `create_upload` gives out a URL that
 curl -sS --fail-with-body -T receipt.pdf "https://mcp.example.com/uploads/<token>"
 ```
 
-The tool then takes the `upload_id` instead of `content_base64` or `url`. An upload belongs to the person and the client that made it; a call the app refuses leaves it for another try. Files wait in `SESAMCP_DATA/uploads`, at most four of the largest together and two of them one person's, and a restart clears them, so this is for one process. Whoever calls with the app's own key (`static_tokens`) has no upload URL. The tool is there when an operation takes a file and the app has no `create_upload` of its own; an operation with an `upload_id` of its own keeps it and takes no upload URL.
+The tool then takes the `upload_id` instead of `content_base64` or `url`. An upload belongs to the person and the client that made it; a call the app refuses leaves it for another try. Files wait in `SESAMCP_DATA/uploads`, at most four of the largest together and two of them one person's (a full room takes from whoever holds the most), and a restart clears them, so this is for one process. Whoever calls with the app's own key (`static_tokens`) has no upload URL. The tool is there when an operation takes a file and the app has no `create_upload` of its own; an operation with an `upload_id` of its own keeps it and takes no upload URL.
 
 With a token in the shell, the same operations take a file over plain HTTP, behind the same sign-in:
 

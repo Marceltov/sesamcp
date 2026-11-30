@@ -6,3 +6,9 @@ export const hostOf = (url: string): string => {
   const found = PLAIN.exec(url);
   return found ? found[1]! + found[2]! : "the configured URL";
 };
+
+/** Where a YAML error is, without the line itself: a value that stands there may be a secret. */
+export const yamlWhere = (e: unknown): string => {
+  const at = (e as { linePos?: { line: number; col: number }[] }).linePos?.[0];
+  return at ? `: line ${at.line}, column ${at.col}` : "";
+};

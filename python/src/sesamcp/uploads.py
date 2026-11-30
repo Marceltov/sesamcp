@@ -49,6 +49,8 @@ class _Upload:
     expires: float
     size: int = 0
     state: str = "waiting"  # receiving, sent, used
+    evicted: bool = False  # it made way for someone else's file
+    deadline: asyncio.Timeout | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,9 @@ def owner_of(person: str, *client: str, of: str | None = None) -> str:
 def _person(owner: str) -> str:
     """Who an owner is, whatever the client."""
     return m.group(1) if (m := re.match(r"([0-9a-f]{64})\.", owner)) else owner
+
+
+CROWDED = "this upload made way for others' files: make a new one in a few minutes"
 
 
 def _no(status: int, why: str) -> JSONResponse:
@@ -171,13 +176,17 @@ class Uploads:
         sent = False
         try:
             # A body that never ends must not hold its place longer than the upload stands.
-            async with asyncio.timeout(max(0, u.expires - self.now())):
+            async with asyncio.timeout(max(0, u.expires - self.now())) as u.deadline:
                 refused = await self._write(request, u)
             sent = refused is None
         except (ClientDisconnect, TimeoutError):
-            refused = _no(400, "the file did not arrive whole")
+            refused = _no(503, CROWDED) if u.evicted else _no(400, "the file did not arrive whole")
         finally:
-            if sent:
+            u.deadline = None
+            if u.evicted:
+                self._path(u).unlink(missing_ok=True)
+                sent = False
+            elif sent:
                 u.state = "sent"
             else:
                 self._bytes -= u.size
@@ -185,19 +194,40 @@ class Uploads:
                 self._path(u).unlink(missing_ok=True)
                 if u.expires <= self.now():
                     self._drop(u)
+        if u.evicted:
+            return _no(503, CROWDED)
         return refused or JSONResponse({"upload_id": u.id, "size": u.size}, 201, headers={"Cache-Control": "no-store"})
+
+    def _room_for(self, u: _Upload) -> bool:
+        """Whether `u` fits. Who holds more makes way for who holds less: their oldest goes, unless it is in use."""
+        while self._bytes > self.total:
+            held: dict[str, int] = {}
+            for o in self._by_id.values():
+                held[_person(o.owner)] = held.get(_person(o.owner), 0) + o.size
+            mine = held[_person(u.owner)]
+            most = max((o for o in self._by_id.values() if o.size and o.state in ("sent", "receiving") and held[_person(o.owner)] > mine),
+                       key=lambda o: held[_person(o.owner)], default=None)  # the first of the largest: the oldest
+            if most is None:
+                return False
+            most.evicted = True
+            if most.deadline:
+                most.deadline.reschedule(asyncio.get_running_loop().time())
+            self._drop(most)
+        return True
 
     async def _write(self, request: Request, u: _Upload) -> Response | None:
         fd = os.open(self._path(u), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as file:
             async for chunk in request.stream():
+                if u.evicted:
+                    return _no(503, CROWDED)
                 u.size += len(chunk)
                 self._bytes += len(chunk)
                 if u.size > self.max_bytes:
                     return _no(413, f"over this server's limit of {self.max_bytes} bytes")
                 if sum(o.size for o in self._by_id.values() if _person(o.owner) == _person(u.owner)) > self.share:
                     return _no(503, "your files take up too much room: use them, or try again in a few minutes")
-                if self._bytes > self.total:
+                if not self._room_for(u):
                     return _no(503, "too many files are waiting: try again in a few minutes")
                 file.write(chunk)
         if not u.size:
