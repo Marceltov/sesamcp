@@ -3,6 +3,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { join } from "node:path";
+import { Uploads } from "../uploads/index.js";
 import { allowedHosts, type Config, type Env } from "./config.js";
 import { headersFor } from "./credentials.js";
 import { loginHooks, type Log } from "./login.js";
@@ -17,7 +19,7 @@ export type { Config, Env, Service } from "./config.js";
 
 export type Handler = (req: Request) => Promise<Response>;
 
-// What a login, a registration or a token request needs; /mcp and /upload have limits of their own.
+// What a login, a registration or a token request needs; /mcp, /upload and /uploads have limits of their own.
 const MAX_FORM = 16 * 1024;
 
 const json = (status: number, body: object, headers: Record<string, string> = {}) => Response.json(body, { status, headers });
@@ -27,9 +29,11 @@ const methodNotAllowed = () => json(405, { error: "method not allowed" });
 export async function openService(config: Config, dir: string, env: Env, log: Log): Promise<Handler> {
   const { service: s, baseUrl: base } = config;
   let tools: ToolServer | null = null;
+  let files: Uploads | null = null;
   if (s.openapi) {
     try {
-      tools = await openTools(s, env, log);
+      files = new Uploads({ dir: join(dir, "uploads"), url: (token) => `${base}/uploads/${token}`, maxBytes: s.openapi.max_upload_bytes });
+      tools = await openTools(s, env, log, files);
     } catch (e) {
       log(`sesamcp: ${(e as Error).message}`);
       return broken(errorServer(s.openapi.name ?? `${s.service_name} MCP`, e as Error));
@@ -59,6 +63,9 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
     if (pathname === "/favicon.ico")
       return s.favicon ? new Response(null, { status: 302, headers: { location: s.favicon } }) : new Response(null, { status: 404 });
 
+    // Its token is the only credential: whoever holds the URL may send this one file.
+    if (files && pathname.startsWith("/uploads/")) return files.receive(req, pathname.slice("/uploads/".length));
+
     const upload = tools && pathname.startsWith("/upload/");
     if (pathname === "/mcp" || upload) {
       const origin = req.headers.get("origin");
@@ -66,7 +73,7 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
       if (!(upload ? ["POST"] : ["GET", "POST", "DELETE"]).includes(req.method)) return methodNotAllowed();
       const grant = await oauth.grantOf(req.headers.get("authorization"));
       if (!grant) return challenged();
-      if (tools) return upload ? tools.upload(req, grant) : tools.mcp(withoutCredentials(req), grant);
+      if (tools) return upload ? tools.upload(req, grant) : tools.mcp(withoutCredentials(req), grant, await oauth.signedIn(req.headers.get("authorization")));
       return forwarder!.forward(req, headersFor(s, grant));
     }
     return (await oauth.route(req)) ?? (await login.route(req)) ?? json(404, { error: "not found" });
@@ -103,7 +110,7 @@ async function incoming(r: IncomingMessage, res: ServerResponse, base: string): 
   const url = new URL(base + (r.url?.startsWith("/") ? r.url : "/"));
   const init = { method: r.method ?? "GET", headers, signal: gone.signal };
   if (init.method === "GET" || init.method === "HEAD") return new Request(url, init);
-  if (url.pathname === "/mcp" || url.pathname.startsWith("/upload/"))
+  if (url.pathname === "/mcp" || /^\/uploads?\//.test(url.pathname))
     return new Request(url, { ...init, body: Readable.toWeb(r) as ReadableStream, duplex: "half" } as RequestInit);
   const chunks: Buffer[] = [];
   let size = 0;

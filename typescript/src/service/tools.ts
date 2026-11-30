@@ -1,5 +1,6 @@
 // The MCP server whose tools are generated from the app's OpenAPI spec, each call made with the signed-in person's own credential and
 // nothing else the client sent.
+import { readFile } from "node:fs/promises";
 import { createMcpHandler, Server, type CallToolResult, type Tool } from "@modelcontextprotocol/server";
 import { has, headersFor, type Vars } from "./credentials.js";
 import { refuse, result, ToolError, type App } from "./answer.js";
@@ -8,16 +9,20 @@ import type { Grant, Log } from "./login.js";
 import { namer, operation, type Operation } from "./operation.js";
 import { build, takesMore, type Args, type Outgoing } from "./request.js";
 import { checkNames, patched, resolveSpec, resolveToolsets, selected, specValues, type Node, type Spec } from "./spec.js";
-import { buildUpload, fileOf, formOf, uploadRoute, uploadTool, type Upload } from "./upload.js";
+import { buildUpload, fileOf, formOf, uploadRoute, uploadTool, type Upload, type UploadFile } from "./upload.js";
+import { CREATE_UPLOAD, plainName, uploadGuidance, uploadOwner, type Taken, type Uploads } from "../uploads/index.js";
 import { version } from "../version.js";
 
 const CURSOR_NOTE = "Paginated: pass the result's `nextCursor` as `cursor` for the next page; null means there is no more.";
 const DELETE_NOTE = "Deletes permanently; this cannot be undone.";
 
 export type ToolServer = {
-  mcp: (req: Request, grant: Grant) => Promise<Response>;
+  /** `who` is the signed-in person, null for a caller with the app's own key. */
+  mcp: (req: Request, grant: Grant, who: Signed | null) => Promise<Response>;
   upload: (req: Request, grant: Grant) => Promise<Response>;
 };
+
+export type Signed = { person: string; clientId: string };
 
 type Generated = { op: Operation; tool: Tool; upload?: Upload };
 
@@ -50,13 +55,13 @@ function annotations({ method, name }: Operation, s: Service): Tool["annotations
   };
 }
 
-function generate(spec: Spec, s: Service, env: Env, log: Log): Generated[] {
+function generate(spec: Spec, s: Service, env: Env, log: Log, withId: boolean): Generated[] {
   const o = s.openapi!;
   const name = namer();
   return selected(spec, o, resolveToolsets(o.toolsets, env.MCP_TOOLSETS)).map(({ path, method, op: node, item }) => {
     let op = operation(spec, name(method, path, node), method, path, node, item);
     const form = formOf(op);
-    const asUpload = form && uploadTool(op, form, o.fetch_hosts.length > 0);
+    const asUpload = form && uploadTool(op, form, o.fetch_hosts.length > 0, withId);
     if (Array.isArray(asUpload)) log(`${op.name} has its own ${asUpload.join(", ")}: it does not become an upload tool`);
     else if (asUpload) op = asUpload;
     const upload = form && asUpload && !Array.isArray(asUpload) ? { op, form } : undefined;
@@ -66,12 +71,33 @@ function generate(spec: Spec, s: Service, env: Env, log: Log): Generated[] {
   });
 }
 
+const KEY_ONLY = "Uploads by URL need a sign-in. With the app's own key, send the file to POST /upload/<tool> with that key.";
+
 const icons = (s: Service) => s.icons.map((i) => ({ src: i.src, ...(i.mime_type ? { mimeType: i.mime_type } : {}), ...(i.sizes ? { sizes: i.sizes } : {}) }));
+
+const CREATE = {
+  name: "create_upload",
+  description: CREATE_UPLOAD,
+  inputSchema: {
+    type: "object",
+    properties: {
+      filename: { type: "string", description: "The file's name, with its extension." },
+      size: {
+        anyOf: [{ type: "integer" }, { type: "null" }],
+        default: null,
+        description: "The file's size in bytes; the upload then takes exactly that many.",
+      },
+    },
+    required: ["filename"],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+} satisfies Tool;
 
 const failed = (text: string): CallToolResult => ({ content: [{ type: "text", text }], isError: true });
 
 /** Loads the spec and generates the tools. Fails with the reason when there is nothing to serve. */
-export async function openTools(s: Service, env: Env, log: Log): Promise<ToolServer> {
+export async function openTools(s: Service, env: Env, log: Log, files: Uploads): Promise<ToolServer> {
   const o = s.openapi!;
   const [loaded, origin] = await resolveSpec(o.spec, log);
   let spec = loaded;
@@ -79,7 +105,15 @@ export async function openTools(s: Service, env: Env, log: Log): Promise<ToolSer
   const fixed: Vars = Object.fromEntries(Object.entries(o.headers).map(([k, v]) => [k, specValues(v, spec)]));
   checkNames(spec, o, log);
   spec = withoutSent(spec, new Set([...Object.keys(s.upstream_headers), ...Object.keys(fixed), "authorization"].map((h) => h.toLowerCase())));
-  const tools = new Map(generate(spec, s, env, log).map((t) => [t.op.name, t]));
+  let generated = generate(spec, s, env, log, true);
+  // create_upload is this server's own, unless the app has an operation of that name; it is only there when something takes its upload_id.
+  let urls = generated.some((t) => t.upload);
+  if (urls && generated.some((t) => t.op.name === CREATE.name)) {
+    log(`${CREATE.name} is an operation of the app: uploads have no URL of their own`);
+    generated = generate(spec, s, env, log, false);
+    urls = false;
+  }
+  const tools = new Map(generated.map((t) => [t.op.name, t]));
   log(`OpenAPI spec: ${origin}, ${tools.size} tools`);
 
   const base = o.api_url.replace(/\/+$/, "");
@@ -92,13 +126,40 @@ export async function openTools(s: Service, env: Env, log: Log): Promise<ToolSer
     return fetch(url, { method, headers, redirect: "manual", signal: AbortSignal.timeout(60_000), ...(body === undefined ? {} : { body }) });
   };
 
-  const call = async ({ op, upload }: Generated, given: Args, grant: Grant): Promise<CallToolResult> => {
+  const call = async ({ op, upload }: Generated, given: Args, grant: Grant, who: Signed | null): Promise<CallToolResult> => {
     const args = { ...given };
+    const id = upload && urls ? args.upload_id : undefined;
+    if (id !== undefined && id !== null) {
+      if (args.content_base64 != null || args.url != null) throw new ToolError("Give upload_id without content_base64 or url.");
+      if (!who) throw new ToolError(KEY_ONLY);
+      const taken = await files.take(uploadOwner(who), [String(id)]);
+      if ("error" in taken) throw new ToolError(taken.error);
+      let answer: CallToolResult | undefined;
+      try {
+        answer = await run({ op, upload }, args, grant, taken);
+        return answer;
+      } finally {
+        await taken.done(answer !== undefined && !answer.isError);
+      }
+    }
+    if (urls && upload) delete args.upload_id;
+    return run({ op, upload }, args, grant);
+  };
+
+  const run = async ({ op, upload }: Pick<Generated, "op" | "upload">, args: Args, grant: Grant, taken?: Taken): Promise<CallToolResult> => {
     let request: Outgoing;
     if (upload) {
-      const unknown = Object.keys(args).filter((k) => !has(op.places, k) && !["filename", "content_base64", "url"].includes(k));
+      const unknown = Object.keys(args).filter(
+        (k) => !has(op.places, k) && !["filename", "content_base64", "url", ...(taken ? ["upload_id"] : [])].includes(k),
+      );
       if (unknown.length) throw new ToolError(`This upload takes no ${unknown.sort().join(", ")}.`);
-      const file = await fileOf(args, o);
+      let file: UploadFile;
+      if (taken) {
+        const [sent] = taken.files;
+        const name = typeof args.filename === "string" ? plainName(args.filename) : "";
+        for (const k of ["filename", "content_base64", "url", "upload_id"]) delete args[k];
+        file = [name || sent!.filename, await readFile(sent!.path)];
+      } else file = await fileOf(args, o);
       request = buildUpload(op, upload.form, base, args, [file]);
     } else {
       const more = Object.keys(args).filter((k) => !has(op.input.properties, k));
@@ -123,14 +184,26 @@ export async function openTools(s: Service, env: Env, log: Log): Promise<ToolSer
 
   const info = { name: o.name ?? `${s.service_name} MCP`, version, ...(s.icons.length ? { icons: icons(s) } : {}) };
   const options = { capabilities: { tools: {} }, ...(s.instructions ? { instructions: s.instructions } : {}) };
-  const server = (grant: Grant) => {
+  const create = async (args: Args, who: Signed | null): Promise<CallToolResult> => {
+    const unknown = Object.keys(args).find((k) => !(k in CREATE.inputSchema.properties));
+    if (unknown !== undefined) return failed(`${CREATE.name} takes no ${unknown}.`);
+    if (!who) return failed(KEY_ONLY);
+    const { filename, size } = args;
+    if (typeof filename !== "string" || !(size === undefined || size === null || typeof size === "number")) return failed("filename is a text, size a number.");
+    const made = await files.create(uploadOwner(who), { filename, ...(typeof size === "number" ? { size } : {}) });
+    if ("error" in made) return failed(made.error);
+    const result = { ...made, guidance: uploadGuidance(made) };
+    return { structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }] };
+  };
+  const server = (grant: Grant, who: Signed | null) => {
     const mcp = new Server(info, options);
-    mcp.setRequestHandler("tools/list", () => ({ tools: [...tools.values()].map((t) => t.tool) }));
+    mcp.setRequestHandler("tools/list", () => ({ tools: [...(urls ? [CREATE] : []), ...[...tools.values()].map((t) => t.tool)] }));
     mcp.setRequestHandler("tools/call", async ({ params }) => {
+      if (urls && params.name === CREATE.name) return create(params.arguments ?? {}, who);
       const found = tools.get(params.name);
       if (!found) return failed(`Unknown tool: '${params.name}'`);
       try {
-        return await call(found, params.arguments ?? {}, grant);
+        return await call(found, params.arguments ?? {}, grant, who);
       } catch (e) {
         if (e instanceof ToolError) return failed(e.message);
         log(`${params.name}: ${(e as Error).stack}`);
@@ -141,7 +214,7 @@ export async function openTools(s: Service, env: Env, log: Log): Promise<ToolSer
   };
   const uploads = new Map([...tools.values()].flatMap((t) => (t.upload ? [[t.op.name, t.upload] as const] : [])));
   return {
-    mcp: (req, grant) => createMcpHandler(() => server(grant), { legacy: "stateless" }).fetch(req),
+    mcp: (req, grant, who) => createMcpHandler(() => server(grant, who), { legacy: "stateless" }).fetch(req),
     upload: (req, grant) => uploadRoute(req, uploads, o, app, send(grant)),
   };
 }
