@@ -1027,6 +1027,18 @@ def test_a_call_the_app_refuses_leaves_the_upload(pets, backend, ada):
     assert ("photo", "b.png", fake.PNG) in parts(seen)
 
 
+@pytest.mark.parametrize("status", [400, 401, 403, 413, 500])
+def test_a_file_the_app_itself_refuses_may_be_tried_again(pets, backend, ada, status, monkeypatch):
+    made = pets.call(ada, "create_upload", filename="a.png")["structuredContent"]
+    assert httpx.put(made["upload_url"], content=fake.PNG).status_code == 201
+    with monkeypatch.context() as m:
+        m.setattr(backend, "answer", lambda h, r, q: h.send(status, {"message": "not now"}))
+        backend.requests.clear()
+        assert pets.call(ada, "addPhoto", petId="p1", upload_id=made["upload_id"])["isError"] and backend.requests
+    seen = sent(pets, backend, ada, "addPhoto", petId="p1", upload_id=made["upload_id"])
+    assert ("photo", "a.png", fake.PNG) in parts(seen)
+
+
 def test_an_apps_own_key_makes_no_upload(pets, backend, ada):
     made = pets.call(ada, "create_upload", filename="a.png")["structuredContent"]
     assert httpx.put(made["upload_url"], content=fake.PNG).status_code == 201
