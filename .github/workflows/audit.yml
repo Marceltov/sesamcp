@@ -1,0 +1,51 @@
+name: audit
+
+# Known vulnerabilities in what is shipped: both packages' dependencies and the published image. Daily, because an advisory appears
+# without a commit. A red run means: upgrade the dependency, or release again so the image is rebuilt on a fixed base.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/audit.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  # What an app that installs the package gets: the dependencies and the peers, without what tests and the build need.
+  npm:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm audit --omit=dev --audit-level=high
+
+  python:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # The locked versions, without the tests' packages and sesamcp itself.
+      - run: uv export -q --locked --no-dev --no-emit-project --no-hashes -o "$RUNNER_TEMP/requirements.txt"
+      - run: uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip
+
+  # The image people run, Debian's packages included. Only findings that have a fix: the others can't be acted on.
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: anchore/scan-action@v7
+        with:
+          image: ghcr.io/marceltov/sesamcp:latest
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table

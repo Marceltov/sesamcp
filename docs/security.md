@@ -44,4 +44,4 @@ A signed-in client has whatever the app gives that credential. The app's own por
 
 ## Reporting
 
-Report a vulnerability privately through GitHub's *Report a vulnerability* on the repository, not in an issue.
+Report a vulnerability privately through GitHub's [*Report a vulnerability*](https://github.com/Marceltov/sesamcp/security/advisories/new), not in an issue. [SECURITY.md](https://github.com/Marceltov/sesamcp/blob/main/SECURITY.md) says what is covered, which versions get fixes and what each release carries.

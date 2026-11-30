@@ -1,0 +1,92 @@
+# Dependency bumps as pull requests with CI run, merged by hand. A release waits two weeks before it is proposed, and the rest comes
+# grouped on Monday mornings.
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /typescript
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: Dependencies
+    ignore:
+      # @types/node follows the Node the package runs on (engines), by hand.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+    groups:
+      # The peers move together, then next-app-kit and its apps. A bump of the devDependencies needs the same peerDependencies.
+      peers:
+        patterns: ["better-auth", "@better-auth/*", "better-call", "@modelcontextprotocol/*", "better-sqlite3", "kysely", "nodemailer", "zod"]
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: uv
+    directory: /python
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: Dependencies
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: uv
+    directory: /conformance
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: Dependencies
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /python
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: Dependencies
+    ignore:
+      # The Python minor moves with the tests' (CLAUDE.md), by hand.
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: Dependencies
+    groups:
+      actions:
+        patterns: ["*"]
