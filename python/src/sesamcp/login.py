@@ -18,9 +18,11 @@ And, beside it or alone:
 Passwords and tokens from the form are never logged.
 """
 
+import asyncio
 import logging
 import secrets
 from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -40,6 +42,8 @@ TOKEN_PREFIX, STORE_SALT = "sesamcp_", "sesamcp-oauth"
 log = logging.getLogger("sesamcp")
 
 _HASHER = PasswordHasher()
+# A check takes a moment and 64 MiB: not on the event loop, and few at a time.
+_VERIFIERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sesamcp-password")
 # Checked for an unknown user name, so it takes as long as a wrong password and doesn't reveal names.
 _DUMMY_HASH = _HASHER.hash("not a password anyone has")
 WRONG_USER_OR_PASSWORD = "Wrong user name or password."
@@ -126,7 +130,9 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str])
         async def check_login(form: dict) -> dict:
             name, password = form.get("user", "").strip(), form.get("password", "")
             try:
-                ok = _HASHER.verify(users.get(name, _DUMMY_HASH), password) and name in users
+                verified = await asyncio.get_running_loop().run_in_executor(
+                    _VERIFIERS, _HASHER.verify, users.get(name, _DUMMY_HASH), password)
+                ok = verified and name in users
             except (VerificationError, InvalidHashError):
                 ok = False
             if not ok:

@@ -92,9 +92,15 @@ def plain_name(name: str) -> str:
     return "" if plain in (".", "..") else plain
 
 
-def owner_of(*identity: str) -> str:
-    """Whose an upload is: the person's, through this one client."""
-    return _hash(json.dumps(identity))
+def owner_of(person: str, *client: str, of: str | None = None) -> str:
+    """Whose an upload is: the person's, through this one client. All of one person's share that person's room; `of` names
+    who that is where `person` is only one login."""
+    return f"{_hash(of or person)}.{_hash(json.dumps([person, *client]))}"
+
+
+def _person(owner: str) -> str:
+    """Who an owner is, whatever the client."""
+    return m.group(1) if (m := re.match(r"([0-9a-f]{64})\.", owner)) else owner
 
 
 def _no(status: int, why: str) -> JSONResponse:
@@ -107,6 +113,7 @@ class Uploads:
         """`directory` is for this alone: it is cleared. `base_url` is the server's public address."""
         self.directory, self.base_url, self.max_bytes = directory, base_url.rstrip("/"), max_bytes
         self.total, self.ttl, self.per_owner, self.now = max_total_bytes or 4 * max_bytes, ttl, per_owner, now
+        self.share = max(max_bytes, self.total // 2)  # one person never takes all of the room
         self._by_id: dict[str, _Upload] = {}
         self._by_token: dict[str, _Upload] = {}
         self._bytes = 0
@@ -139,7 +146,7 @@ class Uploads:
             raise UploadError("size: the file's size in bytes")
         if size is not None and size > self.max_bytes:
             raise UploadError(f"the file is over this server's limit of {self.max_bytes} bytes")
-        if sum(u.owner == owner for u in self._by_id.values()) >= self.per_owner:
+        if sum(_person(u.owner) == _person(owner) for u in self._by_id.values()) >= self.per_owner:
             raise UploadError(f"{self.per_owner} uploads are open already: use them, or wait until they expire")
         if len(self._by_id) >= MAX_UPLOADS:
             raise UploadError("too many uploads are open: try again in a few minutes")
@@ -188,6 +195,8 @@ class Uploads:
                 self._bytes += len(chunk)
                 if u.size > self.max_bytes:
                     return _no(413, f"over this server's limit of {self.max_bytes} bytes")
+                if sum(o.size for o in self._by_id.values() if _person(o.owner) == _person(u.owner)) > self.share:
+                    return _no(503, "your files take up too much room: use them, or try again in a few minutes")
                 if self._bytes > self.total:
                     return _no(503, "too many files are waiting: try again in a few minutes")
                 file.write(chunk)

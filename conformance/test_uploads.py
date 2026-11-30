@@ -106,14 +106,16 @@ def test_a_person_has_so_many_at_a_time(server, ada):
     create(server, ada)
 
 
-def test_so_much_waits_on_disk(server):
-    one, two = server.tokens().access, server.tokens().access
-    made = [create(server, t) for t in (one, one, two)]
-    assert [put(m, b"x" * 1000).status_code for m in made] == [201, 201, 503]
-    read(server, one, made[0]["upload_id"])
-    assert put(made[2], b"x" * 1000).status_code == 201
-    read(server, one, made[1]["upload_id"])
-    read(server, two, made[2]["upload_id"])
+def test_a_person_has_their_own_room(server):
+    """Half of the server's 2500 bytes, over all their clients; what one takes leaves room for the next."""
+    first, second = (server.tokens("anna@example.com").access for _ in range(2))
+    made = [create(server, t) for t in (first, second)]
+    assert put(made[0], b"x" * 1000).status_code == 201
+    full = put(made[1], b"x" * 1000)
+    assert full.status_code == 503 and "your files" in full.json()["error"]
+    read(server, first, made[0]["upload_id"])
+    assert put(made[1], b"x" * 1000).status_code == 201
+    read(server, second, made[1]["upload_id"])
 
 
 def test_without_a_sign_in_there_is_none(server):

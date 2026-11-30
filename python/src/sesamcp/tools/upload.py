@@ -30,7 +30,7 @@ from starlette.responses import JSONResponse, Response
 from sesamcp.tools.body import refuse_empty_path
 from sesamcp.signin.provider import STATIC_CLIENT_ID
 from sesamcp.uploads import CREATE_UPLOAD, FILENAME, SIZE, UploadError, Uploads, guidance, owner_of, plain_name
-from sesamcp.tools.files import _FileTool, filename_of
+from sesamcp.tools.files import OverLimit, _FileTool, _in_route, filename_of
 
 log = logging.getLogger("sesamcp")
 
@@ -176,7 +176,9 @@ def _owner() -> str:
     access = get_access_token()
     if access is None or access.client_id == STATIC_CLIENT_ID:
         raise ToolError(KEY_ONLY)
-    return owner_of(json.dumps(access.claims.get("grant"), sort_keys=True), access.client_id)
+    grant = access.claims.get("grant") or {}
+    same = {k: v for k, v in grant.items() if k not in ("connection", "client_name", "linked")}  # over all clients
+    return owner_of(json.dumps(grant, sort_keys=True), access.client_id, of=json.dumps(same, sort_keys=True))
 
 
 def add_create_upload(mcp, uploads: Uploads) -> None:
@@ -342,16 +344,19 @@ def register_upload_route(mcp, tools: dict[str, OpenAPITool], auth, client, limi
         bad = [k for k in fields if director.places.get(k, {}).get("location") != "body"]
         if bad:
             return refuse(400, f"unknown form fields {bad}")
-        token = _files.set(files)
+        token, route = _files.set(files), _in_route.set(True)
         try:
             built = director.build(tool._route, {**arguments, **fields}, str(client.base_url))
             answer = await client.send(client.build_request(
                 built.method, str(built.url), headers=list(built.headers.raw), content=built.read()))
+        except OverLimit as e:
+            return refuse(502, str(e))
         except ToolError as e:  # the app's 401/403, explained (tools.refusal)
             return refuse(403, str(e))
         except httpx2.HTTPError as e:
             return refuse(502, f"the app is unreachable: {type(e).__name__}")
         finally:
+            _in_route.reset(route)
             _files.reset(token)
         return Response(answer.content, answer.status_code,
                         media_type=answer.headers.get("content-type", "text/plain"),

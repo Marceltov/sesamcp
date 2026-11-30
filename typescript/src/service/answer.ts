@@ -72,6 +72,9 @@ export async function readUpTo(body: ReadableStream<Uint8Array> | null, limit: n
   return Buffer.concat(chunks);
 }
 
+/** An error's text; none when it is over the limit: an error that long says nothing, its status does. */
+const errorText = async (r: Response, limit: number): Promise<string> => new TextDecoder().decode((await readUpTo(r.body, limit)) ?? new Uint8Array());
+
 /** The app's own reason for an error answer, when it gives one. */
 function message(text: string, status: number): string {
   try {
@@ -97,17 +100,17 @@ export async function refuse(r: Response, method: string, url: string, app: App)
     );
   const where = app.hint ? `${app.service} (${app.hint})` : app.service;
   throw new ToolError(
-    `${app.service} refused ${what} (HTTP 403): ${message(await r.text(), 403)}. The person's login lacks the permission for this; they can widen it in ${where} or sign in again with one that has it.`,
+    `${app.service} refused ${what} (HTTP 403): ${message(await errorText(r, app.limit), 403)}. The person's login lacks the permission for this; they can widen it in ${where} or sign in again with one that has it.`,
   );
 }
 
 const text = (t: string): CallToolResult => ({ content: [{ type: "text", text: t }] });
 
-async function failure(r: Response): Promise<never> {
+async function failure(r: Response, limit: number): Promise<never> {
   let what = `HTTP error ${r.status}: ${r.statusText || STATUS_CODES[r.status] || ""}`;
   const location = r.headers.get("location");
   if (r.status >= 300 && r.status < 400 && location) what += ` - Location: ${location}`;
-  const body = await r.text();
+  const body = await errorText(r, limit);
   let shown = body;
   try {
     shown = JSON.stringify(JSON.parse(body));
@@ -118,7 +121,7 @@ async function failure(r: Response): Promise<never> {
 }
 
 export async function result(r: Response, tool: string, limit: number): Promise<CallToolResult> {
-  if (!r.ok) return failure(r);
+  if (!r.ok) return failure(r, limit);
   const mime = (r.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (!isText(mime)) {
     const declared = r.headers.get("content-length") ?? "";
@@ -135,7 +138,9 @@ export async function result(r: Response, tool: string, limit: number): Promise<
     const uri = `file:///${encodeURIComponent(name)}`;
     return { content: [{ type: "resource", resource: { uri, mimeType: mime, blob } }] };
   }
-  const body = await r.text();
+  const read = await readUpTo(r.body, limit);
+  if (!read) throw new ToolError(`The answer is over this server's limit of ${limit} bytes.`);
+  const body = new TextDecoder().decode(read);
   let json: unknown;
   try {
     json = JSON.parse(body);

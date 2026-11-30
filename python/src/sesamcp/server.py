@@ -12,7 +12,6 @@ without it the server takes the app's own token in the Authorization header (tok
 
 import logging
 import os
-import re
 import sys
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from pathlib import Path
@@ -36,6 +35,7 @@ from sesamcp.tools.describe import describer
 from sesamcp.tools.files import MAX_FILE_BYTES, answer_files, file_hook
 from sesamcp.tools.refusal import refusal_hook
 from sesamcp.tools.select import select_operations
+from sesamcp.tools.urls import without_secrets
 from sesamcp.uploads import Uploads
 from sesamcp.tools.upload import MAX_UPLOAD_BYTES, Fetcher, add_create_upload, drop_upload_id, register_upload_route, take_files, takes_upload_id
 
@@ -66,8 +66,8 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
     client.auth = GrantAuth(headers_for, static_variable)
     prefix = urlsplit(str(client.base_url)).path.rstrip("/")
     client.event_hooks = {**client.event_hooks,
-                          "response": [*client.event_hooks["response"], refusal_hook(service_name, prefix, permission_hint),
-                                       file_hook(max_file_bytes)]}
+                          "response": [*client.event_hooks["response"], file_hook(max_file_bytes),
+                                       refusal_hook(service_name, prefix, permission_hint)]}
     describe = describer(guides, **annotation_sets)
 
     uploads: dict = {}
@@ -118,12 +118,6 @@ def register_routes(mcp: FastMCP, favicon: str | None = None) -> None:
     @mcp.custom_route(FAVICON_PATH, methods=["GET"])
     async def icon(_: Request) -> Response:
         return RedirectResponse(favicon, status_code=302) if favicon else Response(status_code=404)
-
-
-def without_secrets(text: str) -> str:
-    """URLs as they may be logged and shown: without userinfo and query, where credentials stand."""
-    text = re.sub(r"(\w://)[^\s/?#'\"]*@", r"\1", text)
-    return re.sub(r"(\w://[^\s?#'\"]*)\?[^\s'\"]*", r"\1?...", text)
 
 
 def build_error_server(name: str, error: BaseException) -> FastMCP:

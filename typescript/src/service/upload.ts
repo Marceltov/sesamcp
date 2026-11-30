@@ -151,7 +151,9 @@ export async function uploadRoute(
       "content-security-policy": "sandbox", // the app's file, on the sign-in's own address
     };
     const bodiless = [204, 205, 304].includes(answer.status);
-    return new Response(bodiless ? null : await answer.arrayBuffer(), { status: answer.status, headers });
+    const data = bodiless ? null : await readUpTo(answer.body, app.limit);
+    if (!bodiless && !data) return no(502, `The answer is over this server's limit of ${app.limit} bytes.`);
+    return new Response(data && new Uint8Array(data), { status: answer.status, headers });
   } catch (e) {
     if (e instanceof ToolError) return no(403, e.message);
     return no(502, `the app is unreachable: ${(e as Error).name}`);

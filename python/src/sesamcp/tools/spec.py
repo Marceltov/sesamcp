@@ -14,6 +14,8 @@ from pathlib import Path
 import httpx2
 import yaml
 
+from sesamcp.tools.urls import without_secrets
+
 
 class SpecError(RuntimeError):
     pass
@@ -108,7 +110,7 @@ def resolve_spec(source: SpecSource, *, transport=None, sleep: Callable[[float],
         except SpecError as e:
             if not source.bundled:
                 raise
-            print(f"Could not download the OpenAPI spec: {e} Falling back to the bundled {source.bundled.name}, "
+            print(f"Could not download the OpenAPI spec: {without_secrets(str(e))} Falling back to the bundled {source.bundled.name}, "
                   "which may not match the running version.", file=sys.stderr)
     if source.bundled:
         return load_spec(Path(source.bundled)), f"{Path(source.bundled).name} (bundled)"

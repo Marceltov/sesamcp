@@ -461,7 +461,7 @@ export function operation(spec: Spec, name: string, method: string, path: string
   return { name, method, path, text: String(text), input: (inlined(input) ?? input) as Operation["input"], places, path_args, body: b, schemas: own };
 }
 
-const slug = (s: string) =>
+export const slug = (s: string) =>
   s
     .replace(/[\s\-.]+/g, "_")
     .replace(/[^a-zA-Z0-9_]/g, "")

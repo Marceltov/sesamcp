@@ -157,3 +157,107 @@ def test_hops_that_fit_are_not_warned_about(target, backend, tmp_path, header):
     with running(target, config(backend.url), backend, tmp_path) as s:
         guesses(s, backend, [(header, key(1))])
         assert HINT not in (tmp_path / "server.log").read_text()
+
+
+# -- the review's smaller findings ---------------------------------------------------------------------
+
+class App:
+    """An app that answers every path with what a test put there."""
+
+    def __init__(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        answers = self.answers = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.rfile.read(int(self.headers.get("content-length") or 0))
+                status, mime, body = answers.get(self.path, (200, "application/json", b"{}"))
+                self.send_response(status)
+                self.send_header("content-type", mime)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except OSError:
+                    pass  # the service had enough
+            do_POST = do_GET
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+
+FILE_BODY = {"content": {"multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {
+    "file": {"type": "string", "format": "binary"}}}}}}
+ANSWERS = {"openapi": "3.1.0", "info": {"title": "T", "version": "1"}, "paths": {
+    "/answer": {"get": {"operationId": "answer", "responses": {"200": {"description": "ok"}}}},
+    "/send": {"post": {"operationId": "send", "requestBody": FILE_BODY, "responses": {"200": {"description": "ok"}}}}}}
+
+
+@pytest.fixture
+def limited(target, backend, tmp_path):
+    app = App()
+    app.answers["/openapi.json"] = (200, "application/json", json.dumps(ANSWERS).encode())
+    c = config(backend.url)
+    c["openapi"] = {"spec": {"url": f"{app.url}/openapi.json", "wait": 1}, "api_url": app.url, "max_file_bytes": 2000, "max_upload_bytes": 1000}
+    with running(target, c, backend, tmp_path) as s:
+        yield s, app, s.connect(api_key="key-ada").access
+    app.server.shutdown()
+
+
+@pytest.mark.parametrize("mime", ["text/plain", "application/json"])
+@pytest.mark.parametrize("status", [200, 403, 500])
+def test_text_and_errors_keep_the_limit_too(limited, mime, status):
+    s, app, token = limited
+    for size, over in ((1500, False), (5000, True)):
+        app.answers["/answer"] = (status, mime, json.dumps({"detail": "z" * size}).encode())
+        text = json.dumps(body_of(s.rpc("tools/call", {"name": "answer", "arguments": {}}, token=token))["result"])
+        assert ("zzz" not in text) is over, text[:200]
+        if status == 200 and over:
+            assert "limit of 2000 bytes" in text
+        if status == 500:
+            assert "500" in text
+
+
+@pytest.mark.parametrize("status", [200, 403, 500])
+def test_the_upload_routes_answer_keeps_the_limit(limited, status):
+    s, app, token = limited
+    app.answers["/send"] = (status, "text/plain", b"z" * 5000)
+    r = httpx.post(f"{s.base}/upload/send", headers={"authorization": f"Bearer {token}"}, files={"file": ("a", b"a")})
+    assert r.status_code == (403 if status == 403 else 502) and "zzz" not in r.text
+
+
+def test_one_person_takes_half_of_the_upload_room(limited):
+    s, _, first = limited  # room for 4 files of 1000
+    logins = [first, *(s.connect(api_key="key-ada").access for _ in range(2))]
+    made = [body_of(s.rpc("tools/call", {"name": "create_upload", "arguments": {"filename": "a"}}, token=t))["result"]["structuredContent"] for t in logins]
+    told = [httpx.put(m["upload_url"], content=b"x" * 1000).status_code for m in made]
+    assert told == [201, 201, 503]  # the same key over three clients is one person
+
+
+@pytest.mark.parametrize("name, fits", [("search-pets", True), ("search_pets", True), ("serch-pets", False)])
+def test_a_guide_for_no_operation_is_refused(target, backend, tmp_path, name, fits):
+    with running(target, bundled(backend, tmp_path, guides={name: "Search well."}), backend, tmp_path) as s:
+        if fits:
+            tools = body_of(s.rpc("tools/list", token=s.connect(api_key="key-ada").access))["result"]["tools"]
+            assert any("Search well." in t["description"] for t in tools)
+        else:
+            assert "openapi.guides names serch-pets" in startup_error(s)
+
+
+URLS = ["http://localhost:1/hunter2/openapi.json", "http://localhost:1/a?k=hunter2", "http://u:hunter2@localhost:1/a",
+        "http://localhost:1/a#hunter2", "http://u:p@localhost:1/hunter2@x"]
+
+
+@pytest.mark.parametrize("url", URLS)
+@pytest.mark.parametrize("fallback", [False, True])
+def test_no_part_of_a_url_but_its_host_is_told(target, backend, tmp_path, url, fallback):
+    c = bundled(backend, tmp_path)
+    c["openapi"]["spec"] = {"url": url, "wait": 0, **({"bundled": "spec.json"} if fallback else {})}
+    with running(target, c, backend, tmp_path) as s:
+        said = (tmp_path / "server.log").read_text() + ("" if fallback else startup_error(s))
+    assert "hunter2" not in said and "http" in said

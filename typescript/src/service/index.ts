@@ -9,11 +9,12 @@ import { readUpTo } from "./answer.js";
 import { allowedHosts, type Config, type Env } from "./config.js";
 import { headersFor } from "./credentials.js";
 import { loginHooks, type Log } from "./login.js";
+import { withoutSecrets } from "./urls.js";
 import { peers } from "./limit.js";
 import { OAuth } from "./oauth.js";
 import { Forwarder } from "./proxy.js";
 import { Login } from "./signin.js";
-import { errorServer, openTools, withoutSecrets, type ToolServer } from "./tools.js";
+import { errorServer, openTools, type ToolServer } from "./tools.js";
 
 export { ConfigError, loadConfig, loadServiceConfig } from "./config.js";
 export type { Config, Env, Service } from "./config.js";

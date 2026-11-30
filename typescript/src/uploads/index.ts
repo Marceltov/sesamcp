@@ -53,6 +53,9 @@ export function plainName(name: string): string {
   return plain === "." || plain === ".." ? "" : plain;
 }
 
+/** Who an owner is, whatever the client. */
+const personOf = (owner: string): string => /^([0-9a-f]{64})\./.exec(owner)?.[1] ?? owner;
+
 /** The disk failed, not the sender. */
 class DiskError extends Error {}
 const disk = (cause: unknown): never => {
@@ -64,6 +67,7 @@ export class Uploads {
   private readonly byId = new Map<string, Upload>();
   private readonly ttl: number;
   private readonly total: number;
+  private readonly share: number; // one person never takes all of the room
   private readonly perOwner: number;
   private readonly now: () => number;
   private bytes = 0;
@@ -71,11 +75,15 @@ export class Uploads {
   constructor(private readonly o: UploadsOptions) {
     this.ttl = (o.ttlSeconds ?? 15 * 60) * 1000;
     this.total = o.maxTotalBytes ?? 4 * o.maxBytes;
+    this.share = Math.max(o.maxBytes, Math.floor(this.total / 2));
     this.perOwner = o.perOwner ?? 20;
     this.now = o.now ?? Date.now;
     rmSync(o.dir, { recursive: true, force: true });
     mkdirSync(o.dir, { recursive: true, mode: 0o700 });
   }
+
+  /** What one person's files take, over all their clients. */
+  private taken = (owner: string) => [...this.byId.values()].reduce((sum, u) => (personOf(u.owner) === personOf(owner) ? sum + u.size : sum), 0);
 
   private path = (u: Upload) => join(this.o.dir, u.id);
 
@@ -102,7 +110,7 @@ export class Uploads {
     const { size } = file;
     if (size !== undefined && (!Number.isSafeInteger(size) || size < 1)) return { error: "size: the file's size in bytes" };
     if (size !== undefined && size > this.o.maxBytes) return { error: `the file is over this server's limit of ${this.o.maxBytes} bytes` };
-    if ([...this.byId.values()].filter((u) => u.owner === owner).length >= this.perOwner)
+    if ([...this.byId.values()].filter((u) => personOf(u.owner) === personOf(owner)).length >= this.perOwner)
       return { error: `${this.perOwner} uploads are open already: use them, or wait until they expire` };
     if (this.byId.size >= MAX_UPLOADS) return { error: "too many uploads are open: try again in a few minutes" };
     const token = randomBytes(32).toString("base64url");
@@ -168,6 +176,7 @@ export class Uploads {
         u.size += value.byteLength;
         this.bytes += value.byteLength;
         if (u.size > this.o.maxBytes) return answer(413, { error: `over this server's limit of ${this.o.maxBytes} bytes` });
+        if (this.taken(u.owner) > this.share) return answer(503, { error: "your files take up too much room: use them, or try again in a few minutes" });
         if (this.bytes > this.total) return answer(503, { error: "too many files are waiting: try again in a few minutes" });
         await file.writeFile(value).catch(disk);
       }
@@ -213,8 +222,10 @@ export class Uploads {
   }
 }
 
-/** Whose an upload is: the person's, through this one client. */
-export const uploadOwner = (who: Pick<Who, "person" | "clientId">): string => hash(JSON.stringify([who.person, who.clientId]));
+/** Whose an upload is: the person's, through this one client. All of one person's share that person's room; `of` names who that is where
+ * `person` is only one login. */
+export const uploadOwner = (who: Pick<Who, "person" | "clientId">, of: string = who.person): string =>
+  `${hash(of)}.${hash(JSON.stringify([who.person, who.clientId]))}`;
 
 /** What to do with a new upload. */
 export const uploadGuidance = (u: NewUpload): string[] => [

@@ -20,6 +20,12 @@ TEXT = {"application/json", "application/xml", "application/javascript", "applic
 
 # set while a generated tool runs: a hand-written tool on the same client reads its answers itself
 _in_tool: contextvars.ContextVar[bool] = contextvars.ContextVar("sesamcp_in_tool", default=False)
+# set while the upload route sends: its answer goes back as it is, up to the limit
+_in_route: contextvars.ContextVar[bool] = contextvars.ContextVar("sesamcp_in_route", default=False)
+
+
+class OverLimit(ToolError):
+    """The app's answer is larger than this server returns."""
 
 
 class _FileAnswer(Exception):
@@ -47,23 +53,30 @@ def filename_of(disposition: str) -> str | None:
 
 
 def file_hook(limit: int):
-    """An httpx2 response hook: reads a file while it streams, and stops once it is over `limit`."""
+    """An httpx2 response hook: reads an answer while it streams, and stops once it is over `limit`."""
 
     async def read_file(response: httpx2.Response) -> None:
         mime = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-        if not _in_tool.get() or not response.is_success or _is_text(mime):
+        if not (_in_tool.get() or _in_route.get()):
             return
+        file = _in_tool.get() and response.is_success and not _is_text(mime)
+        what = "file" if file else "answer"
         declared = response.headers.get("content-length", "")
-        if declared.isdecimal() and int(declared) > limit:
-            raise ToolError(f"The file is {declared} bytes, over this server's limit of {limit} bytes.")
+        over = f"{declared} bytes, " if declared.isdecimal() and int(declared) > limit else ""
         data = bytearray()
-        async for chunk in response.aiter_bytes():
-            data += chunk
-            if len(data) > limit:
-                raise ToolError(f"The file is over this server's limit of {limit} bytes.")
-        if data:
+        if not over:
+            async for chunk in response.aiter_bytes():
+                data += chunk
+                if len(data) > limit:
+                    break
+        if over or len(data) > limit:
+            await response.aclose()
+            if response.is_success or (_in_route.get() and response.status_code not in (401, 403)):
+                raise OverLimit(f"The {what} is {over}over this server's limit of {limit} bytes.")
+            data.clear()  # an error this long says nothing; its status does
+        if data and file:
             raise _FileAnswer(bytes(data), mime, filename_of(response.headers.get("content-disposition", "")))
-        response._content = b""  # the stream is used up; an empty answer stays an empty text
+        response._content = bytes(data)  # the stream is used up
     return read_file
 
 

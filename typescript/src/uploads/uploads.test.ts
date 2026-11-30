@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { plainName, Uploads, type NewUpload } from "./index.js";
+import { plainName, uploadOwner, Uploads, type NewUpload } from "./index.js";
 
 let now = 0;
 let dir = "";
@@ -158,5 +158,41 @@ describe("what is not the sender's fault", () => {
     const { rmdirSync } = await import("node:fs");
     if (existsSync(blocker)) rmdirSync(blocker);
     expect((await put(u, made)).status).toBe(201);
+  });
+});
+
+describe("room", () => {
+  const put = (u: Uploads, made: NewUpload) =>
+    u.receive(new Request(made.upload_url, { method: "PUT", body: "x".repeat(100) }), made.upload_url.split("/").at(-1)!);
+  const owner = (who: string, clientId: string) => uploadOwner({ person: who, clientId });
+
+  it("one person takes half of it, over all their clients", async () => {
+    const u = open({ maxTotalBytes: 400 });
+    const told = [];
+    for (const [who, client] of [
+      ["a", "1"],
+      ["a", "2"],
+      ["a", "3"],
+      ["b", "1"],
+    ] as const)
+      // prettier-ignore
+      told.push((await put(u, (await u.create(owner(who, client), { filename: "f" })) as NewUpload)).status);
+    expect(told).toEqual([201, 201, 503, 201]);
+  });
+
+  it("all of them together take no more than all of it", async () => {
+    const u = open({ maxTotalBytes: 250 });
+    const told = [];
+    for (const who of ["a", "b", "c"]) told.push((await put(u, (await u.create(owner(who, "1"), { filename: "f" })) as NewUpload)).status);
+    expect(told).toEqual([201, 201, 503]);
+  });
+
+  it("another client of the same person doesn't take its files, and counts towards its number", async () => {
+    const u = open({ perOwner: 1 });
+    const made = (await u.create(owner("a", "1"), { filename: "f" })) as NewUpload;
+    await put(u, made);
+    expect(await u.take(owner("a", "2"), [made.upload_id])).toHaveProperty("error");
+    expect(await u.create(owner("a", "2"), { filename: "f" })).toHaveProperty("error");
+    expect(await u.create(owner("b", "1"), { filename: "f" })).not.toHaveProperty("error");
   });
 });

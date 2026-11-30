@@ -120,6 +120,30 @@ def check_names(spec: dict, sets: dict[str, list[str]], *, ours: bool) -> None:
             log.warning(problem)
 
 
+def check_guides(spec: dict, guides: dict[str, str], *, ours: bool) -> None:
+    """The same for guides, which may also go by a tool's name."""
+    ids, names = set(), set()
+    for path, item in spec["paths"].items():
+        for method, op in item.items():
+            if isinstance(op, dict) and method in METHODS:
+                own = op.get("operationId") or ""
+                ids.add(own)
+                names.add((_slug(own.split("__")[0] or op.get("summary") or f"{method}_{path}") or _slug(f"{method}_{path}"))[:56])
+    if unknown := sorted(g for g in guides if g not in ids and g not in names and re.sub(r"_\d+$", "", g) not in names):
+        problem = f"openapi.guides names {', '.join(unknown)}, which the spec does not have"
+        if ours:
+            raise ConfigError(problem)
+        log.warning(problem)
+
+
+METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+
+
+def _slug(text: str) -> str:
+    """A tool's name, as FastMCP makes it."""
+    return re.sub(r"_+", "_", re.sub(r"[^a-zA-Z0-9_]", "", re.sub(r"[\s\-.]+", "_", text))).strip("_")
+
+
 def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, env: dict | None = None,
                       api_transport: httpx2.AsyncBaseTransport | None = None,
                       spec_transport: httpx2.BaseTransport | None = None,
@@ -141,6 +165,7 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
             spec = patched(spec, overlay)
         static_headers = {k: spec_values(v, spec) for k, v in openapi.headers.items()}
         check_names(spec, openapi.annotation_sets, ours=bool(openapi.spec.file))
+        check_guides(spec, openapi.guides, ours=bool(openapi.spec.file))
         spec = without_headers(spec, {*service.upstream_headers, *static_headers, "Authorization"})
     except Exception as e:  # noqa: BLE001 — every cause is shown by the error server
         return failed(e)

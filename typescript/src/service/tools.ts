@@ -8,6 +8,7 @@ import type { Env, Service } from "./config.js";
 import type { Grant, Log } from "./login.js";
 import { namer, operation, type Operation } from "./operation.js";
 import { build, takesMore, type Args, type Outgoing } from "./request.js";
+import { withoutSecrets } from "./urls.js";
 import { checkNames, patched, resolveSpec, resolveToolsets, selected, specValues, type Node, type Spec } from "./spec.js";
 import { buildUpload, fileOf, formOf, uploadRoute, uploadTool, type Upload, type UploadFile } from "./upload.js";
 import { CREATE_UPLOAD, plainName, uploadGuidance, uploadOwner, type Taken, type Uploads } from "../uploads/index.js";
@@ -104,6 +105,9 @@ const CREATE = {
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
 } satisfies Tool;
 
+/** Each login is a person of its own here; what it stands for at the app says whose room its files take. */
+const ownerOf = (who: Signed, grant: Grant): string => uploadOwner(who, JSON.stringify(Object.entries(grant).sort(([a], [b]) => (a < b ? -1 : 1))));
+
 const failed = (text: string): CallToolResult => ({ content: [{ type: "text", text }], isError: true });
 
 /** Loads the spec and generates the tools. Fails with the reason when there is nothing to serve. */
@@ -143,7 +147,7 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
     if (id !== undefined && id !== null) {
       if (args.content_base64 != null || args.url != null) throw new ToolError("Give upload_id without content_base64 or url.");
       if (!who) throw new ToolError(KEY_ONLY);
-      const taken = await files.take(uploadOwner(who), [String(id)]);
+      const taken = await files.take(ownerOf(who, grant), [String(id)]);
       if ("error" in taken) throw new ToolError(taken.error);
       let answer: CallToolResult | undefined;
       try {
@@ -195,13 +199,13 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
 
   const info = { name: o.name ?? `${s.service_name} MCP`, version, ...(s.icons.length ? { icons: icons(s) } : {}) };
   const options = { capabilities: { tools: {} }, ...(s.instructions ? { instructions: s.instructions } : {}) };
-  const create = async (args: Args, who: Signed | null): Promise<CallToolResult> => {
+  const create = async (args: Args, who: Signed | null, grant: Grant): Promise<CallToolResult> => {
     const unknown = Object.keys(args).find((k) => !(k in CREATE.inputSchema.properties));
     if (unknown !== undefined) return failed(`${CREATE.name} takes no ${unknown}.`);
     if (!who) return failed(KEY_ONLY);
     const { filename, size } = args;
     if (typeof filename !== "string" || !(size === undefined || size === null || typeof size === "number")) return failed("filename is a text, size a number.");
-    const made = await files.create(uploadOwner(who), { filename, ...(typeof size === "number" ? { size } : {}) });
+    const made = await files.create(ownerOf(who, grant), { filename, ...(typeof size === "number" ? { size } : {}) });
     if ("error" in made) return failed(made.error);
     const result = { ...made, guidance: uploadGuidance(made) };
     return { structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }] };
@@ -210,7 +214,7 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
     const mcp = new Server(info, options);
     mcp.setRequestHandler("tools/list", () => ({ tools: [...(urls ? [CREATE] : []), ...[...tools.values()].map((t) => t.tool)] }));
     mcp.setRequestHandler("tools/call", async ({ params }) => {
-      if (urls && params.name === CREATE.name) return create(params.arguments ?? {}, who);
+      if (urls && params.name === CREATE.name) return create(params.arguments ?? {}, who, grant);
       const found = tools.get(params.name);
       if (!found) return failed(`Unknown tool: '${params.name}'`);
       try {
@@ -242,9 +246,6 @@ function withoutSent(spec: Spec, names: Set<string>): Spec {
   const paths = Object.entries(spec.paths).map(([path, item]) => [path, Object.fromEntries(Object.entries(trim(item) as Node).map(([k, v]) => [k, trim(v)]))]);
   return { ...spec, paths: Object.fromEntries(paths) as Record<string, Node> };
 }
-
-/** URLs as they may be logged and shown: without userinfo and query, where credentials stand. */
-export const withoutSecrets = (text: string): string => text.replace(/(\w:\/\/)[^\s/?#'"]*@/g, "$1").replace(/(\w:\/\/[^\s?#'"]*)\?[^\s'"]*/g, "$1?...");
 
 /** A stand-in that reports a startup failure over a live connection instead of dying opaquely. */
 export function errorServer(name: string, error: Error): (req: Request) => Promise<Response> {

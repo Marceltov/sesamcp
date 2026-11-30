@@ -40,7 +40,7 @@ A signed-in client has whatever the app gives that credential. The app's own por
 
 ## Upload URLs
 
-`create_upload` hands a URL to the model, so treat it as seen. It is 32 random bytes, stored only as a hash, works for 15 minutes, takes one file and can read nothing. The file is usable only by the person and client that made the upload. Number per person, size and total on disk are limited. A reverse proxy's access log holds the URL; by then it has been used or has expired.
+`create_upload` hands a URL to the model, so treat it as seen. It is 32 random bytes, stored only as a hash, works for 15 minutes, takes one file and can read nothing. The file is usable only by the person and client that made the upload. Number and room per person, size and total on disk are limited; one person is at most half of the room, over all their clients. Where each sign-in gets a new key (`exchange`), each counts as a person. A reverse proxy's access log holds the URL; by then it has been used or has expired.
 
 ## Reporting
 

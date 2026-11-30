@@ -6,6 +6,8 @@ import { find, type JSONValue } from "json-p3";
 import { parse as parseYaml } from "yaml";
 import { ConfigError, type OpenApi, type SpecSource } from "./config.js";
 import { has, isObject, pick } from "./credentials.js";
+import { slug } from "./operation.js";
+import { withoutSecrets } from "./urls.js";
 import type { Log } from "./login.js";
 
 export type Node = Record<string, unknown>;
@@ -80,7 +82,9 @@ export async function resolveSpec(s: SpecSource, log: Log): Promise<[Spec, strin
       return [parseSpec(await (await get(url, s.url ? s.wait : 0)).text(), url), url];
     } catch (e) {
       if (!(e instanceof SpecError) || !s.bundled) throw e;
-      log(`Could not download the OpenAPI spec: ${e.message} Falling back to the bundled ${basename(s.bundled)}, which may not match the running version.`);
+      log(
+        `Could not download the OpenAPI spec: ${withoutSecrets(e.message)} Falling back to the bundled ${basename(s.bundled)}, which may not match the running version.`,
+      );
     }
   }
   return load(s.bundled!, `${basename(s.bundled!)} (bundled)`);
@@ -178,6 +182,22 @@ export function checkNames(spec: Spec, o: OpenApi, log: Log): void {
     if (o.spec.file) throw new ConfigError(problem);
     log(problem);
   }
+  // a guide may also go by its tool's name
+  const named = new Set<string>();
+  for (const [path, item] of Object.entries(spec.paths))
+    for (const method of METHODS) {
+      const op = isObject(item) ? item[method] : undefined;
+      if (!isObject(op)) continue;
+      const id = typeof op.operationId === "string" ? op.operationId : "";
+      const endpoint = `${method}_${path}`;
+      known.add(id);
+      named.add((slug(id.split("__")[0] || (typeof op.summary === "string" && op.summary) || endpoint) || slug(endpoint)).slice(0, 56));
+    }
+  const unknown = Object.keys(o.guides).filter((g) => !known.has(g) && !named.has(g) && !named.has(g.replace(/_\d+$/, ""))).sort(); // prettier-ignore
+  if (!unknown.length) return;
+  const problem = `openapi.guides names ${unknown.join(", ")}, which the spec does not have`;
+  if (o.spec.file) throw new ConfigError(problem);
+  log(problem);
 }
 
 /** `/pets/{petId}` is in `pets`; with prefix `/api/`, `/api/documents/1/` in `documents`. */

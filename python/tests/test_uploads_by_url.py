@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from starlette.requests import Request
 
-from sesamcp.uploads import UploadError, Uploads, plain_name
+from sesamcp.uploads import UploadError, Uploads, owner_of, plain_name
 
 
 @pytest.fixture
@@ -87,3 +87,28 @@ def test_a_restart_clears_what_waited(uploads, tmp_path):
 
 def test_a_name_only():
     assert [plain_name(n) for n in ("a/b.3mf", "..\\c", "d\n", "..", "x/", " e ")] == ["b.3mf", "c", "d", "", "", "e"]
+
+
+def big(uploads, owner):
+    return put(uploads, uploads.create(owner, "f"), {"type": "http.request", "body": b"x" * 100})
+
+
+def test_one_person_takes_half_of_the_room_over_all_their_clients(tmp_path):
+    u = Uploads(tmp_path / "w", base_url="https://x.test", max_bytes=100, max_total_bytes=400)
+    assert [big(u, owner_of(*who)) for who in (("a", "1"), ("a", "2"), ("a", "3"), ("b", "1"))] == [201, 201, 503, 201]
+
+
+def test_all_of_them_take_no_more_than_the_room(tmp_path):
+    u = Uploads(tmp_path / "w", base_url="https://x.test", max_bytes=100, max_total_bytes=250)
+    assert [big(u, owner_of(who, "1")) for who in "abc"] == [201, 201, 503]
+
+
+def test_another_client_of_the_same_person(tmp_path):
+    u = Uploads(tmp_path / "w", base_url="https://x.test", max_bytes=100, per_owner=1)
+    made = u.create(owner_of("a", "1"), "f")
+    put(u, made)
+    with pytest.raises(UploadError, match="no upload"):
+        u.take(owner_of("a", "2"), [made["upload_id"]])
+    with pytest.raises(UploadError, match="uploads are open"):
+        u.create(owner_of("a", "2"), "f")
+    u.create(owner_of("b", "1"), "f")
