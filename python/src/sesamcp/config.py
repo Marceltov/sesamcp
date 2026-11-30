@@ -555,6 +555,12 @@ def _resolve_paths(data: Any, base: Path) -> None:
         at("openapi")["overlays"] = [str(base / str(p)) for p in overlays]
 
 
+def _where(e: yaml.YAMLError) -> str:
+    """What is wrong and where, without the line itself: the values from the environment stand in it."""
+    mark = getattr(e, "problem_mark", None)
+    return f": line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+
+
 def load_service_config(path: Path, env: Mapping[str, str]) -> ServiceConfig:
     try:
         text = path.read_text()
@@ -563,7 +569,7 @@ def load_service_config(path: Path, env: Mapping[str, str]) -> ServiceConfig:
     try:
         data = yaml.safe_load(_substitute(text, env))
     except yaml.YAMLError as e:
-        raise ConfigError(f"{path} is not valid YAML: {e}") from None
+        raise ConfigError(f"{path} is not valid YAML{_where(e)}") from None
     try:
         _resolve_paths(data, path.parent)
         proxy = ServiceConfig.model_validate(data or {})

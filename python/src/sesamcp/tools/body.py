@@ -13,6 +13,22 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.providers.openapi import OpenAPITool
 
 
+def _empty(value) -> bool:
+    if isinstance(value, dict):
+        return all(_empty(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return not value or any(_empty(v) for v in value)
+    return value == ""
+
+
+def refuse_empty_path(route, arguments) -> None:
+    """An empty value would address another resource: DELETE /pets/{id} would become DELETE /pets/."""
+    places = getattr(route, "parameter_map", None) or {}
+    for name, value in arguments.items():
+        if (places.get(name) or {}).get("location") == "path" and _empty(value):
+            raise ToolError(f"Path parameter '{name}' cannot be empty")
+
+
 def _object_body(route) -> bool:
     body = route.request_body
     content_type, schema = next(iter((body.content_schema or {}).items()), ("", None)) if body else ("", None)
@@ -31,6 +47,7 @@ class _PassingDirector:
         self.inner, self.declared = inner, declared
 
     def build(self, route, arguments, base_url="http://localhost"):
+        refuse_empty_path(route, arguments)
         extra = {k: v for k, v in arguments.items() if k not in self.declared}
         request = self.inner.build(route, {k: v for k, v in arguments.items() if k in self.declared}, base_url)
         if not extra:
@@ -43,6 +60,7 @@ class _PassingDirector:
 
 class _Refusing(_PassingDirector):
     def build(self, route, arguments, base_url="http://localhost"):
+        refuse_empty_path(route, arguments)
         if extra := sorted(set(arguments) - self.declared):
             raise ToolError(f"{route.method.upper()} {route.path} takes no {', '.join(extra)}: the operation has "
                             f"no JSON body for a field its spec does not declare.")

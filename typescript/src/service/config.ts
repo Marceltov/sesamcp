@@ -463,7 +463,9 @@ export function loadServiceConfig(path: string, env: Env): Service {
   try {
     data = parseYaml(filled, { version: "1.1" });
   } catch (e) {
-    throw new ConfigError(`${path} is not valid YAML: ${(e as Error).message}`);
+    // Where, without the line itself: the values from the environment stand in it.
+    const at = (e as { linePos?: { line: number; col: number }[] }).linePos?.[0];
+    throw new ConfigError(`${path} is not valid YAML${at ? `: line ${at.line}, column ${at.col}` : ""}`);
   }
   resolvePaths(data, dirname(resolve(path)));
   const parsed = Service.safeParse(data ?? {});

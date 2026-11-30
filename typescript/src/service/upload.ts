@@ -104,7 +104,13 @@ export async function uploadRoute(
 ): Promise<Response> {
   const no = (status: number, error: string) => Response.json({ error }, { status });
   const { pathname, searchParams } = new URL(req.url);
-  const found = uploads.get(decodeURIComponent(pathname.slice("/upload/".length)));
+  let name = "";
+  try {
+    name = decodeURIComponent(pathname.slice("/upload/".length));
+  } catch {
+    // no name at all: not found
+  }
+  const found = uploads.get(name);
   if (!found) return no(404, "no such upload operation");
   const { op, form } = found;
   const args: Args = Object.fromEntries(searchParams);

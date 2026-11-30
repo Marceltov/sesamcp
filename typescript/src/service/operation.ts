@@ -8,6 +8,8 @@ export type Place = { in: Location; name: string; schema: Node; style?: string; 
 export type Body = { type: string; required: boolean; schema: Node; encoding: Record<string, Node>; properties: boolean };
 export type Operation = {
   name: string;
+  /** The operationId, as the spec writes it. */
+  id?: string;
   method: string;
   path: string;
   text: string;

@@ -27,6 +27,7 @@ from mcp.types import TextContent, ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from sesamcp.tools.body import refuse_empty_path
 from sesamcp.signin.provider import STATIC_CLIENT_ID
 from sesamcp.uploads import CREATE_UPLOAD, FILENAME, SIZE, UploadError, Uploads, guidance, owner_of, plain_name
 from sesamcp.tools.files import _FileTool, filename_of
@@ -96,6 +97,7 @@ class _UploadDirector:
                                                              or v["openapi_name"] in form.constants))}
 
     def build(self, route, arguments, base_url="http://localhost"):
+        refuse_empty_path(route, arguments)
         elsewhere = {k: v for k, v in arguments.items() if self.places[k]["location"] != "body"}
         request = self.inner.build(route, elsewhere, base_url)
         parts = [(self.form.field, file) for file in _files.get()]

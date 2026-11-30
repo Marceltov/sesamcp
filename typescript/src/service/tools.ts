@@ -26,16 +26,21 @@ export type Signed = { person: string; clientId: string };
 
 type Generated = { op: Operation; tool: Tool; upload?: Upload };
 
+// The config names operations as the spec does; the tool's name is made from that.
+const lists = (names: string[], op: Operation): boolean => names.includes(op.name) || (op.id !== undefined && names.includes(op.id));
+const named = (texts: Record<string, string>, op: Operation): string | undefined =>
+  op.id !== undefined && has(texts, op.id) ? texts[op.id] : has(texts, op.name) ? texts[op.name] : undefined;
+
 /** The endpoint, then a guide where there is one, else the spec's text; a DELETE says it is final. */
 function description(op: Operation, s: Service): string {
   const o = s.openapi!;
   const parts = [`${op.method} ${op.path}`];
-  if (has(o.guides, op.name)) parts.push(o.guides[op.name]!.trim());
+  if (named(o.guides, op)) parts.push(named(o.guides, op)!.trim());
   else {
     if (op.text.trim()) parts.push(op.text.trim());
     if (Object.values(op.places).some((p) => p.in !== "body" && p.name === "cursor")) parts.push(CURSOR_NOTE);
   }
-  if (op.method === "DELETE" && !o.not_destructive.includes(op.name) && !/cannot be undone/i.test(parts.at(-1)!)) parts.push(DELETE_NOTE);
+  if (op.method === "DELETE" && !lists(o.not_destructive, op) && !/cannot be undone/i.test(parts.at(-1)!)) parts.push(DELETE_NOTE);
   return parts.join("\n\n");
 }
 
@@ -43,15 +48,16 @@ function description(op: Operation, s: Service): string {
  * GET reads. DELETE is destructive and idempotent, and so is PUT (it replaces). PATCH is an idempotent edit. POST creates. The config's
  * sets name the operations the method gets wrong, and the ones that reach beyond the app.
  */
-function annotations({ method, name }: Operation, s: Service): Tool["annotations"] {
+function annotations(op: Operation, s: Service): Tool["annotations"] {
   const o = s.openapi!;
-  const reads = method === "GET" || o.read_only.includes(name);
-  const replaces = ["DELETE", "PUT"].includes(method) && !o.not_destructive.includes(name);
+  const { method } = op;
+  const reads = method === "GET" || lists(o.read_only, op);
+  const replaces = ["DELETE", "PUT"].includes(method) && !lists(o.not_destructive, op);
   return {
     readOnlyHint: reads,
-    destructiveHint: !reads && (o.destructive.includes(name) || replaces),
+    destructiveHint: !reads && (lists(o.destructive, op) || replaces),
     idempotentHint: reads || ["DELETE", "PUT", "PATCH"].includes(method),
-    openWorldHint: o.open_world.includes(name),
+    openWorldHint: lists(o.open_world, op),
   };
 }
 
@@ -60,6 +66,7 @@ function generate(spec: Spec, s: Service, env: Env, log: Log, withId: boolean): 
   const name = namer();
   return selected(spec, o, resolveToolsets(o.toolsets, env.MCP_TOOLSETS)).map(({ path, method, op: node, item }) => {
     let op = operation(spec, name(method, path, node), method, path, node, item);
+    if (typeof node.operationId === "string") op.id = node.operationId;
     const form = formOf(op);
     const asUpload = form && uploadTool(op, form, o.fetch_hosts.length > 0, withId);
     if (Array.isArray(asUpload)) log(`${op.name} has its own ${asUpload.join(", ")}: it does not become an upload tool`);
@@ -117,7 +124,7 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
     urls = false;
   }
   const tools = new Map(generated.map((t) => [t.op.name, t]));
-  log(`OpenAPI spec: ${origin}, ${tools.size} tools`);
+  log(`OpenAPI spec: ${withoutSecrets(origin)}, ${tools.size} tools`);
 
   const base = o.api_url.replace(/\/+$/, "");
   const app: App = { service: s.service_name, prefix: new URL(base).pathname.replace(/\/+$/, ""), hint: s.permission_hint, limit: o.max_file_bytes };
@@ -236,13 +243,15 @@ function withoutSent(spec: Spec, names: Set<string>): Spec {
   return { ...spec, paths: Object.fromEntries(paths) as Record<string, Node> };
 }
 
+/** URLs as they may be logged and shown: without userinfo and query, where credentials stand. */
+export const withoutSecrets = (text: string): string => text.replace(/(\w:\/\/)[^\s/?#'"]*@/g, "$1").replace(/(\w:\/\/[^\s?#'"]*)\?[^\s'"]*/g, "$1?...");
+
 /** A stand-in that reports a startup failure over a live connection instead of dying opaquely. */
 export function errorServer(name: string, error: Error): (req: Request) => Promise<Response> {
-  const summary = error.message.trim() || error.name;
-  const instructions =
-    `This ${name} server FAILED TO START and exposes none of its tools.\n\nReason: ${summary}\n\n` +
-    "Fix the configuration and restart. Call the `startup_error` tool for the full error.";
-  const text = `The ${name} server failed to start, so none of its tools are available.\n\n--- Full error ---\n${error.stack ?? summary}`;
+  // Whoever reaches the server may read this: the reason, without credentials and without the stack.
+  const summary = withoutSecrets(error.message.trim()) || error.name;
+  const instructions = `This ${name} server FAILED TO START and exposes none of its tools.\n\nReason: ${summary}\n\n` + "Fix the configuration and restart.";
+  const text = `The ${name} server failed to start, so none of its tools are available.\n\nReason: ${summary}`;
   const tool = { name: "startup_error", description: "Explain why this server failed to start.", inputSchema: { type: "object" as const, properties: {} } };
   const handler = createMcpHandler(
     () => {

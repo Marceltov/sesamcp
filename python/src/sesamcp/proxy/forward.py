@@ -34,13 +34,23 @@ def _connection_listed(headers: list[tuple[bytes, bytes]]) -> set[str]:
     return listed
 
 
+MAX_BODY = 64 * 1024 * 1024  # a file in base64 fits, and memory doesn't run out
+
+
+class _TooLarge(Exception):
+    pass
+
+
 async def _read_body(receive) -> bytes:
-    chunks = []
+    chunks, size = [], 0
     while True:
         message = await receive()
         if message["type"] == "http.disconnect":
             raise ConnectionAbortedError
         chunks.append(message.get("body", b""))
+        size += len(chunks[-1])
+        if size > MAX_BODY:
+            raise _TooLarge
         if not message.get("more_body"):
             return b"".join(chunks)
 
@@ -77,6 +87,9 @@ class Forwarder:
         try:
             body = await _read_body(receive)
         except ConnectionAbortedError:
+            return
+        except _TooLarge:
+            await _json(send, 413, {"error": "too large"})
             return
         drop = REQUEST_DROP | _connection_listed(scope["headers"]) | {k.decode("latin-1") for k, _ in added}
         headers = [(k, v) for k, v in scope["headers"] if k.decode("latin-1").lower() not in drop] + added

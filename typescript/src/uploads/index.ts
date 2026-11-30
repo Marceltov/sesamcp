@@ -53,6 +53,12 @@ export function plainName(name: string): string {
   return plain === "." || plain === ".." ? "" : plain;
 }
 
+/** The disk failed, not the sender. */
+class DiskError extends Error {}
+const disk = (cause: unknown): never => {
+  throw new DiskError("the disk failed", { cause });
+};
+
 export class Uploads {
   private readonly byToken = new Map<string, Upload>();
   private readonly byId = new Map<string, Upload>();
@@ -118,6 +124,7 @@ export class Uploads {
     if (Number(req.headers.get("content-length") ?? 0) > limit) return answer(413, { error: `over this server's limit of ${limit} bytes` });
     u.state = "receiving";
     let refused: Response;
+    let failed: DiskError | null = null;
     try {
       const status = await this.write(req, u);
       if (!status) {
@@ -125,20 +132,25 @@ export class Uploads {
         return answer(201, { upload_id: u.id, size: u.size });
       }
       refused = status;
-    } catch {
+    } catch (e) {
+      if (e instanceof DiskError) failed = e;
       refused = answer(400, { error: "the file did not arrive whole" });
     }
     this.bytes -= u.size;
     u.size = 0;
-    await rm(this.path(u), { force: true }); // before it takes another, which would be the one removed
-    u.state = "waiting";
+    try {
+      await rm(this.path(u), { force: true }); // before it takes another, which would be the one removed
+    } finally {
+      u.state = "waiting";
+    }
     if (u.expires <= this.now()) await this.drop(u);
+    if (failed) throw failed.cause; // this server's fault, not the sender's: the app's own 500 and log
     return refused;
   }
 
   /** The body into the upload's file; an answer when it can't be taken. */
   private async write(req: Request, u: Upload): Promise<Response | null> {
-    const file = await open(this.path(u), "w", 0o600);
+    const file = await open(this.path(u), "w", 0o600).catch(disk);
     const reader = req.body?.getReader();
     // A body that never ends must not hold its place longer than the upload stands.
     let cut = false; // cancelled, the body looks like one that ended
@@ -147,7 +159,7 @@ export class Uploads {
         cut = true;
         void reader?.cancel().catch(() => {});
       },
-      Math.max(0, u.expires - this.now()),
+      Math.min(2 ** 31 - 1, Math.max(0, u.expires - this.now())), // what a timer can hold
     );
     try {
       for (;;) {
@@ -157,7 +169,7 @@ export class Uploads {
         this.bytes += value.byteLength;
         if (u.size > this.o.maxBytes) return answer(413, { error: `over this server's limit of ${this.o.maxBytes} bytes` });
         if (this.bytes > this.total) return answer(503, { error: "too many files are waiting: try again in a few minutes" });
-        await file.writeFile(value);
+        await file.writeFile(value).catch(disk);
       }
       if (cut || u.expires <= this.now()) return answer(404, { error: "no such upload, or it has expired" });
       if (!u.size) return answer(400, { error: "the file is empty" });

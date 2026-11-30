@@ -181,7 +181,8 @@ export function checkNames(spec: Spec, o: OpenApi, log: Log): void {
 }
 
 /** `/pets/{petId}` is in `pets`; with prefix `/api/`, `/api/documents/1/` in `documents`. */
-const toolsetOf = (path: string, prefix: string) => (prefix && path.startsWith(prefix) ? path.slice(prefix.length) : path).split("/").find(Boolean) ?? "";
+const toolsetOf = (path: string, prefix: string) =>
+  (prefix && path.startsWith(prefix) ? path.slice(prefix.length) : path).split("/").find(Boolean)?.toLowerCase() ?? "";
 
 /**
  * The enabled toolsets from MCP_TOOLSETS; null means every operation. Empty means the config's (or everything when it names none); `all`

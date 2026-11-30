@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Service } from "./config.js";
 import { LoginRejected, type Grant, type Hooks, type Log } from "./login.js";
 import type { OAuth, Stored } from "./oauth.js";
-import { address, Limit, PER_ACCOUNT, PER_ADDRESS } from "./limit.js";
+import { address, HOPS_HINT, Limit, PER_ACCOUNT, PER_ADDRESS, tooFewHops } from "./limit.js";
 import { CODE_TTL, codeHash, EmailLogin, mailAddress, newCode, PER_INBOX, PER_SENDER, typedCode } from "./email.js";
 import { newRound, OidcClient, OidcError } from "./oidc.js";
 import { codePage, deadEnd, loginPage, type Look } from "./pages.js";
@@ -81,6 +81,15 @@ export class Login {
     return null;
   }
 
+  private warned = false;
+  private sender(req: Request): string | null {
+    if (!this.warned && tooFewHops(req, this.hops)) {
+      this.warned = true;
+      this.log(HOPS_HINT);
+    }
+    return address(req, this.hops);
+  }
+
   private dead(heading: string, what: string, status: number, interrupted = true): Response {
     return deadEnd(this.look, heading, what, status, interrupted);
   }
@@ -145,7 +154,7 @@ export class Login {
   /** Whom a try counts against: the address it came from, and the account it names. */
   private keys(req: Request, form: Vars): Map<string, number> {
     const keys = new Map<string, number>();
-    const who = address(req, this.hops);
+    const who = this.sender(req);
     if (who) keys.set(`address ${who}`, PER_ADDRESS);
     const named = this.service.fields.filter((f) => f.type !== "password").map((f) => (form[f.name] ?? "").trim().toLowerCase());
     if (named.some(Boolean)) keys.set(`account ${digest(named.join("\0"))}`, PER_ACCOUNT);
@@ -253,7 +262,7 @@ export class Login {
   /** A round of its own: a code for this browser. For an address that may not sign in everything is the same but the mail. */
   private async sendCode(req: Request, pending: string, p: Pending, email: string, relink: boolean, page: Refuse): Promise<Response> {
     const keys = new Map([[`inbox ${digest(email)}`, PER_INBOX]]);
-    const sender = address(req, this.hops);
+    const sender = this.sender(req);
     if (sender) keys.set(`sender ${sender}`, PER_SENDER);
     const tried = this.mails.reserve(keys);
     if ("wait" in tried) return tooMany(tried.wait, "codes", page);
@@ -286,7 +295,7 @@ export class Login {
       return answer;
     }
     const keys = new Map([[`account ${digest(`email\0${m.email}`)}`, PER_ACCOUNT]]);
-    const sender = address(req, this.hops);
+    const sender = this.sender(req);
     if (sender) keys.set(`address ${sender}`, PER_ADDRESS);
     const tried = this.limit.reserve(keys);
     if ("wait" in tried) return tooMany(tried.wait, "failed logins", page);

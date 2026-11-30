@@ -12,8 +12,8 @@ without it the server takes the app's own token in the Authorization header (tok
 
 import logging
 import os
+import re
 import sys
-import traceback
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
@@ -120,20 +120,25 @@ def register_routes(mcp: FastMCP, favicon: str | None = None) -> None:
         return RedirectResponse(favicon, status_code=302) if favicon else Response(status_code=404)
 
 
+def without_secrets(text: str) -> str:
+    """URLs as they may be logged and shown: without userinfo and query, where credentials stand."""
+    text = re.sub(r"(\w://)[^\s/?#'\"]*@", r"\1", text)
+    return re.sub(r"(\w://[^\s?#'\"]*)\?[^\s'\"]*", r"\1?...", text)
+
+
 def build_error_server(name: str, error: BaseException) -> FastMCP:
     """A stand-in that reports a startup failure over a live connection instead of dying opaquely."""
-    summary = str(error).strip() or error.__class__.__name__
-    detail = "".join(traceback.format_exception(type(error), error, error.__traceback__)).strip()
+    # Whoever reaches the server may read this: the reason, without credentials and without the stack.
+    summary = without_secrets(str(error).strip()) or error.__class__.__name__
     mcp = FastMCP(name=f"{name} (startup failed)",
                   instructions=(f"This {name} server FAILED TO START and exposes none of its tools.\n\n"
-                                f"Reason: {summary}\n\nFix the configuration and restart. Call the "
-                                "`startup_error` tool for the full error."))
+                                f"Reason: {summary}\n\nFix the configuration and restart."))
     register_routes(mcp)
 
     @mcp.tool
     def startup_error() -> str:
         """Explain why this server failed to start."""
-        return f"The {name} server failed to start, so none of its tools are available.\n\n--- Full error ---\n{detail}"
+        return f"The {name} server failed to start, so none of its tools are available.\n\nReason: {summary}"
 
     return mcp
 
@@ -236,7 +241,8 @@ def run(app, env: Mapping[str, str] = os.environ) -> None:
     hosts = allowed_hosts(env)
     print(f"Serving on http://{host}:{port} (host protection {'ON: ' + ', '.join(hosts) if hosts else 'OFF'})",
           file=sys.stderr)
-    uvicorn.run(app, host=host, port=port, proxy_headers=False)  # see signin/limit.py
+    uvicorn.run(app, host=host, port=port, proxy_headers=False,  # see signin/limit.py
+                access_log=False)  # it would hold the URLs of uploads, which are secrets
 
 
 def serve(mcp: FastMCP, mode: str, env: Mapping[str, str] = os.environ) -> None:

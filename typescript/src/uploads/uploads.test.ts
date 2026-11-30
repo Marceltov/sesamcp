@@ -140,3 +140,23 @@ describe("Uploads", () => {
 it("plainName takes a file's name only", () => {
   expect(["a/b.3mf", "..\\c", "d\n", "..", "x/", " e "].map(plainName)).toEqual(["b.3mf", "c", "d", "", "", "e"]);
 });
+
+describe("what is not the sender's fault", () => {
+  const put = (u: Uploads, made: NewUpload) => u.receive(new Request(made.upload_url, { method: "PUT", body: "abc" }), made.upload_url.split("/").at(-1)!);
+
+  it("an upload may stand longer than a timer can hold", async () => {
+    const u = open({ ttlSeconds: 30 * 86400 });
+    expect((await put(u, (await u.create("o", { filename: "a" })) as NewUpload)).status).toBe(201);
+  });
+
+  it("a disk that fails is an error of this server, and the upload can be sent again", async () => {
+    const u = open();
+    const made = (await u.create("o", { filename: "a" })) as NewUpload;
+    const blocker = join(dir, made.upload_id);
+    mkdirSync(blocker);
+    await expect(put(u, made)).rejects.toThrow();
+    const { rmdirSync } = await import("node:fs");
+    if (existsSync(blocker)) rmdirSync(blocker);
+    expect((await put(u, made)).status).toBe(201);
+  });
+});

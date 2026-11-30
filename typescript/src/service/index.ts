@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { join } from "node:path";
 import { Uploads } from "../uploads/index.js";
+import { readUpTo } from "./answer.js";
 import { allowedHosts, type Config, type Env } from "./config.js";
 import { headersFor } from "./credentials.js";
 import { loginHooks, type Log } from "./login.js";
@@ -12,7 +13,7 @@ import { peers } from "./limit.js";
 import { OAuth } from "./oauth.js";
 import { Forwarder } from "./proxy.js";
 import { Login } from "./signin.js";
-import { errorServer, openTools, type ToolServer } from "./tools.js";
+import { errorServer, openTools, withoutSecrets, type ToolServer } from "./tools.js";
 
 export { ConfigError, loadConfig, loadServiceConfig } from "./config.js";
 export type { Config, Env, Service } from "./config.js";
@@ -23,6 +24,8 @@ export type Handler = (req: Request) => Promise<Response>;
 const MAX_FORM = 16 * 1024;
 
 const json = (status: number, body: object, headers: Record<string, string> = {}) => Response.json(body, { status, headers });
+// A request to the MCP server behind: a file in base64 fits, and memory doesn't run out.
+const MAX_MCP = 64 * 1024 * 1024;
 const methodNotAllowed = () => json(405, { error: "method not allowed" });
 
 /** The service as a fetch-style handler; `dir` keeps auth.sqlite. */
@@ -35,7 +38,7 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
       files = new Uploads({ dir: join(dir, "uploads"), url: (token) => `${base}/uploads/${token}`, maxBytes: s.openapi.max_upload_bytes });
       tools = await openTools(s, env, log, files);
     } catch (e) {
-      log(`sesamcp: ${(e as Error).message}`);
+      log(`sesamcp: ${withoutSecrets((e as Error).message)}`);
       return broken(errorServer(s.openapi.name ?? `${s.service_name} MCP`, e as Error));
     }
   }
@@ -78,7 +81,9 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
       const grant = await oauth.grantOf(req.headers.get("authorization"));
       if (!grant) return challenged();
       if (tools) return upload ? tools.upload(req, grant) : tools.mcp(withoutCredentials(req), grant, await oauth.signedIn(req.headers.get("authorization")));
-      return forwarder!.forward(req, headersFor(s, grant));
+      const body = await readUpTo(req.body, MAX_MCP);
+      if (!body) return json(413, { error: "too large" }, { connection: "close" });
+      return forwarder!.forward(req, body, headersFor(s, grant));
     }
     return (await oauth.route(req)) ?? (await login.route(req)) ?? json(404, { error: "not found" });
   };
@@ -149,7 +154,7 @@ export function httpServer(handler: Handler, base: string, log: Log): Server {
       await outgoing(await handler(req), res);
     } catch (e) {
       if (res.destroyed) return; // the client left
-      log(`${r.method} ${r.url?.split("?")[0]}: ${(e as Error).stack}`);
+      log(`${r.method} ${r.url?.split("?")[0]!.replace(/^\/uploads\/.*/, "/uploads/…")}: ${(e as Error).stack}`);
       if (res.headersSent) res.destroy();
       else await outgoing(json(500, { error: "internal error" }), res);
     }

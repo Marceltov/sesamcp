@@ -31,7 +31,7 @@ from sesamcp.config import SpecHeader, Config, ConfigError
 from sesamcp.credentials import headers_for, pick
 from sesamcp.login import build_provider
 from sesamcp.proxy.forward import Forwarder
-from sesamcp.server import allowed_hosts, build_error_server, build_http_app, build_server
+from sesamcp.server import allowed_hosts, build_error_server, build_http_app, build_server, without_secrets
 from sesamcp.signin import BearerPrefixMiddleware, OriginMiddleware
 from sesamcp.tools.overlay import OverlayError, apply_overlay
 from sesamcp.tools.select import is_operation, resolve_toolsets, without_headers
@@ -130,6 +130,11 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
     name = openapi.name or f"{service.service_name} MCP"
     http_app_args = http_app_args or {}
     source = SpecSource(**openapi.spec.model_dump())
+
+    def failed(e: Exception):
+        print(f"sesamcp: {without_secrets(str(e))}", file=sys.stderr)
+        return build_http_app(build_error_server(name, e), "token", **http_app_args)
+
     try:
         spec, origin = resolve_spec(source, transport=spec_transport)
         for overlay in openapi.overlays:
@@ -138,9 +143,8 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
         check_names(spec, openapi.annotation_sets, ours=bool(openapi.spec.file))
         spec = without_headers(spec, {*service.upstream_headers, *static_headers, "Authorization"})
     except Exception as e:  # noqa: BLE001 — every cause is shown by the error server
-        print(f"sesamcp: {e}", file=sys.stderr)
-        return build_http_app(build_error_server(name, e), "token", **http_app_args)
-    print(f"OpenAPI spec: {origin}", file=sys.stderr)
+        return failed(e)
+    print(f"OpenAPI spec: {without_secrets(origin)}", file=sys.stderr)
     login_client = httpx.AsyncClient(timeout=30)
     provider = build_provider(config, login_client, store_dir, **provider_overrides)
     toolsets = resolve_toolsets(openapi.toolsets or (), (env or {}).get("MCP_TOOLSETS", ""))
@@ -148,17 +152,20 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
     def headers(grant: dict) -> dict[str, str]:
         return {k.decode("latin-1"): v.decode("latin-1") for k, v in headers_for(service, grant)}
 
-    mcp = build_server(name=name, service_name=service.service_name, spec=spec, headers_for=headers,
-                       toolsets=toolsets, auth=provider, static_variable=service.static_tokens,
-                       never_exposed=tuple(openapi.never_exposed), toolset_prefix=openapi.toolset_prefix,
-                       max_file_bytes=openapi.max_file_bytes, max_upload_bytes=openapi.max_upload_bytes, uploads_dir=store_dir / "uploads",
-                       fetch_hosts=openapi.fetch_hosts, fetch_private=openapi.fetch_private,
-                       guides=openapi.guides, annotation_sets=openapi.annotation_sets,
-                       instructions=service.instructions, permission_hint=service.permission_hint,
-                       icons=[Icon(src=str(i.src), mime_type=i.mime_type, sizes=i.sizes) for i in service.icons] or None,
-                       favicon=str(service.favicon) if service.favicon else None,
-                       client=httpx2.AsyncClient(base_url=openapi.api_url, transport=api_transport, timeout=60,
-                                                 headers=static_headers))
+    try:
+        mcp = build_server(name=name, service_name=service.service_name, spec=spec, headers_for=headers,
+                           toolsets=toolsets, auth=provider, static_variable=service.static_tokens,
+                           never_exposed=tuple(openapi.never_exposed), toolset_prefix=openapi.toolset_prefix,
+                           max_file_bytes=openapi.max_file_bytes, max_upload_bytes=openapi.max_upload_bytes, uploads_dir=store_dir / "uploads",
+                           fetch_hosts=openapi.fetch_hosts, fetch_private=openapi.fetch_private,
+                           guides=openapi.guides, annotation_sets=openapi.annotation_sets,
+                           instructions=service.instructions, permission_hint=service.permission_hint,
+                           icons=[Icon(src=str(i.src), mime_type=i.mime_type, sizes=i.sizes) for i in service.icons] or None,
+                           favicon=str(service.favicon) if service.favicon else None,
+                           client=httpx2.AsyncClient(base_url=openapi.api_url, transport=api_transport, timeout=60,
+                                                     headers=static_headers))
+    except Exception as e:  # noqa: BLE001 — the spec may hold what no tool can be made of
+        return failed(e)
     return build_http_app(mcp, "both", path=MCP_PATH, allowed_hosts=allowed_hosts(env or {}) or None, **http_app_args)
 
 

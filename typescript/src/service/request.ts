@@ -27,6 +27,9 @@ function refuseDots(name: string, value: string): void {
   throw new ToolError(`Path parameter '${name}' cannot contain dot segments`);
 }
 
+/** An empty value would address another resource: DELETE /pets/{id} would become DELETE /pets/. */
+const empty = (v: unknown): boolean => (Array.isArray(v) ? !v.length || v.some(empty) : isObject(v) ? Object.values(v).every(empty) : v === "");
+
 function pathValue(p: Place, value: unknown): string {
   const explode = p.explode === true;
   const enc = (v: unknown) => {
@@ -191,6 +194,7 @@ export function build(op: Operation, base: string, args: Args, extra: Args = {})
       if (op.body!.properties) set(fields, p.name, value);
       else whole = value;
     } else if (value === null) continue;
+    else if (p.in === "path" && empty(value)) throw new ToolError(`Path parameter '${arg}' cannot be empty`);
     else if (p.in === "path") path[p.name] = pathValue(p, value);
     else if (p.in === "query") for (const [k, v] of query(p, value)) search.append(k, v);
     else if (p.in === "header") headers.set(p.name, simple(value, p.explode === true));

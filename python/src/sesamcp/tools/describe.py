@@ -50,9 +50,12 @@ def describer(guides: Mapping[str, str] = {}, **annotation_sets: Collection[str]
     def describe(route, component) -> None:
         if not isinstance(component, OpenAPITool):
             return
-        component.description = tool_description(route, component.name, (component.description or "").strip(),
-                                                  guides,
-                                                  not_destructive=annotation_sets.get("not_destructive", ()))
-        component.annotations = tool_annotations(route.method, component.name, **annotation_sets)
+        # The config names operations as the spec does; the tool's name is made from that.
+        name, own = component.name, getattr(route, "operation_id", None) or component.name
+        sets = {k: {name} if own in names or name in names else () for k, names in annotation_sets.items()}
+        guide = {name: guides[own]} if own in guides else guides
+        component.description = tool_description(route, name, (component.description or "").strip(), guide,
+                                                  not_destructive=sets.get("not_destructive", ()))
+        component.annotations = tool_annotations(route.method, name, **sets)
         component.output_schema = None
     return describe
