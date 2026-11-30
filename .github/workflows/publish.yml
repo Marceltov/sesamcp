@@ -72,6 +72,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: python
@@ -82,6 +83,36 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # Attached to the image in the registry (SECURITY.md says how to read them).
+          sbom: true
+          provenance: mode=max
+
+      # A release's SBOM files (CycloneDX). Written on main too, so a broken step shows before a tag needs it.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: SBOM of the npm package
+        working-directory: typescript
+        run: |
+          mkdir "$RUNNER_TEMP/sbom"
+          version=$(node -p 'require("./package.json").version')
+          echo "SBOM_VERSION=$version" >> "$GITHUB_ENV"
+          # npm names the root after its folder
+          npm sbom --package-lock-only --omit dev --sbom-format cyclonedx | sed 's|"typescript@|"sesamcp@|; s|pkg:npm/typescript@|pkg:npm/sesamcp@|; s|"name": "typescript"|"name": "sesamcp"|' > "$RUNNER_TEMP/sbom/sesamcp-$version-npm.cdx.json"
+      - name: SBOM of the image
+        uses: anchore/sbom-action@v0
+        with:
+          image: ghcr.io/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
+          format: cyclonedx-json
+          output-file: ${{ runner.temp }}/sbom/sesamcp-${{ env.SBOM_VERSION }}-image.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          dependency-snapshot: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: ${{ runner.temp }}/sbom/
+          if-no-files-found: error
 
   release:
     needs: publish
@@ -96,6 +127,10 @@ jobs:
           node-version: 26
       - run: npm ci && npm run build && npm pack   # what TypeScript apps install
         working-directory: typescript
+      - uses: actions/download-artifact@v4
+        with:
+          name: sbom
+          path: sbom
       - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,7 +139,7 @@ jobs:
           notes="Image: \`ghcr.io/marceltov/sesamcp:${TAG#v}\`. Setup: see the README."
           gh release view "$TAG" >/dev/null 2>&1 && gh release edit "$TAG" --title "$TAG" --notes "$notes" \
             || gh release create "$TAG" --title "$TAG" --notes "$notes" --verify-tag
-          gh release upload "$TAG" typescript/sesamcp-*.tgz --clobber
+          gh release upload "$TAG" typescript/sesamcp-*.tgz sbom/*.cdx.json --clobber
 
   # Both registries trust this workflow itself (OIDC, "trusted publishing"), so there is no token to keep or leak. A registry is on once
   # the repository variable PUBLISH_PYPI or PUBLISH_NPM is "true": docs/contributing.md says how to set one up.
