@@ -22,6 +22,7 @@ from sesamcp.signin import LoginField, PageTheme
 from pydantic import field_validator, AnyHttpUrl, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
 from sesamcp.credentials import VAR_FUNCTIONS, placeholders
+from sesamcp.signin.email import allowed_entry, check_from, parse_smtp
 
 
 class ConfigError(Exception):
@@ -171,6 +172,32 @@ class Oidc(_Strict):
     link: bool = False  # no credential from the provider: the person links an app key once (the form)
 
 
+class Email(_Strict):
+    """A code by email, typed into the browser that asked for it."""
+    allowed: list[str]  # addresses, or @domain for everyone at it
+    sender: str = Field(alias="from")
+    smtp: str = Field(repr=False)  # smtp://user:password@host (STARTTLS) or smtps://
+    link: bool = False  # the person links an app key to their address once (the form)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _allowed_as_text(cls, data):  # `${ALLOWED}` is a comma-separated text
+        if isinstance(data, dict) and isinstance(allowed := data.get("allowed", []), str | None):
+            return {**data, "allowed": [a for a in (allowed or "").split(",") if a.strip()]}
+        return data
+
+    @model_validator(mode="after")
+    def _usable(self):
+        if not self.allowed:
+            raise ValueError("allowed is empty: nobody could sign in")
+        for entry in self.allowed:
+            if not allowed_entry(entry):
+                raise ValueError(f"allowed: {entry!r} is no address and no @domain")
+        check_from(self.sender)
+        parse_smtp(self.smtp)
+        return self
+
+
 FORM_KINDS = ("users", "upstream", "exchange", "verify")
 
 
@@ -180,6 +207,7 @@ class Login(_Strict):
     exchange: Exchange | None = None
     verify: Verify | None = None
     oidc: Oidc | None = None
+    email: Email | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -197,8 +225,10 @@ class Login(_Strict):
                              "verify and exchange go together")
         if len(forms) == 2 and not (self.verify.fields and self.exchange.fields):
             raise ValueError("verify and exchange share the form: each needs its fields")
-        if not forms and self.oidc is None:
-            raise ValueError("login needs one of users, upstream, exchange, verify or oidc")
+        if not forms and self.oidc is None and self.email is None:
+            raise ValueError("login needs one of users, upstream, exchange, verify, oidc or email")
+        if self.oidc and self.email:
+            raise ValueError("login takes oidc or email, not both")
         return self
 
     @property
@@ -207,9 +237,9 @@ class Login(_Strict):
         return next((k for k in FORM_KINDS if getattr(self, k) is not None), None)
 
     @property
-    def kind(self) -> Literal["users", "upstream", "exchange", "verify", "oidc"]:
-        """The form's check, or "oidc" when there is no form."""
-        return self.form_kind or "oidc"
+    def kind(self) -> Literal["users", "upstream", "exchange", "verify", "oidc", "email"]:
+        """The form's check, or "oidc" or "email" when there is no form."""
+        return self.form_kind or ("oidc" if self.oidc else "email")
 
 
 class SpecSource(_Strict):
@@ -407,6 +437,8 @@ def grant_names(proxy: ServiceConfig) -> set[str]:
         ways.append({proxy.static_tokens})  # a raw token is all such a request brings
     if proxy.login.oidc:
         ways.append(oidc_grant_names(proxy))
+    if proxy.login.email:
+        ways.append(form_grant_names(proxy) if proxy.login.email.link else {"email"})
     return set.intersection(*ways)
 
 
@@ -423,12 +455,21 @@ def _check(proxy: ServiceConfig) -> None:
         if oidc.link and oidc.credential:
             raise ConfigError("login.oidc: link and credential exclude each other (the credential comes from "
                               "the provider, or is linked once)")
+    if login.email:
+        if login.email.link and not login.form_kind:
+            raise ConfigError("login.email.link needs a form check (verify, exchange or users): the form is how "
+                              "a key is linked once")
+        if not login.email.link and any(f.name == "email" for f in proxy.fields):
+            raise ConfigError("with login.email no field may be called email: what somebody typed there would reach "
+                              "the app as the address they proved")
     if not login.form_kind:
         if proxy.fields:
-            raise ConfigError("fields can't be used with login.oidc alone: the provider asks who you are")
+            raise ConfigError("fields can't be used with login.oidc alone: the provider asks who you are" if login.oidc else
+                              "fields can't be used with login.email alone: the code says who you are")
         if proxy.static_tokens:
             raise ConfigError("static_tokens can't be used with login.oidc alone: only someone the provider "
-                              "signed in may get through")
+                              "signed in may get through" if login.oidc else "static_tokens can't be used with "
+                              "login.email alone: only someone with a code may get through")
     elif not proxy.fields:
         raise ConfigError("fields is empty: the login form needs at least one field")
     if proxy.openapi and login.form_kind == "upstream":

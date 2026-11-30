@@ -183,6 +183,28 @@ In Authentik: *Applications → Providers → Create → OAuth2/OpenID Provider*
 
 A policy binding on the application can limit who may sign in there as well.
 
+### `login.email`
+
+People type their address and then the code they get by email ([a code by email](sign-in.md#a-code-by-email)). Alone or beside a form check, never beside `oidc`.
+
+```yaml
+login:
+  email:
+    allowed: [ada@example.com, "@example.org"]
+    from: "Pets <login@example.com>"
+    smtp: ${SMTP_URL}
+upstream_headers: {X-Email: "{email}"}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `allowed` | required | Addresses, or `@domain` for everyone at it (not at its subdomains); a list or a comma-separated text such as `${ALLOWED}` |
+| `from` | required | The sender, as `Name <address>` or an address |
+| `smtp` | required | `smtp://user:password@host` (port 587, STARTTLS required) or `smtps://…` (port 465). Special characters in the password are percent-encoded. `smtp://host?tls=off` sends unencrypted, and takes no password |
+| `link` | `false` | Link the app's key to the address once, through the form; needs a form check |
+
+The login keeps `{email}` in lower case, or the linked form values with `link`. `fields` and `static_tokens` are refused with `email` alone, and without `link` no field may be called `email`. A mail that could not be sent is in the log and not on the page, which would tell who is allowed. The TypeScript package needs `nodemailer` for it.
+
 ## Data volume
 
 Mount a volume at `/data`. It holds the OAuth store (registered clients, tokens and each login's variables), encrypted with a key derived from `MCP_OAUTH_SECRET` and `store_salt`. Without the volume, every container restart logs all clients out.

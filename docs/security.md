@@ -21,6 +21,7 @@ In `/data`, encrypted with a key derived from `MCP_OAUTH_SECRET`: the registered
 | `verify`, `upstream` | the form values the headers use (an API key) |
 | `exchange` | the token from the login answer, plus form values the headers use |
 | `oidc` | the user name, plus a `credential` if one is made; the provider's tokens are dropped after the check |
+| `email` | the address; with `link` the linked key instead, under a hash of the address |
 | `oidc` with `link` | the user name and the linked key; the link itself under a hash of the issuer and `sub` |
 
 Anyone with the volume *and* the secret could use what is stored: keep `MCP_OAUTH_SECRET` out of the compose file and treat the volume like the app's own data.
@@ -30,7 +31,8 @@ Anyone with the volume *and* the secret could use what is stored: keep `MCP_OAUT
 - At the provider: only `allowed_users` or members of `allowed_groups`; an account alone is never enough. The ID token is checked (issuer, audience, nonce, signature), the state is single-use, PKCE throughout.
 - On the form: a refused login answers after a short delay; after a few on the same page it has to start again.
 - With `users`: argon2id hashes only, an unknown name takes as long as a wrong password, and raw tokens are refused, since nothing behind would check them.
-- With link once: a key is linked only after the app accepted it, and only to an account the provider signed in.
+- By email: only `allowed` addresses get a code; it is kept as a hash, counts only in the browser that asked, once, for ten minutes and five tries.
+- With link once: a key is linked only after the app accepted it, and only to an account the provider signed in or an address that proved itself.
 
 ## What it can't protect
 

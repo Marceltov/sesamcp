@@ -1,6 +1,6 @@
 # Sign-in
 
-Every MCP client that connects gets the same thing: an OAuth 2.1 authorization server with dynamic client registration and PKCE, as the MCP spec asks for. What differs is the page the person signs in on. It offers one or both of two ways in.
+Every MCP client that connects gets the same thing: an OAuth 2.1 authorization server with dynamic client registration and PKCE, as the MCP spec asks for. What differs is the page the person signs in on. It offers a form, single sign-on or a code by email; a form goes beside either of the others.
 
 ## A form
 
@@ -25,9 +25,22 @@ What the person then gets at the app depends on the app:
 - **It makes a credential from the provider's token** (OpenCloud's app tokens): `credential` sends one request with the access token right after the sign-in and keeps the answer. Nobody pastes anything.
 - **It knows nothing about the provider**: *link once*, below.
 
+## A code by email
+
+With `login.email`, the person types their address, gets a code by email, and types the code into the same page. Nothing but a mail server is needed: no provider, no passwords, no accounts. It fits a machine whose owner reads mail on their phone.
+
+- **The mail holds a code and no link.** Reading it finishes nothing; the code counts only in the browser that asked for it.
+- **A code** has eight digits, works once, for at most ten minutes, and ends after five wrong tries.
+- **Only who is in `allowed`** gets a mail. Anyone else sees the same page at the same speed.
+- **Sending is limited:** in 15 minutes one sender asks for 10 mails, and one inbox gets 20.
+
+The app gets `{email}`, for example as a header, or each person [links their key once](#link-once).
+
+Whoever reads the mailbox can sign in, and a code typed into a fake page is lost like a password: for stronger sign-in use a provider with passkeys. Taking an address off the list stops new sign-ins; a client already connected stays connected until it is revoked.
+
 ## Both on one page
 
-Give both `oidc` and a form check, and the page leads with the provider's button; the form folds under *Use an API key or password instead*. Each button says which way it is, so pressing one never sends the other. This is how one deployment serves people with an account at your provider and people without one.
+Give `oidc` or `email` and a form check, and the page leads with the provider's button or the address field; the form folds under *Use an API key or password instead*. Each button says which way it is, so pressing one never sends the other. This is how one deployment serves people with an account at your provider and people without one.
 
 ## Link once
 

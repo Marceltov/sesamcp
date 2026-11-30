@@ -84,6 +84,18 @@ function inputs(fields: FormField[]): string {
   return [...plain, ...folded].join("");
 }
 
+const field = { required: true, path: [] } as const;
+const EMAIL_FIELD = { ...field, name: "email", label: "Email address", type: "email", autocomplete: "email", icon: "mail" } as unknown as FormField;
+const CODE_FIELD = {
+  ...field,
+  name: "code",
+  label: "Code from the mail",
+  type: "text",
+  autocomplete: "one-time-code",
+  inputmode: "numeric",
+  icon: "key",
+} as unknown as FormField;
+
 export type LoginPage = {
   fields: FormField[];
   id: string;
@@ -95,6 +107,8 @@ export type LoginPage = {
   oidcName?: string | undefined;
   /** Offers "Link a different key" before the provider's button. */
   relink?: boolean | undefined;
+  /** The page leads with a field for the address a code is sent to. */
+  email?: boolean;
   action: string;
   /** A sentence above the form. */
   note?: string;
@@ -108,9 +122,11 @@ export function loginPage(look: Look, p: LoginPage): Response {
   const open = `<form method="post" action="${escape(p.action)}">${hidden}`;
   const button = (way: string, text: string) => `<button name="way" value="${way}">${icon("log-in")}${escape(text)}</button></form>`;
   let ways = p.oidcName ? `${open}${p.relink ? RELINK : ""}${button("oidc", `Continue with ${p.oidcName}`)}` : "";
+  if (p.email)
+    ways += `${open}${input(EMAIL_FIELD, true)}${p.relink ? RELINK : ""}<button name="way" value="email">${icon("mail")}Send me a code</button></form>`;
   if (p.fields.length) {
     const form = `${open}${inputs(p.fields)}${button("form", "Authorize")}`;
-    ways += p.oidcName ? `<details${p.error ? " open" : ""}><summary>Use an API key or password instead</summary>${form}</details>` : form;
+    ways += p.oidcName || p.email ? `<details${p.error ? " open" : ""}><summary>Use an API key or password instead</summary>${form}</details>` : form;
   }
   const inner =
     (p.error ? `<p class="error" role="alert">${escape(p.error)}</p>` : "") +
@@ -119,6 +135,19 @@ export function loginPage(look: Look, p: LoginPage): Response {
     '<span class="warn">Only continue if you started this.</span></p>' +
     (p.note ? `<p class="consent">${escape(p.note)}</p>` : "") +
     ways;
+  return page(look, "Sign in", inner, p.status ?? 200);
+}
+
+/** Where the code from the mail is typed in. It looks the same for an address that got none. */
+export function codePage(look: Look, p: { id: string; address: string; clientName: string; redirectHost: string; error?: string; status?: number }): Response {
+  const start = `<form method="post" action="/login/code"><input type="hidden" name="id" value="${escape(p.id)}">`;
+  const inner =
+    (p.error ? `<p class="error" role="alert">${escape(p.error)}</p>` : "") +
+    `<p class="consent">If <b>${escape(p.address)}</b> may sign in, a code is on its way there. Type it in here, in this browser; you can read the mail on any device.</p>` +
+    `<p class="consent">It lets <b>${escape(p.clientName)}</b> use your ${escape(look.service)} and sends you to <b class="host">${escape(p.redirectHost)}</b>. ` +
+    '<span class="warn">Only continue if you started this.</span></p>' +
+    `${start}${input(CODE_FIELD, true)}<button name="way" value="code">${icon("log-in")}Authorize</button></form>` +
+    `${start}<button class="quiet" name="way" value="again">Send a new code</button></form>`;
   return page(look, "Sign in", inner, p.status ?? 200);
 }
 

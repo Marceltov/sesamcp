@@ -31,7 +31,7 @@ def check_command(path: str) -> int:
         print(f"sesamcp: {e}", file=sys.stderr)
         return 1
     mode = "openapi" if service.openapi else "proxy"
-    ways = [k for k in (*FORM_KINDS, "oidc") if getattr(service.login, k) is not None]
+    ways = [k for k in (*FORM_KINDS, "oidc", "email") if getattr(service.login, k) is not None]
     print(f"{path}: ok ({mode} mode, {service.service_name}, sign-in: {' + '.join(ways)})")
     return 0
 

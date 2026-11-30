@@ -36,7 +36,7 @@ export const STYLE =
   "etails[open] summary::before{transform:rotate(45deg)}button{display:flex;gap:.5rem;align-items:center;justify-content:ce" +
   "nter;width:100%;margin-top:.25rem;padding:.75rem 1rem;font:inherit;font-weight:600;line-height:1.2;color:var(--on-accent" +
   ");background:var(--accent);border:0;border-radius:var(--radius-sm);cursor:pointer}button:hover{background:var(--accent-h" +
-  "over)}.steps p{padding-left:.9rem;border-left:2px solid var(--hair)}.steps b{display:block;font-size:.8rem;letter-spacin" +
+  "over)}button.quiet{background:none;color:var(--accent);padding:.25rem 1rem}button.quiet:hover{background:none;color:var(--accent-hover)}.steps p{padding-left:.9rem;border-left:2px solid var(--hair)}.steps b{display:block;font-size:.8rem;letter-spacin" +
   "g:.06em;text-transform:uppercase;color:var(--muted)}.logo{display:block;height:var(--logo-height);max-width:100%;backgro" +
   "und:var(--ink)}img.logo{background:none}.brand{display:flex;gap:.75rem;align-items:center}.sr{position:absolute;width:1p" +
   "x;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}@media (prefers-reduced-motion:reduce){summary::befor" +
