@@ -5,7 +5,7 @@ In Python and in TypeScript, with the same promises over HTTP ([ADR 1](adr/0001-
 For an MCP server of your own that needs more than a config file: hand-written tools beside the generated ones, a download that returns a file, a sign-in that mints a key for the person.
 
 ```bash
-uv add "sesamcp @ git+https://github.com/Marceltov/sesamcp@v0.2.0#subdirectory=python"
+uv add sesamcp
 ```
 
 ## A server from a spec
@@ -96,7 +96,7 @@ With `access`, each client a person connected is a connection that can be listed
 ## TypeScript
 
 ```bash
-npm install sesamcp better-auth better-sqlite3 kysely zod @modelcontextprotocol/server
+npm install sesamcp
 ```
 
 Each entry of the package is for one job, and the server of any framework that answers a `Request` with a `Response` can use it:

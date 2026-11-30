@@ -56,3 +56,9 @@ jobs:
           node-version: 26
       - run: npm ci
       - run: npm run format:check && npm run lint && npm run typecheck && npm test
+      - name: The package installs into an empty project, without the lockfile
+        run: |
+          npm run build && npm pack --silent && tgz=$PWD/$(ls sesamcp-*.tgz)
+          mkdir "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app" && npm init -y >/dev/null && npm install "$tgz"
+          node --input-type=module -e 'for (const p of ["signin", "tokens", "mcp", "service"]) console.log(p, Object.keys(await import("sesamcp/" + p)).length)'
+          [ "$(find node_modules -path '*/better-auth/package.json' -not -path '*/dist/*' | wc -l)" = 1 ]
