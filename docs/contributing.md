@@ -19,7 +19,7 @@ The [agreement](https://github.com/Marceltov/sesamcp/blob/main/CLA.md) is the Ap
 
 ## Releasing
 
-A `v*` tag on `main` builds the image and the GitHub release. It also publishes to PyPI and npm, once each is set up (once, by the maintainer). Both trust the workflow itself, so no token is stored:
+Python and TypeScript carry one version, and CI has to be green for both: the release checks both. A `v*` tag on `main` builds the image and the GitHub release. It also publishes to PyPI and npm, once each is set up (once, by the maintainer). Both trust the workflow itself, so no token is stored:
 
 1. **PyPI:** under *Your account → Publishing*, add a pending publisher: project `sesamcp`, owner `Marceltov`, repository `sesamcp`, workflow `publish.yml`, environment `pypi`. Then set the repository variable `PUBLISH_PYPI` to `true`.
 2. **npm:** a package must exist before it can trust a workflow, so the first version is published by hand (`npm login`, then `npm publish --access public` in `typescript/`, from the release's tag, after `npm ci && npm run build`). Then, in the package's settings, add a trusted publisher with the same owner, repository and workflow and the environment `npm`, and set `PUBLISH_NPM` to `true`.
