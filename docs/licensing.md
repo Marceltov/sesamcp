@@ -17,6 +17,10 @@ The commercial licence lets you use, change and ship Sesamcp in closed products,
 
 Pricing and the shop link follow when the product's own domain is live; until then, ask through an [issue](https://github.com/Marceltov/sesamcp/issues) or the contact on the maintainer's GitHub profile.
 
+## Passageway
+
+[Passageway](https://github.com/getpassageway/passageway), another product of the same owner, may contain Sesamcp without coming under the AGPL: an [additional permission](https://github.com/Marceltov/sesamcp/blob/main/PERMISSIONS.md) under section 7 says so. Sesamcp stays under the AGPL in it, and no other program is covered.
+
 ## Contributions
 
 So that both licences stay possible, an outside pull request is merged after its author accepts the [contributor licence agreement](contributing.md#the-contributor-licence-agreement).

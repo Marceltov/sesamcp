@@ -39,7 +39,8 @@
     "sesamcp": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "PERMISSIONS.md"
   ],
   "engines": {
     "node": ">=26"
