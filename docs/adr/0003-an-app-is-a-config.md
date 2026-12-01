@@ -1,6 +1,6 @@
 # 3. An app is a config
 
-Date: 2026-11-29. Status: accepted. Decided by the owner; written down on 2026-12-01.
+Date: 2026-11-29. Status: accepted. The first four points were decided by the owner, the fifth and the dropped wait by the builder; written down on 2026-12-01.
 
 The first build fitted Sesamcp to each server that existed already: their token prefixes, their config shapes, parameters only one of them used. Each made sense alone; together they were a collection of special cases, and the servers no longer showed that an API with a spec becomes an MCP server without code.
 
