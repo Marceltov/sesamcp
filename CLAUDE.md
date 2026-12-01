@@ -13,4 +13,4 @@ docker build -t sesamcp:dev python
 
 - AGPL-3.0 plus a commercial licence: outside pull requests need the CLA (`CLA.md`, `.github/workflows/cla.yml`).
 - Never log form values, OIDC claims, tokens or keys.
-- `signin/` came from mcp-login-oauth 0.6.0, `config.py`/`credentials.py`/`login.py`/`proxy/` from mcp-login-proxy 0.5.1, `tools/` and `server.py` from paperless-ngx-mcp and karakeep-mcp. Nothing from teamscale-mcp.
+- `signin/` came from mcp-login-oauth 0.6.0, `config.py`/`credentials.py`/`login.py`/`proxy/` from mcp-login-proxy 0.5.1, `tools/` and `server.py` from paperless-ngx-mcp and karakeep-mcp. Nothing from teamscale-mcp, and no Teamscale code is ever copied in (ADR 0006).
