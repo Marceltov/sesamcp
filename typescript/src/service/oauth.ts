@@ -17,6 +17,8 @@ import { DISABLED_PATHS, dropUnreadableKeys, oauthPlugins } from "../mcp/oauth.j
 import type { Config } from "./config.js";
 import type { Grant, Hooks, Log } from "./login.js";
 import { Store } from "./store.js";
+import { AppClient, AppRefused, due, REFRESH } from "./app.js";
+import { LoginRejected } from "./login.js";
 
 const build = (base: string, db: NonNullable<BetterAuthOptions["database"]>, secret: string, log: Log) =>
   betterAuth({
@@ -83,13 +85,21 @@ function registrable(text: string): boolean {
 const hostOf = (uri: string): string => (URL.canParse(uri) ? new URL(uri).host || uri : uri);
 
 export class OAuth {
+  /** login.app: where the app's credential is renewed. */
+  private readonly app: AppClient | null;
+  /** The renewals under way, by person: the app may rotate its refresh token, so two calls at once renew once. */
+  private readonly renewing = new Map<string, Promise<Grant | null>>();
+
   private constructor(
     readonly auth: Auth,
     readonly store: Store,
     readonly base: string,
     private readonly hooks: Hooks,
     private readonly log: Log,
-  ) {}
+    config: Config,
+  ) {
+    this.app = config.service.login.app ? new AppClient(config.service.login.app) : null;
+  }
 
   static async open(config: Config, dir: string, hooks: Hooks, log: Log): Promise<OAuth> {
     mkdirSync(dir, { recursive: true });
@@ -105,7 +115,7 @@ export class OAuth {
       await endConnectionsBefore(auth, new Date(8.64e15));
       log("MCP_OAUTH_SECRET changed: everyone signs in again");
     }
-    const o = new OAuth(auth, new Store(db, config.secret), config.baseUrl, hooks, log);
+    const o = new OAuth(auth, new Store(db, config.secret), config.baseUrl, hooks, log, config);
     await o.sweep();
     setInterval(() => void o.sweep().catch((e: Error) => log(`sweep: ${e.message}`)), DAY).unref();
     return o;
@@ -191,7 +201,42 @@ export class OAuth {
     if (issuer !== `${this.base}/api/auth`) return this.hooks.raw(rest);
     const c = await this.claims(rest);
     if (!c || !(await connected(this.auth, c.person, c.client, c.issuedAt))) return null;
-    return this.store.get<Stored>("grants", c.person)?.grant ?? null;
+    const grant = this.store.get<Stored>("grants", c.person)?.grant ?? null;
+    return grant && due(grant) ? this.renewed(c.person) : grant;
+  }
+
+  private renewed(person: string): Promise<Grant | null> {
+    let under = this.renewing.get(person);
+    if (!under) {
+      under = this.renew(person).finally(() => this.renewing.delete(person));
+      this.renewing.set(person, under);
+    }
+    return under;
+  }
+
+  /**
+   * The grant with the app's credential renewed (login.app), or null. A refusal of the app ends the connection, so the person signs in
+   * again; an app that could not be reached leaves it, and the next call tries again.
+   */
+  private async renew(person: string): Promise<Grant | null> {
+    const stored = this.store.get<Stored>("grants", person);
+    if (!stored || !due(stored.grant)) return stored?.grant ?? null;
+    const refresh = stored.grant[REFRESH];
+    let grant: Grant | null = null;
+    if (this.app && refresh) {
+      try {
+        grant = this.hooks.renew(stored.grant, await this.app.refresh(refresh));
+      } catch (e) {
+        this.log(`the app's credential could not be renewed: ${(e as Error).message}`);
+        if (!(e instanceof AppRefused || e instanceof LoginRejected)) return null;
+      }
+    }
+    if (!grant) {
+      await this.end(person, false);
+      return null;
+    }
+    this.store.put("grants", person, { ...stored, grant });
+    return grant;
   }
 
   /**

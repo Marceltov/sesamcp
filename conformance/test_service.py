@@ -4,6 +4,7 @@ import base64
 import contextlib
 import copy
 import json
+import re
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -70,6 +71,7 @@ def fresh(backend):
     backend.requests.clear()
     backend.person = {"sub": "sub-ada", "preferred_username": "ada", "groups": ["pets"]}
     backend.tamper = {}
+    backend.app_answer = {}
 
 
 @pytest.fixture(scope="module")
@@ -637,6 +639,103 @@ def test_linking_counts_too(target, backend, tmp_path):
         assert s.post(browser, ask, api_key="key-ada").is_redirect
 
 
+# -- at the app itself (login.app) -----------------------------------------------------------------
+
+def app_login(url: str, style: str = "json", **more) -> dict:
+    return {"authorize_url": f"{url}/app/authorize", "token": {"url": f"{url}/app/token", "style": style}, "client_id": "sesam-app",
+            "client_secret": "app-secret", "name": "Pets", "take": {"user": "user.username", "api_key": "access_token"},
+            "groups": "user.groups", "allowed_groups": ["pets"], **more}
+
+
+@pytest.fixture(scope="module")
+def own(target, backend, tmp_path_factory):
+    c = proxy(backend.url, fields=[], login={"app": app_login(backend.url)}, revoke=None, static_tokens=None)
+    with running(target, c, backend, tmp_path_factory.mktemp("own")) as s:
+        yield s
+
+
+def test_the_app_signs_in_on_its_own_page_and_calls_carry_its_credential(own, backend):
+    browser, page, _, _ = own.open()
+    r = own.post(browser, page, "oidc")
+    assert r.status_code == 303
+    asked = httpx.URL(r.headers["location"])
+    assert asked.path == "/app/authorize" and asked.params["client_id"] == "sesam-app" and asked.params["code_challenge_method"] == "S256"
+    assert asked.params["redirect_uri"] == f"{own.base}/login/callback" and asked.params["state"] and "nonce" not in asked.params
+    t = own.connect("oidc")
+    sent = json.loads(backend.to("/app/token")[-1]["raw"])
+    assert sent["grant_type"] == "authorization_code" and sent["client_secret"] == "app-secret" and sent["code_verifier"]
+    assert sent["redirect_uri"] == f"{own.base}/login/callback"
+    assert rpc(own, t.access, "tools/list").status_code == 200
+    seen = backend.to("/mcp")[-1]["headers"]
+    assert seen["x-api-key"] == "key-ada" and "authorization" not in seen
+    assert not {"key-ada", "app-secret", "rt-"} & set(re.findall(r"key-ada|app-secret|rt-", own.log.read_text()))
+
+
+def test_tools_from_a_spec_run_as_the_person_the_app_signed_in(target, backend, tmp_path):
+    c = config(backend.url, fields=[], login={"app": app_login(backend.url, "form", groups=None, allowed_groups=[], allowed_users=["ada"])},
+               revoke=None, static_tokens=None)
+    with running(target, c, backend, tmp_path) as s:
+        t = s.connect("oidc")
+        sent = backend.to("/app/token")[-1]
+        assert sent["headers"]["content-type"].startswith("application/x-www-form-urlencoded")
+        assert s.call(t.access, "listPets")["structuredContent"]
+        assert backend.to("/api/pets")[-1]["headers"]["x-api-key"] == "key-ada"
+
+
+@pytest.mark.parametrize("answer, says", [
+    ({"access_token": None}, "Pets gave no credential ('access_token')"),
+    ({"access_token": ""}, "Pets gave no credential ('access_token')"),
+    ({"user": {"groups": ["pets"]}}, "Pets gave no user name ('user.username')"),
+    ({"user": {"username": "bob", "groups": ["other"]}}, "bob may not use Pets."),
+])
+def test_an_answer_without_a_credential_or_for_a_stranger_is_refused(own, backend, answer, says):
+    backend.app_answer = answer
+    browser, page, _, _ = own.open()
+    r = own.submit(browser, page, "oidc")
+    assert isinstance(r, Page) and r.status == 403 and says in r.text
+
+
+def test_the_apps_refusal_is_a_dead_end(own, backend):
+    browser, page, _, _ = own.open()
+    state = httpx.URL(own.post(browser, page, "oidc").headers["location"]).params["state"]
+    r = browser.get(f"{own.base}/login/callback", params={"state": state, "code": "nope"})
+    assert r.status_code == 400 and "Pets refused the sign-in (invalid_grant)" in r.text
+
+
+def test_a_credential_that_ends_is_renewed_with_the_apps_refresh_token(own, backend):
+    backend.app_answer = {"expires_in": 1}  # inside the margin: renewed at the first call
+    t = own.connect("oidc")
+    with ThreadPoolExecutor(4) as pool:
+        answers = list(pool.map(lambda _: rpc(own, t.access, "tools/list").status_code, range(4)))
+    assert answers == [200] * 4  # a refresh token the app had rotated already would have been refused
+    assert [json.loads(r["raw"])["grant_type"] for r in backend.to("/app/token")][1:] and \
+        all(json.loads(r["raw"])["grant_type"] == "refresh_token" for r in backend.to("/app/token")[1:])
+    assert backend.to("/mcp")[-1]["headers"]["x-api-key"] == "key-anna"
+
+
+def test_a_refresh_the_app_refuses_signs_the_person_out(own, backend):
+    backend.app_answer = {"expires_in": 1}
+    t = own.connect("oidc")
+    backend.app_refreshes.clear()
+    assert rpc(own, t.access, "tools/list").status_code == 401
+    assert own.refresh(t).status_code in (400, 401)
+    assert not [r for r in backend.to("/mcp")]
+
+
+def test_without_a_refresh_token_an_ended_credential_signs_the_person_out(own, backend):
+    backend.app_answer = {"expires_in": 1, "refresh_token": None}
+    t = own.connect("oidc")
+    assert rpc(own, t.access, "tools/list").status_code == 401
+    assert own.refresh(t).status_code in (400, 401)
+
+
+def test_without_an_end_the_credential_stays_until_the_app_refuses_it(own, backend):
+    backend.app_answer = {"expires_in": None, "refresh_token": None}
+    t = own.connect("oidc")
+    assert rpc(own, t.access, "tools/list").status_code == 200
+    assert not [r for r in backend.to("/app/token") if b"refresh" in r["raw"]]
+
+
 # -- proxy mode --------------------------------------------------------------------------------------
 
 def rpc(s, token, method, params=None, **headers):
@@ -1086,6 +1185,8 @@ def changed(**at):
     return change
 
 
+APP = {"authorize_url": "https://a/authorize", "token": {"url": "https://a/token"}, "client_id": "x", "take": {"user": "user", "token": "access_token"},
+       "allowed_users": ["a"]}
 GOOD_LOGIN = {"oidc": {"issuer": "https://a/", "client_id": "x", "allowed_users": ["a"]}}
 BAD = {
     "both targets": (changed(upstream="http://x/mcp", icons=None), "exactly one of upstream or openapi"),
@@ -1113,6 +1214,18 @@ BAD = {
                                      "fields can't be used with login.oidc alone"),
     "link without a form": (lambda c: {**c, "login": {"oidc": {**GOOD_LOGIN["oidc"], "link": True}}, "fields": [], "revoke": None,
                                        "static_tokens": None, "upstream_headers": {}}, "login.oidc.link needs a form"),
+    "app for everyone": (lambda c: {**c, "login": {"app": {**APP, "allowed_users": []}}, "fields": [], "revoke": None, "static_tokens": None,
+                                    "upstream_headers": {}}, "login.app needs allowed_groups or allowed_users"),
+    "app without a credential": (lambda c: {**c, "login": {"app": {**APP, "take": {"user": "user"}}}, "fields": [], "revoke": None,
+                                            "static_tokens": None, "upstream_headers": {}}, "take needs the credential besides user"),
+    "app without who": (lambda c: {**c, "login": {"app": {**APP, "take": {"token": "access_token"}}}, "fields": [], "revoke": None,
+                                   "static_tokens": None, "upstream_headers": {}}, "take needs user"),
+    "app groups without where": (lambda c: {**c, "login": {"app": {**APP, "allowed_groups": ["g"]}}, "fields": [], "revoke": None,
+                                            "static_tokens": None, "upstream_headers": {}}, "allowed_groups needs groups"),
+    "app and oidc": (lambda c: {**c, "login": {"app": APP, **GOOD_LOGIN}, "fields": [], "revoke": None, "static_tokens": None,
+                                "upstream_headers": {}}, "one of oidc, app or email"),
+    "fields with the app alone": (lambda c: {**c, "login": {"app": APP}, "revoke": None, "static_tokens": None, "upstream_headers": {}},
+                                  "fields can't be used with login.app alone"),
     "upstream check with openapi": (lambda c: {**c, "login": {"upstream": {}}, "revoke": None}, "with openapi use login.verify"),
     "credential in a static header": (changed(openapi__headers={"authorization": "x"}), "carries the person's credential"),
     "no spec source": (changed(openapi__spec={"wait": 1}), "spec needs url"),

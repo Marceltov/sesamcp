@@ -20,31 +20,35 @@ export const newRound = () => {
 
 type Metadata = { issuer: string; authorization_endpoint: string; token_endpoint: string; jwks_uri: string; userinfo_endpoint?: string };
 
+export type CallInit = { method?: string; headers?: Record<string, string>; body?: string };
+
+/** `fetch`, except that it can leave a home-made certificate unchecked (verify_tls: false), which fetch can't. */
+export const call = (url: string, init: CallInit, verifyTls: boolean): Promise<Response> =>
+  new Promise((done, fail) => {
+    const u = new URL(url);
+    const go = u.protocol === "https:" ? httpsRequest : httpRequest;
+    const options = { method: init.method ?? "GET", headers: init.headers ?? {}, timeout: 15_000, rejectUnauthorized: verifyTls };
+    const req = go(u, options, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("error", fail);
+      res.on("end", () => {
+        const status = res.statusCode ?? 502;
+        done(new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), { status: status < 200 ? 502 : status }));
+      });
+    });
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", fail);
+    req.end(init.body);
+  });
+
 export class OidcClient {
   private meta: Metadata | null = null;
   private keys: JWTVerifyGetKey | null = null;
 
   constructor(private readonly login: Oidc) {}
 
-  /** `fetch`, except that it can leave a home-made certificate unchecked (verify_tls: false), which fetch can't. */
-  private call = (url: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Response> =>
-    new Promise((done, fail) => {
-      const u = new URL(url);
-      const go = u.protocol === "https:" ? httpsRequest : httpRequest;
-      const options = { method: init.method ?? "GET", headers: init.headers ?? {}, timeout: 15_000, rejectUnauthorized: this.login.verify_tls };
-      const req = go(u, options, (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (c: Buffer) => chunks.push(c));
-        res.on("error", fail);
-        res.on("end", () => {
-          const status = res.statusCode ?? 502;
-          done(new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), { status: status < 200 ? 502 : status }));
-        });
-      });
-      req.on("timeout", () => req.destroy(new Error("timeout")));
-      req.on("error", fail);
-      req.end(init.body);
-    });
+  private call = (url: string, init: CallInit = {}): Promise<Response> => call(url, init, this.login.verify_tls);
 
   private async json(url: string, what: string, headers: Record<string, string> = {}): Promise<Record<string, unknown>> {
     try {

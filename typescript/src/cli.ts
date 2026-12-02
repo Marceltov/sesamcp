@@ -62,7 +62,7 @@ async function token(rest: string[]): Promise<number> {
 
 function check(path: string): number {
   const service = loadServiceConfig(path, process.env);
-  const ways = [...FORM_KINDS, "oidc" as const, "email" as const].filter((k) => service.login[k] !== undefined);
+  const ways = [...FORM_KINDS, "oidc" as const, "app" as const, "email" as const].filter((k) => service.login[k] !== undefined);
   console.log(`${path}: ok (${service.openapi ? "openapi" : "proxy"} mode, ${service.service_name}, sign-in: ${ways.join(" + ")})`);
   return 0;
 }

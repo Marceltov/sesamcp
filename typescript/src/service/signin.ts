@@ -7,6 +7,7 @@ import type { OAuth, Stored } from "./oauth.js";
 import { address, HOPS_HINT, Limit, PER_ACCOUNT, PER_ADDRESS, tooFewHops } from "./limit.js";
 import { CODE_TTL, codeHash, EmailLogin, mailAddress, newCode, PER_INBOX, PER_SENDER, typedCode } from "./email.js";
 import { newRound, OidcClient, OidcError } from "./oidc.js";
+import { AppClient } from "./app.js";
 import { codePage, deadEnd, loginPage, type Look } from "./pages.js";
 import type { Vars } from "./credentials.js";
 
@@ -28,7 +29,10 @@ const to = (url: string, status = 302) => new Response(null, { status, headers: 
 
 export class Login {
   private readonly look: Look;
-  private readonly oidc: OidcClient | null;
+  // The app's own sign-in (login.app) takes the same round trip as a provider's; only the client differs.
+  private readonly oidc: OidcClient | AppClient | null;
+  /** The name on the button and in what the page says: the provider's or the app's. */
+  private readonly away: string | undefined;
   private readonly limit = new Limit();
   private readonly mails = new Limit();
   private readonly email: EmailLogin | null;
@@ -41,7 +45,9 @@ export class Login {
     private readonly hops = 1,
   ) {
     this.look = { service: service.service_name, theme: service.theme };
-    this.oidc = service.login.oidc ? new OidcClient(service.login.oidc) : null;
+    const { oidc, app } = service.login;
+    this.oidc = oidc ? new OidcClient(oidc) : app ? new AppClient(app) : null;
+    this.away = (oidc ?? app)?.name;
     this.email = service.login.email ? new EmailLogin(service.login.email, service.service_name, log) : null;
   }
 
@@ -114,7 +120,7 @@ export class Login {
       redirectHost: who.redirectHost,
       error,
       status,
-      oidcName: oidc?.name,
+      oidcName: this.away,
       relink: oidc?.link || this.email?.link,
       email: this.email !== null,
       action: "/login",
@@ -316,7 +322,7 @@ export class Login {
 
   private async callback(req: Request, q: URLSearchParams): Promise<Response> {
     const { oidc } = this.service.login;
-    const name = oidc!.name;
+    const name = this.away!;
     const state = q.get("state") ?? "";
     const waiting = state ? this.oauth.store.get<Round>("oidc", state) : null;
     // before the state is used up: the browser that started it may still come
@@ -331,7 +337,7 @@ export class Login {
     try {
       const found = await this.oidc!.claims(q.get("code") ?? "", round.verifier, round.nonce, this.callbackUrl());
       claims = found.claims;
-      if (oidc!.credential) claims = { ...claims, access_token: found.access };
+      if (oidc?.credential) claims = { ...claims, access_token: found.access };
     } catch (e) {
       if (!(e instanceof OidcError)) throw e;
       this.log(`sign-in at the provider failed: ${e.message}`);
