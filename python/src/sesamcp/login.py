@@ -12,6 +12,10 @@ And, beside it or alone:
   `credential`, the provider's access token then buys the upstream's credential (one request, e.g. an app
   token of the service), which the grant keeps; the access token itself is used once and dropped. With
   `link`, the provider says who it is and the person links their key through the form, once.
+- app: the app is its own authorization server. The person signs in on the app's own page (authorization code
+  with PKCE, signin/app.py), Sesamcp redeems the code at the app's token endpoint with its client secret, and
+  `take` names where the answer holds who it is and the credential every call carries. An answer without the
+  credential refuses the login. A refresh token and `expires_in` in the answer keep the credential fresh.
 - email: the person types a code sent to their address (signin/email.py); the grant is {"email": address}, or with
   `link` the key they link once.
 
@@ -23,6 +27,7 @@ import re
 import hmac
 import logging
 import secrets
+import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -36,6 +41,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from sesamcp.config import Config, Exchange, HttpRequest, Verify, ServiceConfig, form_ways, grant_names, parse_users
 from sesamcp.credentials import compute_vars, headers_for, pick, placeholders, render, render_json
 from sesamcp.signin import EmailLogin, LoginClient, LoginOAuthProvider, LoginRejected, OidcLogin, build_store
+from sesamcp.signin.app import EXPIRES, REFRESH, AppLogin
 from sesamcp.signin.email import parse_smtp
 
 MAX_CLIENT_NAME = 64  # a client names itself; apps limit what a key may be called
@@ -66,6 +72,7 @@ class LoginHooks:
     on_revoke: Callable[[dict], Awaitable[None]] | None
     verify_static: Callable[[str], Awaitable[dict | None]] | None
     link: bool = False
+    renew: Callable[[dict, dict], Awaitable[dict]] | None = None  # login.app: the grant after a refresh
 
 
 def grant_variables(proxy: ServiceConfig) -> set[str]:
@@ -79,7 +86,7 @@ def grant_variables(proxy: ServiceConfig) -> set[str]:
     keep |= names_from_form if proxy.login.form_kind else set()
     if proxy.login.email and not proxy.login.email.link:
         keep |= {"email"}
-    return keep | {"user"} if proxy.login.form_kind == "users" or proxy.login.oidc else keep
+    return keep | {"user"} if proxy.login.form_kind == "users" or proxy.login.oidc or proxy.login.app else keep
 
 
 ACCOUNT = "@account"  # no placeholder's name
@@ -275,9 +282,64 @@ def _identity_check(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = 
     return check_login
 
 
+def _app_check(proxy: ServiceConfig, key: str = ""):
+    """login.app: the token answer says who it is and holds the credential; both are taken by `take`."""
+    app = proxy.login.app
+    allowed_users, allowed_groups = set(app.allowed_users), set(app.allowed_groups)
+
+    def took(answer: dict, paths: dict[str, str], what: str) -> dict[str, str]:
+        out = {}
+        for name, path in paths.items():
+            try:
+                value = pick(answer, path)
+            except KeyError:
+                value = None
+            if isinstance(value, bool) or not isinstance(value, (str, int)) or str(value).strip() == "":
+                raise LoginRejected(f"{app.name} gave no {what} ({path!r}), so {proxy.service_name} cannot "
+                                    "call it as this person.")
+            out[name] = str(value).strip() if name == "user" else str(value)
+        return out
+
+    def lifetime(answer: dict, refresh: str | None = None) -> dict[str, str]:
+        """The app's refresh token (a new one, or the one it keeps) and when the credential ends."""
+        out = {}
+        if isinstance(new := answer.get("refresh_token"), str) and new:
+            refresh = new
+        if refresh:
+            out[REFRESH] = refresh
+        expires = answer.get("expires_in")
+        if isinstance(expires, (int, float)) and not isinstance(expires, bool) and expires > 0:
+            out[EXPIRES] = str(int(time.time() + expires))
+        return out
+
+    async def check_login(answer: dict) -> dict:
+        user = took(answer, {"user": app.take["user"]}, "user name")["user"]
+        groups = set()
+        if app.groups:
+            try:
+                found = pick(answer, app.groups)
+            except KeyError:
+                found = []
+            groups = {g for g in found if isinstance(g, str)} if isinstance(found, list) else set()
+        if user not in allowed_users and not groups & allowed_groups:
+            raise LoginRejected(f"{user} may not use {proxy.service_name}.")
+        credential = took(answer, app.credential, "credential")
+        return {"user": user, **credential, **_account(key, [user]), **lifetime(answer)}
+
+    async def renew(grant: dict, answer: dict) -> dict:
+        kept = {k: v for k, v in grant.items() if k not in (REFRESH, EXPIRES)}
+        return {**kept, **took(answer, app.credential, "credential"), **lifetime(answer, grant.get(REFRESH))}
+
+    return check_login, renew
+
+
 def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = "") -> LoginHooks:
     keep = grant_variables(proxy)
-    check_identity = _identity_check(proxy, client, key) if proxy.login.oidc else None
+    renew = None
+    if proxy.login.app:
+        check_identity, renew = _app_check(proxy, key)
+    else:
+        check_identity = _identity_check(proxy, client, key) if proxy.login.oidc else None
     # Without a form the provider is the only way in, and check_login is its check.
     check_login = _form_check(proxy, client, keep, key) if proxy.login.form_kind else check_identity
 
@@ -300,7 +362,7 @@ def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = "") 
             return {variable: token} if token else None  # the upstream decides whether it's valid
 
     return LoginHooks(check_login=check_login, check_identity=check_identity, on_revoke=on_revoke,
-                      verify_static=verify_static, link=bool(proxy.login.oidc and proxy.login.oidc.link))
+                      verify_static=verify_static, link=bool(proxy.login.oidc and proxy.login.oidc.link), renew=renew)
 
 
 def build_provider(config: Config, client: httpx.AsyncClient, store_dir: Path, **overrides) -> LoginOAuthProvider:
@@ -320,6 +382,13 @@ def build_provider(config: Config, client: httpx.AsyncClient, store_dir: Path, *
                                  pass_access_token=oidc.credential is not None)
         if service.login.form_kind:
             args.update(check_identity=hooks.check_identity, link=hooks.link)
+    if app := service.login.app:
+        args["oidc"] = AppLogin(authorize_url=app.authorize_url, token_url=app.token.url, client_id=app.client_id,
+                                client_secret=app.client_secret, token_style=app.token.style, scopes=tuple(app.scopes),
+                                name=app.name, verify_tls=app.verify_tls)
+        args["renew"] = hooks.renew
+        if service.login.form_kind:
+            args["check_identity"] = hooks.check_identity
     if email := service.login.email:
         args["email"] = EmailLogin(allowed=email.allowed, service_name=service.service_name, smtp=parse_smtp(email.smtp),
                                    sender=email.sender, link=email.link)
