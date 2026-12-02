@@ -1,4 +1,5 @@
-"""What a Sesamcp service stands in front of, faked: an API with its OpenAPI spec, an MCP server and an OpenID Connect provider. It keeps
+"""What a Sesamcp service stands in front of, faked: an API with its OpenAPI spec, an MCP server, an OpenID Connect provider, and the
+app's own sign-in (`/app/`, an authorization code with PKCE whose token answer holds an API key). It keeps
 every request it got, so a test can say what reached the app."""
 
 import base64
@@ -86,6 +87,8 @@ class Backend:
         self.codes: dict[str, dict] = {}
         self.person = {"sub": "sub-ada", "preferred_username": "ada", "groups": ["pets"]}
         self.tamper: dict = {}  # changes to the next ID tokens' claims
+        self.app_answer: dict = {}  # changes to the app's next token answers; a value None drops the key
+        self.app_refreshes: dict[str, str] = {}  # the app's live refresh tokens -> the key a refresh gives
         self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         backend = self
 
@@ -132,6 +135,8 @@ class Backend:
             return h.send(401, {}, X_Version="v9")
         if p.startswith("/oidc/"):
             return self.oidc(h, r, q, p.removeprefix("/oidc"))
+        if p.startswith("/app/"):
+            return self.app(h, r, q, p.removeprefix("/app"))
         if p == "/mcp":
             return self.mcp(h, r)
         if p == "/api/session":
@@ -222,3 +227,36 @@ class Backend:
         if p == "/userinfo":
             return h.send(200, self.person)
         return h.send(404)
+
+    # -- the app's own sign-in: whoever is asked is ada, already signed in at the app ------------------
+
+    def app(self, h, r, q, p):
+        if p == "/authorize":
+            code = f"a{len(self.codes)}"
+            self.codes[code] = q
+            return h.send(302, location=f"{q['redirect_uri']}?code={code}&state={q['state']}")
+        if p != "/token":
+            return h.send(404)
+        if r["headers"].get("content-type", "").startswith("application/json"):
+            sent = json.loads(r["raw"])
+        else:
+            sent = {k: v[0] for k, v in parse_qs(r["raw"].decode()).items()}
+        if sent.get("client_id") != "sesam-app" or sent.get("client_secret") != "app-secret":
+            return h.send(401, {"error": "invalid_client"})
+        if sent.get("grant_type") == "refresh_token":
+            key = self.app_refreshes.pop(sent.get("refresh_token", ""), None)
+            if key is None:
+                return h.send(400, {"error": "invalid_grant"})
+            return h.send(200, self.app_tokens(key))
+        asked = self.codes.pop(sent.get("code", ""), None)
+        made = base64.urlsafe_b64encode(hashlib.sha256(sent.get("code_verifier", "").encode()).digest()).rstrip(b"=").decode()
+        if not asked or asked["code_challenge"] != made or sent.get("redirect_uri") != asked["redirect_uri"]:
+            return h.send(400, {"error": "invalid_grant"})
+        return h.send(200, self.app_tokens("key-ada"))
+
+    def app_tokens(self, key: str) -> dict:
+        refresh = f"rt-{len(self.requests)}"
+        self.app_refreshes[refresh] = "key-anna"
+        answer = {"access_token": key, "token_type": "Bearer", "refresh_token": refresh, "expires_in": 3600,
+                  "user": {"username": "ada", "groups": ["pets"]}, **self.app_answer}
+        return {k: v for k, v in answer.items() if v is not None}

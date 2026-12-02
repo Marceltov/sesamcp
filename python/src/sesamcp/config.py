@@ -173,6 +173,43 @@ class Oidc(_Strict):
     link: bool = False  # no credential from the provider: the person links an app key once (the form)
 
 
+class AppToken(_Strict):
+    """The app's token endpoint: a JSON body, or a form as RFC 6749 has it."""
+    url: str
+    style: Literal["json", "form"] = "form"
+
+
+class App(_Strict):
+    """The app is its own authorization server: the person signs in on the app's own page (authorization code
+    with PKCE), and the app's answer at its token endpoint holds a credential, which every call carries."""
+    authorize_url: str  # the app's page the browser goes to
+    token: AppToken
+    client_id: str
+    client_secret: str | None = Field(default=None, repr=False)  # none: a public client, PKCE alone
+    name: str = "the app"  # "Continue with <name>"
+    scopes: list[str] = []  # sent as `scope` when there are any
+    take: dict[str, str]  # variable -> dotted path in the token answer; `user` is who it is, the rest the credential
+    groups: str | None = None  # dotted path of the person's groups in the answer
+    allowed_groups: list[str] = []
+    allowed_users: list[str] = []
+    verify_tls: bool = True
+
+    @field_validator("take")
+    @classmethod
+    def _who_and_what(cls, take):
+        if "user" not in take:
+            raise ValueError("take needs user: who signed in")
+        if len(take) < 2:
+            raise ValueError("take needs the credential besides user, e.g. {token: access_token}")
+        if bad := sorted(n for n in take if not n.isidentifier()):
+            raise ValueError(f"take: {', '.join(bad)} is no variable name")
+        return take
+
+    @property
+    def credential(self) -> dict[str, str]:
+        return {n: p for n, p in self.take.items() if n != "user"}
+
+
 class Email(_Strict):
     """A code by email, typed into the browser that asked for it."""
     allowed: list[str]  # addresses, or @domain for everyone at it
@@ -208,6 +245,7 @@ class Login(_Strict):
     exchange: Exchange | None = None
     verify: Verify | None = None
     oidc: Oidc | None = None
+    app: App | None = None
     email: Email | None = None
 
     @model_validator(mode="before")
@@ -226,10 +264,10 @@ class Login(_Strict):
                              "verify and exchange go together")
         if len(forms) == 2 and not (self.verify.fields and self.exchange.fields):
             raise ValueError("verify and exchange share the form: each needs its fields")
-        if not forms and self.oidc is None and self.email is None:
-            raise ValueError("login needs one of users, upstream, exchange, verify, oidc or email")
-        if self.oidc and self.email:
-            raise ValueError("login takes oidc or email, not both")
+        if not forms and self.oidc is None and self.app is None and self.email is None:
+            raise ValueError("login needs one of users, upstream, exchange, verify, oidc, app or email")
+        if sum(x is not None for x in (self.oidc, self.app, self.email)) > 1:
+            raise ValueError("login takes one of oidc, app or email, not two")
         return self
 
     @property
@@ -238,9 +276,9 @@ class Login(_Strict):
         return next((k for k in FORM_KINDS if getattr(self, k) is not None), None)
 
     @property
-    def kind(self) -> Literal["users", "upstream", "exchange", "verify", "oidc", "email"]:
-        """The form's check, or "oidc" or "email" when there is no form."""
-        return self.form_kind or ("oidc" if self.oidc else "email")
+    def kind(self) -> Literal["users", "upstream", "exchange", "verify", "oidc", "app", "email"]:
+        """The form's check, or "oidc", "app" or "email" when there is no form."""
+        return self.form_kind or ("oidc" if self.oidc else "app" if self.app else "email")
 
 
 class SpecSource(_Strict):
@@ -467,6 +505,8 @@ def grant_names(proxy: ServiceConfig) -> set[str]:
         ways.append({proxy.static_tokens})  # a raw token is all such a request brings
     if proxy.login.oidc:
         ways.append(oidc_grant_names(proxy))
+    if proxy.login.app:
+        ways.append(set(proxy.login.app.take))
     if proxy.login.email:
         ways.append(form_grant_names(proxy) if proxy.login.email.link else {"email"})
     return set.intersection(*ways)
@@ -485,6 +525,11 @@ def _check(proxy: ServiceConfig) -> None:
         if oidc.link and oidc.credential:
             raise ConfigError("login.oidc: link and credential exclude each other (the credential comes from "
                               "the provider, or is linked once)")
+    if login.app and not login.app.allowed_groups and not login.app.allowed_users:
+        raise ConfigError("login.app needs allowed_groups or allowed_users: otherwise everyone with an account "
+                          "at the app would get in")
+    if login.app and login.app.allowed_groups and not login.app.groups:
+        raise ConfigError("login.app.allowed_groups needs groups: where the answer names the person's groups")
     if login.email:
         if login.email.link and not login.form_kind:
             raise ConfigError("login.email.link needs a form check (verify, exchange or users): the form is how "
@@ -493,13 +538,15 @@ def _check(proxy: ServiceConfig) -> None:
             raise ConfigError("with login.email no field may be called email: what somebody typed there would reach "
                               "the app as the address they proved")
     if not login.form_kind:
+        way = "oidc" if login.oidc else "app" if login.app else "email"
         if proxy.fields:
-            raise ConfigError("fields can't be used with login.oidc alone: the provider asks who you are" if login.oidc else
-                              "fields can't be used with login.email alone: the code says who you are")
+            raise ConfigError({"oidc": "fields can't be used with login.oidc alone: the provider asks who you are",
+                               "app": "fields can't be used with login.app alone: the app asks who you are",
+                               "email": "fields can't be used with login.email alone: the code says who you are"}[way])
         if proxy.static_tokens:
-            raise ConfigError("static_tokens can't be used with login.oidc alone: only someone the provider "
-                              "signed in may get through" if login.oidc else "static_tokens can't be used with "
-                              "login.email alone: only someone with a code may get through")
+            who = {"oidc": "someone the provider signed in", "app": "someone the app signed in",
+                   "email": "someone with a code"}[way]
+            raise ConfigError(f"static_tokens can't be used with login.{way} alone: only {who} may get through")
     elif not proxy.fields:
         raise ConfigError("fields is empty: the login form needs at least one field")
     if proxy.openapi and login.form_kind == "upstream":

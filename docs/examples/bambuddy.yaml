@@ -1,0 +1,28 @@
+# Bambuddy, signed in at Bambuddy's own page: connecting an MCP client opens Bambuddy's "connected apps" consent page,
+# the person signs in there however Bambuddy allows, and every tool call runs as that person with their own rights.
+# No shared service key and no provider in between.
+#
+# NOT YET USABLE: Bambuddy 1.3.2's /connect/token answers only with the user ({user: {username, groups, permissions},
+# issued_at}) and no credential for the API, and Sesamcp refuses a login without one. This file is for once Bambuddy
+# returns one (https://github.com/maziggy/bambuddy/issues/3293); `access_token` below is the field it is expected in.
+#
+# In Bambuddy: Settings, Connected apps, a new app with the callback URL <MCP_BASE_URL>/login/callback; its client id
+# and secret go into BAMBUDDY_CLIENT_ID and BAMBUDDY_CLIENT_SECRET.
+service_name: Bambuddy
+openapi:
+  api_url: ${BAMBUDDY_URL}
+  spec: {url: "${BAMBUDDY_URL}/openapi.json", wait: 120}
+  toolset_prefix: /api/v1/
+  toolsets: [printers, archives, queue, inventory]
+  never_exposed: [/api/v1/auth, /api/v1/users, /api/v1/groups, /api/v1/api-keys, /api/v1/settings, /api/v1/connect]
+login:
+  app:
+    name: Bambuddy
+    authorize_url: ${BAMBUDDY_PUBLIC_URL}/connect/authorize   # the browser goes here
+    token: {url: "${BAMBUDDY_URL}/api/v1/connect/token", style: json}   # Sesamcp asks here, with the client secret
+    client_id: ${BAMBUDDY_CLIENT_ID}
+    client_secret: ${BAMBUDDY_CLIENT_SECRET}
+    take: {user: user.username, token: access_token}   # who it is, and the credential every call carries
+    groups: user.groups
+    allowed_groups: [Administrators, Operators]
+upstream_headers: {Authorization: "Bearer {token}"}

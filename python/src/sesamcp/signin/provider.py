@@ -46,6 +46,7 @@ from starlette.routing import Route
 from sesamcp.access import Access
 from sesamcp.signin.email import PER_INBOX, PER_SENDER, TTL as CODE_TTL, EmailLogin, code_hash, mail_address, new_code, typed_code
 from sesamcp.signin.limit import HOPS_HINT, PER_ACCOUNT, PER_ADDRESS, Limit, address, too_few_hops
+from sesamcp.signin.app import EARLY, EXPIRES, REFRESH, AppClient, AppLogin, AppRefused
 from sesamcp.signin.oidc import OidcClient, OidcError, OidcLogin, pkce_pair
 from sesamcp.signin.pages import LoginField, PageTheme, code_page, dead_end_page, login_page
 
@@ -69,6 +70,7 @@ class LoginClient:
 CheckLogin = Callable[..., Awaitable[dict]]  # (form) or (form, client: LoginClient) -> grant
 CheckIdentity = Callable[..., Awaitable[dict | None]]  # (claims) or (claims, client) -> grant (None: link, see link=)
 OnRevoke = Callable[[dict], Awaitable[None]]
+Renew = Callable[[dict, dict], Awaitable[dict]]  # (grant, the app's refresh answer) -> the grant with the new credential
 VerifyStatic = Callable[[str], Awaitable[dict | None]]
 
 
@@ -81,11 +83,11 @@ class LoginOAuthProvider(OAuthProvider):
                  check_login: CheckLogin, token_prefix: str, on_revoke: OnRevoke | None = None,
                  verify_static: VerifyStatic | None = None, pending_ttl: int = 600, code_ttl: int = 300,
                  access_ttl: int = 3600, refresh_ttl: int = 30 * 24 * 3600, failed_login_delay: float = 1.0,
-                 max_login_attempts: int = 5, oidc: OidcLogin | None = None,
+                 max_login_attempts: int = 5, oidc: OidcLogin | AppLogin | None = None,
                  theme: PageTheme | None = None, check_identity: CheckIdentity | None = None,
                  form_group: str = "Use an API key or password instead", link: bool = False,
                  access: Access | None = None, proxy_hops: int = 1,
-                 email: EmailLogin | None = None):
+                 email: EmailLogin | None = None, renew: Renew | None = None):
         super().__init__(base_url=base_url,
                          client_registration_options=ClientRegistrationOptions(enabled=True),
                          revocation_options=RevocationOptions(enabled=True))
@@ -105,7 +107,10 @@ class LoginOAuthProvider(OAuthProvider):
         self.oidc = oidc
         self.email = email
         self.theme = theme
-        self.oidc_client = OidcClient(oidc) if oidc else None
+        # The app's own sign-in (login.app) takes the same round trip as a provider's; only the client differs.
+        self.oidc_client = AppClient(oidc) if isinstance(oidc, AppLogin) else OidcClient(oidc) if oidc else None
+        self.renew = renew
+        self._renewing = asyncio.Lock()  # the app may rotate its refresh token: one renewal at a time
         self.check_login = check_login
         # Without fields the provider is the only way in, and check_login checks its claims (as before).
         self.check_identity = check_identity or (None if self.fields else check_login)
@@ -204,9 +209,48 @@ class LoginOAuthProvider(OAuthProvider):
         data = await self.store.get(token, collection="access")
         if not data or not self._for_us(data.get("resource")) or not await self._stands(data["grant"]):
             return None
+        grant = data["grant"]
+        if _due(grant) and (grant := await self._renewed(token)) is None:
+            return None
         return AccessToken(token=token, client_id=data["client_id"], scopes=data["scopes"],
                            expires_at=data["expires_at"], resource=data.get("resource"),
-                           claims={"grant": data["grant"]})
+                           claims={"grant": grant})
+
+    async def _renewed(self, token: str) -> dict | None:
+        """The grant with the app's credential renewed (login.app), or None. A refusal of the app ends the
+        pair, so the client's refresh fails and the person signs in again; an app that could not be reached
+        leaves it, and the next call tries again."""
+        async with self._renewing:
+            data = await self.store.get(token, collection="access")
+            if not data:
+                return None
+            grant = data["grant"]
+            if not _due(grant):
+                return grant  # another call renewed it meanwhile
+            new = None
+            if self.renew and isinstance(self.oidc_client, AppClient) and grant.get(REFRESH):
+                try:
+                    new = await self.renew(grant, await self.oidc_client.refresh(grant[REFRESH]))
+                except AppRefused as e:
+                    log.warning("the app's credential could not be renewed: %s", e)
+                except OidcError as e:
+                    log.warning("the app's credential could not be renewed: %s", e)
+                    return None
+                except LoginRejected as e:
+                    log.warning("the app's refresh answer is no use: %s", e)
+                except Exception:
+                    log.exception("renewing the app's credential failed")
+                    return None
+            if new is None:
+                await self._drop(token, data["refresh"])
+                return None
+            now = int(time.time())
+            await self.store.put(token, {**data, "grant": new}, collection="access", ttl=max(1, data["expires_at"] - now))
+            pair = await self.store.get(data["refresh"], collection="refresh")
+            if pair:
+                await self.store.put(data["refresh"], {**pair, "grant": new}, collection="refresh",
+                                     ttl=max(1, pair["expires_at"] - now))
+            return new
 
     async def verify_token(self, token: str) -> AccessToken | None:
         if token.startswith(self.token_prefix):
@@ -742,6 +786,14 @@ class LoginOAuthProvider(OAuthProvider):
 
 RELINK_BOX = ('<label class="relink"><input type="checkbox" name="relink" value="1"> '
               'Link a different key</label>')
+
+
+def _due(grant: dict) -> bool:
+    """Whether the app's credential in a grant ends (or ended) now (login.app with `expires_in`)."""
+    try:
+        return EXPIRES in grant and float(grant[EXPIRES]) - EARLY <= time.time()
+    except (TypeError, ValueError):
+        return True
 
 
 def link_key(issuer: str, sub: str) -> str:

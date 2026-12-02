@@ -117,6 +117,34 @@ const Oidc = z.strictObject({
 });
 export type Oidc = z.infer<typeof Oidc>;
 
+/**
+ * The app is its own authorization server: the person signs in on the app's own page (authorization code with PKCE), and the app's answer
+ * at its token endpoint holds a credential, which every call carries. `take`: variable -> dotted path; `user` is who it is, the rest the
+ * credential.
+ */
+const App = z.strictObject({
+  authorize_url: z.string(),
+  token: z.strictObject({ url: z.string(), style: z.enum(["json", "form"]).default("form") }),
+  client_id: z.string(),
+  client_secret: optional(z.string()),
+  name: z.string().default("the app"),
+  scopes: list,
+  take: z.record(z.string(), z.string()).superRefine((take, ctx) => {
+    const add = (message: string) => ctx.addIssue({ code: "custom", message });
+    if (!has(take, "user")) add("take needs user: who signed in");
+    else if (Object.keys(take).length < 2) add("take needs the credential besides user, e.g. {token: access_token}");
+    const bad = Object.keys(take)
+      .filter((n) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n))
+      .sort();
+    if (bad.length) add(`take: ${bad.join(", ")} is no variable name`);
+  }),
+  groups: optional(z.string()),
+  allowed_groups: list,
+  allowed_users: list,
+  verify_tls: z.boolean().default(true),
+});
+export type App = z.infer<typeof App>;
+
 /** A code by email, typed into the browser that asked for it. */
 const Email = z
   .strictObject({
@@ -149,6 +177,7 @@ const Login = z
     exchange: optional(Exchange),
     verify: optional(Verify),
     oidc: optional(Oidc),
+    app: optional(App),
     email: optional(Email),
   })
   .superRefine((l, ctx) => {
@@ -157,8 +186,8 @@ const Login = z
     if (forms.length > 1 && forms.join() !== "exchange,verify")
       add("login takes at most one of users, upstream, exchange or verify (plus oidc); only verify and exchange go together");
     else if (forms.length === 2 && !(l.verify?.fields.length && l.exchange?.fields.length)) add("verify and exchange share the form: each needs its fields");
-    else if (!forms.length && !l.oidc && !l.email) add("login needs one of users, upstream, exchange, verify, oidc or email");
-    if (l.oidc && l.email) add("login takes oidc or email, not both");
+    else if (!forms.length && !l.oidc && !l.app && !l.email) add("login needs one of users, upstream, exchange, verify, oidc, app or email");
+    if ([l.oidc, l.app, l.email].filter((x) => x !== undefined).length > 1) add("login takes one of oidc, app or email, not two");
   });
 export const formKind = (l: z.infer<typeof Login>): FormKind | undefined => FORM_KINDS.find((k) => l[k] !== undefined);
 
@@ -343,10 +372,11 @@ const formGrantNames = (s: Service): Set<string> => (formKind(s.login) === "user
 /** The variables every grant holds, before `vars` are derived: with two ways in, only what both give. */
 export function grantNames(s: Service): Set<string> {
   const ways: Set<string>[] = [];
-  const { oidc, email } = s.login;
+  const { oidc, app, email } = s.login;
   if (formKind(s.login)) ways.push(formGrantNames(s));
   if (s.static_tokens) ways.push(new Set([s.static_tokens])); // a raw token is all such a request brings
   if (oidc) ways.push(new Set(["user", ...(oidc.link ? formGrantNames(s) : oidc.credential ? [oidc.credential.variable] : [])]));
+  if (app) ways.push(new Set(Object.keys(app.take)));
   if (email) ways.push(email.link ? formGrantNames(s) : new Set(["email"]));
   return inAll(ways);
 }
@@ -374,7 +404,10 @@ function check(s: Service): void {
   const fail = (message: string): never => {
     throw new ConfigError(message);
   };
-  const { oidc, email, verify, exchange } = login;
+  const { oidc, app, email, verify, exchange } = login;
+  if (app && !app.allowed_groups.length && !app.allowed_users.length)
+    fail("login.app needs allowed_groups or allowed_users: otherwise everyone with an account at the app would get in");
+  if (app?.allowed_groups.length && !app.groups) fail("login.app.allowed_groups needs groups: where the answer names the person's groups");
   if (oidc) {
     if (!oidc.allowed_groups.length && !oidc.allowed_users.length)
       fail("login.oidc needs allowed_groups or allowed_users: otherwise everyone with an account at the provider would get in");
@@ -387,8 +420,12 @@ function check(s: Service): void {
       fail("with login.email no field may be called email: what somebody typed there would reach the app as the address they proved");
   }
   if (!form) {
-    const [way, who] = oidc ? ["oidc", "someone the provider signed in"] : ["email", "someone with a code"];
-    if (s.fields.length) fail(`fields can't be used with login.${way} alone: ${oidc ? "the provider asks" : "the code says"} who you are`);
+    const [way, who, asks] = oidc
+      ? ["oidc", "someone the provider signed in", "the provider asks"]
+      : app
+        ? ["app", "someone the app signed in", "the app asks"]
+        : ["email", "someone with a code", "the code says"];
+    if (s.fields.length) fail(`fields can't be used with login.${way} alone: ${asks} who you are`);
     if (s.static_tokens) fail(`static_tokens can't be used with login.${way} alone: only ${who} may get through`);
   } else if (!s.fields.length) fail("fields is empty: the login form needs at least one field");
   if (s.openapi && form === "upstream") fail("login.upstream checks a login with the upstream MCP server; with openapi use login.verify");
