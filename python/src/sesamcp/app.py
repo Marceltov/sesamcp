@@ -167,7 +167,7 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
         for overlay in openapi.overlays:
             spec = patched(spec, overlay)
         static_headers = {k: spec_values(v, spec) for k, v in openapi.headers.items()}
-        check_names(spec, openapi.annotation_sets, ours=bool(openapi.spec.file))
+        check_names(spec, {**openapi.annotation_sets, "direct": openapi.direct}, ours=bool(openapi.spec.file))
         check_guides(spec, openapi.guides, ours=bool(openapi.spec.file))
         spec = without_headers(spec, {*service.upstream_headers, *static_headers, "Authorization"})
     except Exception as e:  # noqa: BLE001 — every cause is shown by the error server
@@ -186,6 +186,8 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
                            never_exposed=tuple(openapi.never_exposed), toolset_prefix=openapi.toolset_prefix,
                            max_file_bytes=openapi.max_file_bytes, max_upload_bytes=openapi.max_upload_bytes, uploads_dir=store_dir / "uploads",
                            fetch_hosts=openapi.fetch_hosts, fetch_private=openapi.fetch_private,
+                           discovery=openapi.discovery, direct=openapi.direct, redact=openapi.redact.remove,
+                           mask={k: (m.first, m.last) for k, m in openapi.redact.mask.items()},
                            guides=openapi.guides, annotation_sets=openapi.annotation_sets,
                            instructions=service.instructions, permission_hint=service.permission_hint,
                            icons=[Icon(src=str(i.src), mime_type=i.mime_type, sizes=i.sizes) for i in service.icons] or None,

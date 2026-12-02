@@ -8,7 +8,9 @@ import type { Env, Service } from "./config.js";
 import { ACCOUNT, type Grant, type Log } from "./login.js";
 import { namer, operation, type Operation } from "./operation.js";
 import { build, takesMore, type Args, type Outgoing } from "./request.js";
-import { checkNames, patched, resolveSpec, resolveToolsets, selected, specValues, type Node, type Spec } from "./spec.js";
+import { checkNames, patched, resolveSpec, resolveToolsets, selected, specValues, toolsetOf, type Node, type Spec } from "./spec.js";
+import { callOf, discovery, type Discovery } from "./discovery.js";
+import { redactAnswer } from "./redact.js";
 import { buildUpload, fileOf, formOf, uploadRoute, uploadTool, type Upload, type UploadFile } from "./upload.js";
 import { CREATE_UPLOAD, plainName, uploadGuidance, uploadOwner, type Taken, type Uploads } from "../uploads/index.js";
 import { version } from "../version.js";
@@ -128,6 +130,14 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
     urls = false;
   }
   const tools = new Map(generated.map((t) => [t.op.name, t]));
+  // Discovery: every operation is found and called through discovery's tools; those `direct` names are tools of their own as well.
+  const own = (t: Generated) => !o.discovery || lists(o.direct, t.op);
+  const found: Discovery | undefined = o.discovery
+    ? discovery(
+        generated.map((t) => ({ name: t.op.name, toolset: toolsetOf(t.op.path, o.toolset_prefix), tool: t.tool, call: callOf(t.tool), direct: own(t) })),
+      )
+    : undefined;
+  const listed = [...tools.values()].filter(own);
   log(`OpenAPI spec: ${origin}, ${tools.size} tools`);
 
   const base = o.api_url.replace(/\/+$/, "");
@@ -137,7 +147,9 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
     for (const [k, v] of [...r.headers, ...Object.entries(headersFor(s, grant))]) headers.set(k, v);
     // redirects are the app's answer: followed, they could take the credential elsewhere
     const { method, url, body } = r;
-    return fetch(url, { method, headers, redirect: "manual", signal: AbortSignal.timeout(60_000), ...(body === undefined ? {} : { body }) });
+    return fetch(url, { method, headers, redirect: "manual", signal: AbortSignal.timeout(60_000), ...(body === undefined ? {} : { body }) }).then((answer) =>
+      redactAnswer(answer, o.redact, o.max_file_bytes),
+    );
   };
 
   const call = async ({ op, upload }: Generated, given: Args, grant: Grant, who: Signed | null): Promise<CallToolResult> => {
@@ -212,13 +224,16 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
   };
   const server = (grant: Grant, who: Signed | null) => {
     const mcp = new Server(info, options);
-    mcp.setRequestHandler("tools/list", () => ({ tools: [...(urls ? [CREATE] : []), ...[...tools.values()].map((t) => t.tool)] }));
+    mcp.setRequestHandler("tools/list", () => ({ tools: [...(urls ? [CREATE] : []), ...(found?.tools ?? []), ...listed.map((t) => t.tool)] }));
     mcp.setRequestHandler("tools/call", async ({ params }) => {
       if (urls && params.name === CREATE.name) return create(params.arguments ?? {}, who, grant);
-      const found = tools.get(params.name);
-      if (!found) return failed(`Unknown tool: '${params.name}'`);
+      const args = params.arguments ?? {};
+      const tool = tools.get(params.name);
       try {
-        return await call(found, params.arguments ?? {}, grant, who);
+        const viaDiscovery = found?.call(params.name, args, (name, given) => call(tools.get(name)!, given, grant, who));
+        if (viaDiscovery) return await viaDiscovery;
+        if (!tool || !own(tool)) return failed(`Unknown tool: '${params.name}'`);
+        return await call(tool, args, grant, who);
       } catch (e) {
         if (e instanceof ToolError) return failed(e.message);
         log(`${params.name}: ${(e as Error).stack}`);

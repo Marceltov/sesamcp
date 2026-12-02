@@ -281,6 +281,24 @@ class SpecHeader(_Strict):
         return self
 
 
+class Mask(_Strict):
+    """How much of a masked text stays readable: its first and last characters."""
+    first: int = Field(0, ge=0)
+    last: int = Field(0, ge=0)
+
+
+class Redact(_Strict):
+    """Field names taken out of the app's JSON answers, at any depth: removed, or masked but for a few characters."""
+    remove: list[str] = []
+    mask: dict[str, Mask] = {}
+
+    @model_validator(mode="after")
+    def _once(self):
+        if both := sorted(set(self.remove) & set(self.mask)):
+            raise ValueError(f"{', '.join(both)} is both to remove and to mask")
+        return self
+
+
 class OpenApi(_Strict):
     """An API to turn into tools: its spec, where calls go, and which operations become tools."""
     spec: SpecSource
@@ -300,6 +318,9 @@ class OpenApi(_Strict):
     destructive: list[str] = []  # operations that destroy although their method doesn't say so (a POST action)
     not_destructive: list[str] = []  # a DELETE that only detaches, a PUT that only adds
     open_world: list[str] = []  # operations that reach beyond the app (it fetches a URL, sends mail)
+    discovery: bool = False  # list a few tools that find and call the operations, instead of every operation (ADR 0008)
+    direct: list[str] = []  # with discovery: operations also listed as tools of their own
+    redact: Redact = Redact()  # field names removed or masked in every JSON answer
 
     @field_validator("fetch_hosts", mode="before")
     @classmethod
@@ -307,6 +328,14 @@ class OpenApi(_Strict):
         if value is None or isinstance(value, str):  # `${HOSTS:-}`, comma-separated
             value = (value or "").split(",")
         return [h.strip().lower() for h in value if h.strip()] if isinstance(value, list) else value
+
+    @model_validator(mode="after")
+    def _direct(self):
+        if self.direct and not self.discovery:
+            raise ValueError("openapi.direct needs openapi.discovery: without it every operation is a tool of its own")
+        if clash := sorted(set(self.direct) & {"search_tools", "call_read", "call_write", "call_destructive"}):
+            raise ValueError(f"openapi.direct names {', '.join(clash)}, which is the name of a discovery tool")
+        return self
 
     @property
     def annotation_sets(self) -> dict[str, list[str]]:

@@ -193,35 +193,57 @@ const SpecHeader = z.strictObject({ value: z.string(), match: z.string() }).supe
   if (n !== 1) ctx.addIssue({ code: "custom", message: n === undefined ? "match is not a regular expression" : "match needs exactly one group" });
 });
 
-const OpenApi = z.strictObject({
-  spec: SpecSource,
-  api_url: z.string(),
-  name: optional(z.string()),
-  toolsets: optional(z.array(z.string())),
-  toolset_prefix: z.string().default(""),
-  never_exposed: list,
-  guides: strings.default({}),
-  overlays: list,
-  headers: z.record(z.string(), z.union([z.string(), SpecHeader])).default({}),
-  max_file_bytes: z
-    .int()
-    .positive()
-    .default(10 * 1024 * 1024),
-  max_upload_bytes: z
-    .int()
-    .positive()
-    .default(50 * 1024 * 1024),
-  // `${HOSTS:-}` is a comma-separated text
-  fetch_hosts: z.preprocess(
-    (v) => (v === null || v === undefined || typeof v === "string" ? (v ?? "").split(",") : v),
-    z.array(z.string()).transform((hosts) => hosts.map((h) => h.trim().toLowerCase()).filter(Boolean)),
-  ),
-  fetch_private: z.boolean().default(false),
-  read_only: list,
-  destructive: list,
-  not_destructive: list,
-  open_world: list,
+/** How much of a masked text stays readable: its first and last characters. */
+const Mask = z.strictObject({ first: z.int().nonnegative().default(0), last: z.int().nonnegative().default(0) });
+/** Field names taken out of the app's JSON answers, at any depth: removed, or masked but for a few characters. */
+const Redact = z.strictObject({ remove: list, mask: z.record(z.string(), Mask).default({}) }).superRefine((r, ctx) => {
+  const both = r.remove.filter((k) => Object.hasOwn(r.mask, k)).sort();
+  if (both.length) ctx.addIssue({ code: "custom", message: `${both.join(", ")} is both to remove and to mask` });
 });
+export type Redact = z.infer<typeof Redact>;
+
+const OpenApi = z
+  .strictObject({
+    spec: SpecSource,
+    api_url: z.string(),
+    name: optional(z.string()),
+    toolsets: optional(z.array(z.string())),
+    toolset_prefix: z.string().default(""),
+    never_exposed: list,
+    guides: strings.default({}),
+    overlays: list,
+    headers: z.record(z.string(), z.union([z.string(), SpecHeader])).default({}),
+    max_file_bytes: z
+      .int()
+      .positive()
+      .default(10 * 1024 * 1024),
+    max_upload_bytes: z
+      .int()
+      .positive()
+      .default(50 * 1024 * 1024),
+    // `${HOSTS:-}` is a comma-separated text
+    fetch_hosts: z.preprocess(
+      (v) => (v === null || v === undefined || typeof v === "string" ? (v ?? "").split(",") : v),
+      z.array(z.string()).transform((hosts) => hosts.map((h) => h.trim().toLowerCase()).filter(Boolean)),
+    ),
+    fetch_private: z.boolean().default(false),
+    read_only: list,
+    destructive: list,
+    not_destructive: list,
+    open_world: list,
+    // list a few tools that find and call the operations, instead of every operation (ADR 0008)
+    discovery: z.boolean().default(false),
+    // with discovery: operations also listed as tools of their own
+    direct: list,
+    redact: Redact.default({ remove: [], mask: {} }),
+  })
+  .superRefine((o, ctx) => {
+    if (o.direct.length && !o.discovery)
+      ctx.addIssue({ code: "custom", path: ["direct"], message: "openapi.direct needs openapi.discovery: without it every operation is a tool of its own" });
+    const clash = o.direct.filter((n) => ["search_tools", "call_read", "call_write", "call_destructive"].includes(n)).sort();
+    if (clash.length)
+      ctx.addIssue({ code: "custom", path: ["direct"], message: `openapi.direct names ${clash.join(", ")}, which is the name of a discovery tool` });
+  });
 export type OpenApi = z.infer<typeof OpenApi>;
 
 const webUrl = z.url({ protocol: /^https?$/ });

@@ -87,12 +87,43 @@ theme:
 | `max_upload_bytes` | 50 MiB | The largest file a tool or the upload route takes |
 | `fetch_hosts` | none | A list, or one comma-separated text (`${FETCH_HOSTS:-}`). Hosts an upload's `url` may name; without them there is no `url` |
 | `fetch_private` | `false` | `true`: a host in `fetch_hosts` may have a private address. Loopback and link-local addresses are always refused |
+| `discovery` | `false` | `true`: the client lists a few tools that find and call the operations instead of every operation ([discovery](#discovery)) |
+| `direct` | none | With `discovery`: operation IDs that are also listed as tools of their own |
+| `redact` | none | `remove`: field names taken out of every JSON answer; `mask`: field names whose text keeps only its `first` and `last` characters ([redaction](#redaction)) |
 
 `spec` is one of: `url` (the app's own, e.g. `/api/schema/`); `file` (a path in the container); `version_url` with `version_field` (default `version`) or `version_header` (the version is a header of the answer, even of a 401 or 403) and `template`, a URL with `{version}` such as a release's `openapi.json`. `bundled` is a file used when the download fails. `wait` (default 60) is how long the app may take to answer at start-up.
 
 A PUT is left out where the same path has PATCH; a body that is an `allOf` with a `oneOf` of objects is flattened so every variant's fields are offered.
 
 Where an operation offers JSON among its request bodies, JSON is used. An argument the spec doesn't declare goes into the JSON body, and only there; an operation without one refuses it.
+
+### Discovery
+
+A large spec makes a long tool list, and every tool's description and input schema goes to the model with each conversation. With `discovery: true` the client lists these instead, plus `create_upload` where an operation takes a file:
+
+| Tool | What it does | Hints |
+|---|---|---|
+| `search_tools` | Tools by words of their names and descriptions (`query`), in one `toolset` (first path segment after `toolset_prefix`) or all, at most `limit` (1 to 50, default 10). Each comes with its description, annotations, input schema, `call` (the call tool it takes) and `direct`. Without a query and a toolset: the toolsets with their tools' names | read-only |
+| `call_read` | Calls an operation that only reads: `name` and `arguments` | read-only, idempotent |
+| `call_write` | Calls an operation that changes something but destroys nothing | not read-only, not destructive |
+| `call_destructive` | Calls an operation that destroys: a DELETE, a PUT, what `destructive` names | destructive |
+
+An operation's kind comes from its hints, with `read_only`, `destructive` and `not_destructive` as without discovery. Each call tool takes only operations of its kind and refuses the others, naming the right one, so the hints a client asks by are those of the operation it reaches. A call tool is open-world when one of its operations is, and is only listed when it has an operation to call. A call runs the operation's own tool: the same headers, credential, files, uploads, refusals and limits. A search scores two points for each word in a tool's name and one for each in its description, best first, then by name.
+
+`direct` lists operations (by `operationId`, or by tool name) that are also tools of their own, with their own name and hints, so a client can allow or refuse each of them alone: allowing `call_destructive` once allows every operation that destroys. Only these are callable by their own name; every other operation is reached through the call tools. `direct` needs `discovery`; an operation it names that the spec lacks is refused like a misspelt annotation set, and one with the name of a discovery tool stops the start.
+
+[ADR 0008](https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0008-discovery-calls-by-kind.md) has the reasons.
+
+### Redaction
+
+```yaml
+openapi:
+  redact:
+    remove: [ip_address, access_code]
+    mask: {serial_number: {first: 3, last: 4}}   # 01S00A123456 -> 01S*****3456
+```
+
+A field of one of these names is taken out wherever it stands in a JSON answer (in an object, at any depth, in lists), before a tool, the upload route or an error message shows it; an error answer is redacted too. A masked text keeps its `first` and `last` characters, the rest becomes `*`; a text that short is all `*`. A masked field that holds no text (a number, an object) is removed; null stays null. Names are matched exactly. A body that is text but no JSON, and a file, are left as they are. A name can't be both removed and masked.
 
 ### Files
 
