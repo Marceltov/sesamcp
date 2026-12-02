@@ -1,0 +1,19 @@
+# 8. Discovery keeps what destroys in sight
+
+Date: 2026-12-02. Status: proposed. Built for https://github.com/Marceltov/sesamcp/issues/18, after MrMebelMan/bambuddy-mcp.
+
+A large spec makes a long tool list: Bambuddy has some 670 operations, and the homelab's selection of 82 still sends every description and input schema to the model in each conversation. bambuddy-mcp shows the other way: a few meta-tools (`list_categories`, `search_tools`, `execute_tool`) find and call the operations. A single `execute_tool` loses what MCP's annotations are for: a client that asks before a destructive tool, or lets a person allow read-only tools once, sees one tool that may do anything. "Always allow execute_tool" would allow deleting.
+
+- **`openapi.discovery: true` lists `list_toolsets`, `search_tools`, `call_read` and `call_write`** instead of the operations. The default stays the direct listing.
+- **What destroys stays a tool of its own.** An operation whose hints say destructive (a DELETE, a PUT, what `destructive` names) is listed as it would be without discovery, with its own name, description and hints, so a client asks before it and an approval covers that operation alone. `search_tools` finds it too and says `call: direct`.
+- **Reads and writes go through two tools whose hints say which.** `call_read` is read-only and idempotent; `call_write` is neither, and not destructive. Each is open-world when one of its operations is. A client's rule for read-only tools holds for every read, and a person who allows `call_write` once allows writes that destroy nothing.
+- **One way per operation.** `call_read` refuses a write, `call_write` a read, both an operation of its own; the error names the right way. An operation that is found is not listed and not callable by its own name, so nothing is reachable around the hints the client saw.
+- **A call is the direct call.** `call_read` and `call_write` run the operation's generated tool itself (Python: the tool's own `_run`; TypeScript: the same `call` as `tools/call`). Headers, credential, upload handling, `create_upload`'s `upload_id`, refusals and limits are the same by construction, not by a copy.
+- **Search is plain and the same in both languages**: two points for a query word in the name, one in the description, then by name. No fuzzy fallback (Python's `difflib` has no TypeScript twin); search results carry the full annotations and input schema, so a client can show and check them before it calls.
+- **A destructive operation with the name of a discovery tool stops the start**, as a misspelt annotation set does.
+
+**Redaction.** `openapi.redact` names fields to remove or to mask (`first`, `last` characters kept) wherever they stand in a JSON answer, error answers included, before a tool, a refusal message or the upload route reads it. JSON is recognised by parsing a text answer, not by its content type alone, so JSON sent as `text/plain` is redacted too. A masked field that holds no text is removed, since a number or an object can't be partly shown the same way in both languages. Proxy mode is not covered: the upstream MCP server's answers are its own.
+
+**Helper tools from config are not built** (item 3 of the issue, bambuddy-mcp's `find_printer`). A tool that is one GET, a filter and a projection needs a small query language in YAML, a second API surface to keep identical in two languages; with discovery and redaction the model calls the list operation and picks the field itself, and a `guides` entry can say which one. ADR 0003 asks for a feature for every API or none, and this one would buy little.
+
+The cost: a model in discovery mode needs one or two calls more before the first real one, and a client that judges a call by its tool's name sees `call_write`, not the operation; the search result and the operation's own name in the arguments are what it has.
