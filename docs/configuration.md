@@ -26,12 +26,12 @@ A missing or invalid setting stops the container at startup with a message namin
 | `upstream` | one of the two | Proxy mode: the MCP server's full URL, e.g. `http://trilium:8080/mcp`; the query string of each request is kept |
 | `openapi` | one of the two | OpenAPI mode: the API to make tools from (below) |
 | `instructions` | none | Added to the server's `initialize` result as `instructions` |
-| `fields` | required with a form check, none with `oidc` alone | The login form: a list of `{name, label, type, required, autocomplete, hint, icon, link, path, bullets, group, trim}` (below) |
+| `fields` | required with a form check, none with `oidc`, `app` or `email` alone | The login form: a list of `{name, label, type, required, autocomplete, hint, icon, link, path, bullets, group, trim}` (below) |
 | `theme` | none | The upstream's design on the login pages (below) |
 | `favicon` | none | A URL `/favicon.ico` redirects to, e.g. the upstream app's own icon, for clients that show a connector with its domain's favicon |
 | `icons` | none | `openapi` only: `{src, mime_type, sizes}` entries clients may show for the connector |
 | `permission_hint` | none | `openapi` only: where in the app a person widens a permission, named when the app answers 403 |
-| `login` | required | At most one form check (`users`, `upstream`, `exchange`, `verify`; only `verify` and `exchange` go together) and optionally `oidc` (below) |
+| `login` | required | At most one form check (`users`, `upstream`, `exchange`, `verify`; only `verify` and `exchange` go together) and optionally one of `oidc`, `app` or `email` (below) |
 | `messages` | none | For `exchange` and `verify`: an error code from the answer → the text shown on the form |
 | `revoke` | none | A request sent when a client revokes its login: `{method, url, headers, json}` |
 | `static_tokens` | off | A variable name: a raw `Authorization` header (with or without `Bearer`) is accepted as that variable and passed on; the server judges it. Not allowed with `users` |
@@ -222,6 +222,45 @@ In Authentik: *Applications → Providers → Create → OAuth2/OpenID Provider*
 
 A policy binding on the application can limit who may sign in there as well.
 
+### `login.app`
+
+People sign in on the app's **own** login page, when the app is its own OAuth authorization server ([at the app itself](sign-in.md#at-the-app-itself)). The page shows *Continue with <name>*; the browser goes to the app with an authorization code request (PKCE S256 and `state`), the person signs in there however the app allows, and Sesamcp redeems the code at the app's token endpoint with its client secret. The JSON answer says who it is and holds a credential, which every call to the app then carries, in proxy and OpenAPI mode. Example: [`docs/examples/bambuddy.yaml`](https://github.com/Marceltov/sesamcp/blob/main/docs/examples/bambuddy.yaml).
+
+```yaml
+login:
+  app:
+    name: Bambuddy
+    authorize_url: https://bambuddy.example/connect/authorize   # where the browser goes
+    token: {url: "http://bambuddy:8000/api/v1/connect/token", style: json}   # where Sesamcp asks
+    client_id: ${APP_CLIENT_ID}
+    client_secret: ${APP_CLIENT_SECRET}
+    take: {user: user.username, token: access_token}
+    groups: user.groups
+    allowed_groups: [Administrators]
+upstream_headers: {Authorization: "Bearer {token}"}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `authorize_url` | required | The app's page the browser is sent to, with `response_type=code`, `client_id`, `redirect_uri`, `state`, `code_challenge`, `code_challenge_method=S256` (and `scope` with `scopes`) |
+| `token.url` | required | The app's token endpoint; it may be an internal address the browser never sees |
+| `token.style` | `form` | How the token request is sent: `form` (`application/x-www-form-urlencoded`, RFC 6749) or `json` (a JSON body, Bambuddy). The client id and secret are in the body either way |
+| `client_id`, `client_secret` | required, none | The client registered at the app; without a secret it is public (PKCE only) |
+| `name` | `the app` | On the button and in error pages |
+| `scopes` | none | Sent as `scope` when there are any |
+| `take` | required | Variable → dotted path in the token answer, as in `login.exchange`. `user` is who signed in; every other entry is the credential. Each must be in the answer and not empty |
+| `groups` | none | The dotted path of the person's groups in the answer (a list of names); needed for `allowed_groups` |
+| `allowed_groups`, `allowed_users` | none | Who gets in: `user` in `allowed_users`, or one of `groups` in `allowed_groups`. At least one list is required: an account at the app alone is not enough |
+| `verify_tls` | `true` | `false` turns certificate checks off for the token endpoint |
+
+Register `<MCP_BASE_URL>/login/callback` as the redirect URI at the app. The login keeps `{user}` and the credential from `take`, for `vars`, `upstream_headers` and `revoke`.
+
+- **An answer without the credential refuses the login.** There is no mode in which the app only says who it is and a shared key does the calls: every call runs as the person who signed in.
+- **A refresh token keeps the credential fresh.** When the answer holds `refresh_token` and `expires_in`, the credential is renewed at the token endpoint (`grant_type=refresh_token`, same style) shortly before it ends, at the call that finds it due; a new `refresh_token` in that answer replaces the old one. When the app refuses the refresh, the login ends and the client has to sign in again. An app that can't be reached leaves the login, and the next call tries again.
+- **Without `expires_in`** the credential is used until the app refuses it: a tool call then says the person has to sign in again (reconnect the connector), as with every other login.
+
+Beside a form check the form folds under the button, as with `oidc`. `fields` and `static_tokens` are refused with `app` alone, and `app` goes neither with `oidc` nor with `email`.
+
 ### `login.email`
 
 People type their address and then the code they get by email ([a code by email](sign-in.md#a-code-by-email)). Alone or beside a form check, never beside `oidc`.
@@ -253,6 +292,7 @@ Mount a volume at `/data`. It holds the OAuth store (registered clients, tokens 
 | Path | What |
 |---|---|
 | `/mcp` | The MCP server, behind the login |
+| `/login/callback` | With `oidc` or `app`: where the provider or the app sends the browser back |
 | `/login/link` | With `oidc.link`: the form that links a key, once |
 | `/favicon.ico` | A redirect to `favicon`; 404 without it |
 | `/health` | `{"status": "ok"}`, plus `"upstream": "ok" \| "unreachable"` with `health` set; no login needed |

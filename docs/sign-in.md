@@ -1,6 +1,6 @@
 # Sign-in
 
-Every MCP client that connects gets the same thing: an OAuth 2.1 authorization server with dynamic client registration and PKCE, as the MCP spec asks for. What differs is the page the person signs in on. It offers a form, single sign-on or a code by email; a form goes beside either of the others.
+Every MCP client that connects gets the same thing: an OAuth 2.1 authorization server with dynamic client registration and PKCE, as the MCP spec asks for. What differs is the page the person signs in on. It offers a form, single sign-on, the app's own login page or a code by email; a form goes beside any of the others.
 
 ## A form
 
@@ -25,6 +25,29 @@ What the person then gets at the app depends on the app:
 - **It makes a credential from the provider's token** (OpenCloud's app tokens): `credential` sends one request with the access token right after the sign-in and keeps the answer. Nobody pastes anything.
 - **It knows nothing about the provider**: *link once*, below.
 
+## At the app itself
+
+With `login.app`, the page shows *Continue with Bambuddy* (or your app's name), and the button leads to the **app's own** login page: the app is its own OAuth authorization server. The person signs in there however the app allows (password, two factors, the app's own single sign-on) and agrees once. No provider of yours stands in between, and no shared service key does the calls.
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant S as Sesamcp
+  participant A as The app
+  B->>S: Continue with Bambuddy
+  S->>B: to the app's page (code, PKCE, state)
+  B->>A: sign in, agree
+  A->>B: back to /login/callback with a code
+  B->>S: code, state
+  S->>A: token endpoint: code, verifier, client secret
+  A->>S: who it is, and a credential
+  S->>B: back to the MCP client
+```
+
+Sesamcp keeps the credential from the answer and sends it with every call, so the app sees the person, with their own rights and history. **An answer without a credential refuses the login**: an app that only says who signed in cannot be called as that person. Who may get in is still the config's to say (`allowed_users`, `allowed_groups`). When the app hands out a refresh token, the credential is renewed before it ends; when the app refuses that, or a credential without a known end, the client has to sign in again.
+
+The round trip is the one single sign-on takes: one `state` per sign-in, used once, in a cookie of the browser that started it; the PKCE verifier never leaves Sesamcp.
+
 ## A code by email
 
 With `login.email`, the person types their address, gets a code by email, and types the code into the same page. Nothing but a mail server is needed: no provider, no passwords, no accounts. It fits a machine whose owner reads mail on their phone.
@@ -40,7 +63,7 @@ Whoever reads the mailbox can sign in, and a code typed into a fake page is lost
 
 ## Both on one page
 
-Give `oidc` or `email` and a form check, and the page leads with the provider's button or the address field; the form folds under *Use an API key or password instead*. Each button says which way it is, so pressing one never sends the other. This is how one deployment serves people with an account at your provider and people without one.
+Give `oidc`, `app` or `email` and a form check, and the page leads with the provider's button or the address field; the form folds under *Use an API key or password instead*. Each button says which way it is, so pressing one never sends the other. This is how one deployment serves people with an account at your provider and people without one.
 
 ## Link once
 
