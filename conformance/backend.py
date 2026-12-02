@@ -163,6 +163,12 @@ class Backend:
             return h.send(403, {"message": "not yours"})
         if p == "/api/files/gone":
             return h.send(404, {"message": "no such file"})
+        if p == "/api/owners":  # what redaction takes out
+            return h.send(200, {"owners": [
+                {"name": "Ada", "serial_number": "01S00A123456", "ip_address": "192.168.1.5", "home": {"ip_address": "10.0.0.1", "door": "red"}},
+                {"name": "Bob", "serial_number": 42, "ip_address": None}, {"name": "Cy", "serial_number": None}, {"name": "Di", "serial_number": "abc"}]})
+        if p == "/api/files/secret":
+            return h.send(409, {"detail": {"serial_number": "01S00A123456", "ip_address": "192.168.1.5", "why": "busy"}})
         if p == "/api/pets" and r["method"] == "GET":
             return h.send(200, [{"id": "p1", "name": "Rex"}])
         return h.send(200, {"ok": True})

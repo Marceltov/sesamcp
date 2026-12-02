@@ -193,6 +193,15 @@ const SpecHeader = z.strictObject({ value: z.string(), match: z.string() }).supe
   if (n !== 1) ctx.addIssue({ code: "custom", message: n === undefined ? "match is not a regular expression" : "match needs exactly one group" });
 });
 
+/** How much of a masked text stays readable: its first and last characters. */
+const Mask = z.strictObject({ first: z.int().nonnegative().default(0), last: z.int().nonnegative().default(0) });
+/** Field names taken out of the app's JSON answers, at any depth: removed, or masked but for a few characters. */
+const Redact = z.strictObject({ remove: list, mask: z.record(z.string(), Mask).default({}) }).superRefine((r, ctx) => {
+  const both = r.remove.filter((k) => Object.hasOwn(r.mask, k)).sort();
+  if (both.length) ctx.addIssue({ code: "custom", message: `${both.join(", ")} is both to remove and to mask` });
+});
+export type Redact = z.infer<typeof Redact>;
+
 const OpenApi = z.strictObject({
   spec: SpecSource,
   api_url: z.string(),
@@ -221,6 +230,9 @@ const OpenApi = z.strictObject({
   destructive: list,
   not_destructive: list,
   open_world: list,
+  // list a few tools that find and call the operations, instead of every operation (ADR 0008)
+  discovery: z.boolean().default(false),
+  redact: Redact.default({ remove: [], mask: {} }),
 });
 export type OpenApi = z.infer<typeof OpenApi>;
 

@@ -9,7 +9,7 @@ export class ToolError extends Error {}
 
 const IMAGES = ["image/png", "image/jpeg", "image/gif", "image/webp"]; // what clients show
 const TEXT = ["json", "xml", "javascript", "yaml", "x-yaml", "x-ndjson", "x-www-form-urlencoded"].map((t) => `application/${t}`);
-const isText = (mime: string) => !mime || mime.startsWith("text/") || TEXT.includes(mime) || /\+(json|xml)$/.test(mime);
+export const isText = (mime: string) => !mime || mime.startsWith("text/") || TEXT.includes(mime) || /\+(json|xml)$/.test(mime);
 
 const EXTENSIONS: Record<string, string> = {
   "application/gzip": ".gz",
