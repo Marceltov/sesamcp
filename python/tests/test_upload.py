@@ -290,3 +290,17 @@ def test_the_host_allowlist_guards_the_upload_too(api):
         assert c.post("/upload/uploadPet?id=7", files=FILE, headers={**AUTH, "Host": "evil.example"}).status_code >= 400
         assert not api.seen
         assert c.post("/upload/uploadPet?id=7", files=FILE, headers={**AUTH, "Host": "mcp.example"}).status_code == 200
+
+
+@pytest.mark.parametrize("schema, file", [
+    ({"type": "string", "format": "binary"}, True),
+    ({"type": "string", "contentMediaType": "application/octet-stream"}, True),
+    ({"type": "string", "contentMediaType": "image/png"}, True),
+    ({"type": "string", "contentMediaType": "image/png", "contentEncoding": "base64"}, False),
+    ({"type": "string"}, False),
+    ({"type": "integer", "contentMediaType": "application/octet-stream"}, False),
+    ({"type": "string", "format": "byte"}, False)])
+def test_a_file_field_in_either_openapi(schema, file):
+    """3.0 says `format: binary`; 3.1 (FastAPI) says `contentMediaType`, and with a `contentEncoding` it is text."""
+    from sesamcp.tools.upload import _is_binary
+    assert _is_binary(schema) is file

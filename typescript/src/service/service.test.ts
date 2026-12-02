@@ -4,6 +4,7 @@ import { filenameOf, typeOf } from "./answer.js";
 import { allowedAddress } from "./download.js";
 import { injectInstructions } from "./proxy.js";
 import { Store } from "./store.js";
+import { isBinary } from "./upload.js";
 
 test.each([
   ["8.8.8.8", true, true],
@@ -82,3 +83,13 @@ test("instructions go into an initialize answer and nothing else", () => {
   const event = `event: message\r\ndata: ${answer}\r\n\r\n`;
   expect(injectInstructions(event, "text/event-stream; charset=utf-8", "Rules.")).toMatch(/^event: message\r\ndata: \{.*Rules\..*\}\r\n\r\n$/);
 });
+
+test.each([
+  [{ type: "string", format: "binary" }, true],
+  [{ type: "string", contentMediaType: "application/octet-stream" }, true],
+  [{ type: "string", contentMediaType: "image/png" }, true],
+  [{ type: "string", contentMediaType: "image/png", contentEncoding: "base64" }, false],
+  [{ type: "string" }, false],
+  [{ type: "integer", contentMediaType: "application/octet-stream" }, false],
+  [{ type: "string", format: "byte" }, false],
+])("%j is a file: %s", (schema, file) => expect(isBinary(schema)).toBe(file));
