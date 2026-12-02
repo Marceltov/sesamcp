@@ -5,6 +5,7 @@ import contextlib
 import copy
 import json
 import re
+from html import unescape
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -692,7 +693,7 @@ def test_an_answer_without_a_credential_or_for_a_stranger_is_refused(own, backen
     backend.app_answer = answer
     browser, page, _, _ = own.open()
     r = own.submit(browser, page, "oidc")
-    assert isinstance(r, Page) and r.status == 403 and says in r.text
+    assert isinstance(r, Page) and r.status == 403 and says in unescape(r.text)
 
 
 def test_the_apps_refusal_is_a_dead_end(own, backend):
