@@ -50,7 +50,11 @@ _files: ContextVar[list[File]] = ContextVar("sesamcp_files", default=[])
 # -- what the operation takes --------------------------------------------------------------------
 
 def _is_binary(schema) -> bool:
-    return isinstance(schema, dict) and schema.get("type") == "string" and schema.get("format") == "binary"
+    """A file field: `format: binary` (OpenAPI 3.0), or `contentMediaType` without a `contentEncoding` (3.1, as
+    FastAPI writes it). With an encoding such as base64 the field is text the client encodes itself."""
+    if not isinstance(schema, dict) or schema.get("type") != "string":
+        return False
+    return schema.get("format") == "binary" or ("contentMediaType" in schema and "contentEncoding" not in schema)
 
 
 class Form:

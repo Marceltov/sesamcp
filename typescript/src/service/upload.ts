@@ -20,7 +20,10 @@ export type UploadFile = [name: string, data: Buffer<ArrayBuffer>];
 /** A multipart operation's form: its one file field, and the fields that always have one value. */
 export type Form = { field: string; many: boolean; constants: Args };
 
-const isBinary = (s: unknown) => isObject(s) && s.type === "string" && s.format === "binary";
+/** A file field: `format: binary` (OpenAPI 3.0), or `contentMediaType` without a `contentEncoding` (3.1, as FastAPI writes it). With an
+ * encoding such as base64 the field is text the client encodes itself. */
+export const isBinary = (s: unknown) =>
+  isObject(s) && s.type === "string" && (s.format === "binary" || (has(s, "contentMediaType") && !has(s, "contentEncoding")));
 
 /** Undefined unless the operation's multipart body has exactly one binary field. */
 export function formOf(op: Operation): Form | undefined {

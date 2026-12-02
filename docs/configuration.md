@@ -98,7 +98,7 @@ Where an operation offers JSON among its request bodies, JSON is used. An argume
 
 **Out of the app:** an answer that is neither JSON nor text comes back as an image or an embedded file.
 
-**Into the app:** an operation whose `multipart/form-data` body has exactly one binary field becomes a tool that takes `filename` with `content_base64`, or `url`. A form field the spec allows only one value for (`const`, or an `enum` of one) is sent by itself.
+**Into the app:** an operation whose `multipart/form-data` body has exactly one binary field becomes a tool that takes `filename` with `content_base64`, or `url`. A binary field is `format: binary` (OpenAPI 3.0), or `contentMediaType` without a `contentEncoding` (3.1, as FastAPI writes it); with an encoding such as `base64` the field is text the client sends itself. The same holds for an array of such fields. A form field the spec allows only one value for (`const`, or an `enum` of one) is sent by itself.
 
 `url` is downloaded by Sesamcp, over https, from `fetch_hosts` only. The host's address is checked and the connection goes to that address; redirects are refused, and the person's credential is never sent there.
 

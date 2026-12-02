@@ -1181,3 +1181,33 @@ def test_an_operation_with_an_upload_id_of_its_own_keeps_it(target, backend, tmp
 def test_an_upload_id_is_a_text(pets, ada, given):
     r = pets.call(ada, "addPhoto", petId="p1", upload_id=given)
     assert r["isError"] and "no upload" in r["content"][0]["text"]
+
+
+def test_a_fastapi_file_field_is_a_file(target, backend, tmp_path):
+    """OpenAPI 3.1 as FastAPI writes it: a file is `contentMediaType`, not `format: binary`; with a `contentEncoding` it is text."""
+    octets = {"type": "string", "contentMediaType": "application/octet-stream"}
+    body = {"type": "object", "required": ["file"], "properties": {
+        "file": {**octets, "title": "File"}, "note": {"type": "string", "contentMediaType": "text/plain", "contentEncoding": "base64"}}}
+    many = {"type": "object", "properties": {"files": {"type": "array", "items": octets}}}
+
+    def op(name, schema):
+        return {"post": {"operationId": name, "responses": {}, "requestBody": {
+            "required": True, "content": {"multipart/form-data": {"schema": {"$ref": f"#/components/schemas/{schema}"}}}}}}
+    spec = {"openapi": "3.1.0", "info": {"title": "t", "version": "1"},
+            "paths": {"/one": op("one", "Body_one"), "/many": op("many", "Body_many")},
+            "components": {"schemas": {"Body_one": body, "Body_many": many}}}
+    (tmp_path / "spec.json").write_text(json.dumps(spec))
+    c = config(backend.url)
+    c["openapi"] = {"spec": {"file": "spec.json"}, "api_url": f"{backend.url}/api"}
+    with running(target, c, backend, tmp_path) as s:
+        token = s.connect(api_key="key-ada").access
+        tools = {t["name"]: t for t in body_of(s.rpc("tools/list", token=token))["result"]["tools"]}
+        for name in ("one", "many"):
+            assert {"filename", "content_base64", "upload_id"} <= set(tools[name]["inputSchema"]["properties"]), tools[name]
+        assert "file" not in tools["one"]["inputSchema"]["properties"] and "note" in tools["one"]["inputSchema"]["properties"]
+        assert "create_upload" in tools
+        backend.requests.clear()
+        s.call(token, "one", filename="a.3mf", content_base64=b64(b"x"), note="bg==")
+        assert sorted(parts(backend.to("/api/one")[0])) == sorted([("file", "a.3mf", b"x"), ("note", None, b"bg==")])
+        s.call(token, "many", filename="b.3mf", content_base64=b64(b"y"))
+        assert parts(backend.to("/api/many")[0]) == [("files", "b.3mf", b"y")]
