@@ -1,8 +1,8 @@
 # Bambuddy (a FastAPI app with an OpenAPI 3.1 spec of some 670 operations), behind a sign-in at an OpenID Connect
 # provider, every call made with one Bambuddy API key. Discovery keeps the tool list short: the client sees
-# list_toolsets, search_tools, call_read and call_write, plus every operation that destroys (stop a print, delete),
-# each still a tool of its own so the client asks before it. Redaction lets the printer list through without the
-# printer's serial number and address.
+# search_tools, call_read, call_write and call_destructive (and create_upload); stopping a print is also a tool of its
+# own, so the client can ask before it alone. Redaction lets the printer list through without the printer's serial
+# number and address.
 service_name: Bambuddy
 openapi:
   api_url: ${BAMBUDDY_URL}
@@ -10,9 +10,10 @@ openapi:
   toolset_prefix: /api/v1/
   toolsets: [printers, archives, queue, inventory, library, maintenance, projects]
   never_exposed: [/api/v1/auth, /api/v1/users, /api/v1/groups, /api/v1/api-keys, /api/v1/settings, /api/v1/connect]
-  # Bambuddy's POST actions that end a print or move the printer: tools of their own, and the client asks first.
+  # Bambuddy's POST actions that end a print or move the printer: called through call_destructive.
   destructive: [stop_print_api_v1_printers__printer_id__print_stop_post, home_axes_api_v1_printers__printer_id__home_axes_post]
   discovery: true
+  direct: [stop_print_api_v1_printers__printer_id__print_stop_post]
   redact:
     remove: [ip_address, access_code]
     mask: {serial_number: {first: 3, last: 4}}   # 01S00A123456 -> 01S*****3456

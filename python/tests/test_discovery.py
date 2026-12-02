@@ -38,13 +38,27 @@ def server(api, **kw):
                 annotation_sets={"destructive": ["stop_print"]}, **kw)
 
 
-async def test_listed_are_discovery_and_what_destroys():
+async def test_listed_are_search_and_the_call_tools():
     async with testing.client(app_from_env(server(Api()), "token", {}), "Bearer k") as c:
-        names = {t.name for t in await c.list_tools()}
-        assert names == {"list_toolsets", "search_tools", "call_read", "call_write", "stop_print", "delete_queue_item"}
-        sets = (await c.call_tool("list_toolsets", {})).structured_content
+        tools = {t.name: t for t in await c.list_tools()}
+        assert set(tools) == {"search_tools", "call_read", "call_write", "call_destructive"}
+        hints = tools["call_destructive"].annotations
+        assert (hints.read_only_hint, hints.destructive_hint, hints.idempotent_hint) == (False, True, False)
+        sets = (await c.call_tool("search_tools", {})).structured_content
         assert sets == {"toolsets": [{"name": "printers", "tools": ["printer_status", "stop_print"]},
                                      {"name": "queue", "tools": ["add_to_queue", "delete_queue_item", "list_queue"]}]}
+
+
+async def test_direct_ones_are_listed_and_callable_besides():
+    api = Api()
+    async with testing.client(app_from_env(server(api, direct=["stop_print"]), "token", {}), "Bearer k") as c:
+        tools = {t.name: t for t in await c.list_tools()}
+        assert "stop_print" in tools and tools["stop_print"].annotations.destructive_hint
+        await c.call_tool("stop_print", {"id": "1"})
+        await c.call_tool("call_destructive", {"name": "stop_print", "arguments": {"id": "2"}})
+        assert [r.url.path for r in api.seen] == ["/api/printers/1/stop", "/api/printers/2/stop"]
+        found = (await c.call_tool("search_tools", {"query": "stop"})).structured_content["tools"][0]
+        assert (found["name"], found["call"], found["direct"]) == ("stop_print", "call_destructive", True)
 
 
 async def test_a_call_goes_out_as_the_direct_one():
@@ -53,24 +67,28 @@ async def test_a_call_goes_out_as_the_direct_one():
         r = await c.call_tool("call_read", {"name": "printer_status", "arguments": {"id": "1"}})
         assert r.structured_content == {"ok": True}
         assert api.seen[-1].url.path == "/api/printers/1/status" and api.seen[-1].headers["x-api-key"] == "k"
+        await c.call_tool("call_destructive", {"name": "delete_queue_item", "arguments": {"id": "3"}})
+        assert (api.seen[-1].method, api.seen[-1].url.path) == ("DELETE", "/api/queue/3")
         for tool, name, says in (("call_write", "list_queue", "call_read"), ("call_read", "add_to_queue", "call_write"),
-                                 ("call_write", "stop_print", "of its own"), ("call_read", "nope", "search_tools")):
+                                 ("call_write", "stop_print", "call_destructive"), ("call_destructive", "list_queue", "call_read"),
+                                 ("call_read", "nope", "search_tools")):
             r = await c.call_tool(tool, {"name": name}, raise_on_error=False)
-            assert r.is_error and says in r.content[0].text
-        hidden = await c.call_tool("printer_status", {"id": "1"}, raise_on_error=False)
-        assert hidden.is_error and "Unknown tool" in hidden.content[0].text
+            assert r.is_error and says in r.content[0].text, (tool, name, r.content[0].text)
+        for hidden in ("printer_status", "stop_print"):
+            r = await c.call_tool(hidden, {"id": "1"}, raise_on_error=False)
+            assert r.is_error and "Unknown tool" in r.content[0].text
 
 
-async def test_a_destructive_name_of_a_discovery_tool_is_refused():
-    spec = {**SPEC, "paths": {"/api/x": {"delete": op("search_tools")}}}
+async def test_a_direct_operation_named_like_a_discovery_tool_is_refused():
+    spec = {**SPEC, "paths": {"/api/x": {"get": op("search_tools")}}}
     client = httpx2.AsyncClient(base_url="http://app", transport=httpx2.MockTransport(Api().handler))
     with pytest.raises(ValueError, match="search_tools has the name of a discovery tool"):
-        make(None, spec=spec, client=client, discovery=True)
+        make(None, spec=spec, client=client, discovery=True, direct=["search_tools"])
 
 
 class Found:
     def __init__(self, name, description, toolset="t"):
-        self.name, self.toolset, self.call = name, toolset, "call_read"
+        self.name, self.toolset, self.call, self.direct = name, toolset, "call_read", False
         self.tool = type("T", (), {"description": description, "annotations": None, "parameters": {}})()
 
     def found(self):

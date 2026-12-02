@@ -1129,6 +1129,8 @@ BAD = {
     "redacted twice": (changed(openapi__redact={"remove": ["a"], "mask": {"a": {"first": 1}}}), "a is both to remove and to mask"),
     "bad mask": (changed(openapi__redact={"mask": {"a": {"first": -1}}}), "openapi.redact.mask.a.first"),
     "discovery is a yes or no": (changed(openapi__discovery="maybe"), "openapi.discovery"),
+    "direct without discovery": (changed(openapi__direct=["getPet"]), "openapi.direct needs openapi.discovery"),
+    "direct as a discovery tool": (changed(openapi__discovery=True, openapi__direct=["call_read"]), "which is the name of a discovery tool"),
 }
 
 

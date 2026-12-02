@@ -9,9 +9,9 @@ const tool = (name: string, description: string, annotations: Tool["annotations"
   inputSchema: { type: "object", properties: {} },
   annotations,
 });
-const entry = (name: string, description: string, toolset = "t", annotations?: Tool["annotations"]): Entry => {
+const entry = (name: string, description: string, toolset = "t", annotations?: Tool["annotations"], direct = false): Entry => {
   const t = tool(name, description, annotations);
-  return { name, toolset, tool: t, call: callOf(t) };
+  return { name, toolset, tool: t, call: callOf(t), direct };
 };
 
 test("search counts a word in the name twice and breaks ties by name", () => {
@@ -23,27 +23,37 @@ test("search counts a word in the name twice and breaks ties by name", () => {
   expect(names(search(entries, "nothing at all", null, 10))[0]).toEqual(["a_queue", "b_queue", "other"]);
 });
 
-test("a tool is read, written or its own by its hints", () => {
+test("a tool is read, written or destroyed by its hints", () => {
   expect(callOf(tool("a", "", { readOnlyHint: true }))).toBe("call_read");
   expect(callOf(tool("a", "", { readOnlyHint: false, destructiveHint: false }))).toBe("call_write");
-  expect(callOf(tool("a", "", { readOnlyHint: false, destructiveHint: true }))).toBe("direct");
+  expect(callOf(tool("a", "", { readOnlyHint: false, destructiveHint: true }))).toBe("call_destructive");
 });
 
-test("discovery lists its tools, only those that have something to call, and calls by kind", async () => {
+test("discovery lists the call tools that have something to call, and each calls only its kind", async () => {
   const d = discovery([entry("look", "x"), entry("stop", "x", "t", { destructiveHint: true })]);
-  expect(d.tools.map((t) => t.name)).toEqual(["list_toolsets", "search_tools", "call_read"]);
+  expect(d.tools.map((t) => t.name)).toEqual(["search_tools", "call_read", "call_destructive"]);
+  expect(d.tools.find((t) => t.name === "call_destructive")!.annotations).toEqual({
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: false,
+    openWorldHint: false,
+  });
   const ran: string[] = [];
   const run = (name: string) => {
     ran.push(name);
     return Promise.resolve({ content: [] });
   };
   await d.call("call_read", { name: "look", arguments: { a: 1 } }, run);
-  expect(ran).toEqual(["look"]);
-  expect(() => d.call("call_read", { name: "stop" }, run)).toThrow("of its own");
+  await d.call("call_destructive", { name: "stop" }, run);
+  expect(ran).toEqual(["look", "stop"]);
+  expect(() => d.call("call_read", { name: "stop" }, run)).toThrow("call it with call_destructive");
+  expect(() => d.call("call_destructive", { name: "look" }, run)).toThrow("call it with call_read");
   expect(() => d.call("call_read", { name: "nope" }, run)).toThrow("search_tools");
   expect(() => d.call("search_tools", { limit: 51 }, run)).toThrow("limit");
+  const overview = (await d.call("search_tools", {}, run))!.structuredContent;
+  expect(overview).toEqual({ toolsets: [{ name: "t", tools: ["look", "stop"] }] });
   expect(d.call("stop", {}, run)).toBeUndefined();
-  expect(() => discovery([entry("call_read", "x", "t", { destructiveHint: true })])).toThrow("has the name of a discovery tool");
+  expect(() => discovery([entry("call_read", "x", "t", undefined, true)])).toThrow("has the name of a discovery tool");
 });
 
 test.each([

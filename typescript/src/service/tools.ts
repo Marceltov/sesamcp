@@ -130,11 +130,14 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
     urls = false;
   }
   const tools = new Map(generated.map((t) => [t.op.name, t]));
-  // Discovery: the operations that destroy stay tools of their own, the rest is found and called through discovery's tools.
+  // Discovery: every operation is found and called through discovery's tools; those `direct` names are tools of their own as well.
+  const own = (t: Generated) => !o.discovery || lists(o.direct, t.op);
   const found: Discovery | undefined = o.discovery
-    ? discovery(generated.map(({ op, tool }) => ({ name: op.name, toolset: toolsetOf(op.path, o.toolset_prefix), tool, call: callOf(tool) })))
+    ? discovery(
+        generated.map((t) => ({ name: t.op.name, toolset: toolsetOf(t.op.path, o.toolset_prefix), tool: t.tool, call: callOf(t.tool), direct: own(t) })),
+      )
     : undefined;
-  const listed = [...tools.values()].filter((t) => !found || callOf(t.tool) === "direct");
+  const listed = [...tools.values()].filter(own);
   log(`OpenAPI spec: ${origin}, ${tools.size} tools`);
 
   const base = o.api_url.replace(/\/+$/, "");
@@ -229,7 +232,7 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
       try {
         const viaDiscovery = found?.call(params.name, args, (name, given) => call(tools.get(name)!, given, grant, who));
         if (viaDiscovery) return await viaDiscovery;
-        if (!tool || (found && callOf(tool.tool) !== "direct")) return failed(`Unknown tool: '${params.name}'`);
+        if (!tool || !own(tool)) return failed(`Unknown tool: '${params.name}'`);
         return await call(tool, args, grant, who);
       } catch (e) {
         if (e instanceof ToolError) return failed(e.message);

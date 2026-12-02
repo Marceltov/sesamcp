@@ -181,7 +181,7 @@ const isOperation = (v: unknown): v is Node => isObject(v) && has(v, "operationI
 export function checkNames(spec: Spec, o: OpenApi, log: Log): void {
   const operations = Object.values(spec.paths).flatMap((item) => (isObject(item) ? Object.values(item) : []));
   const known = new Set(operations.filter(isOperation).map((op) => op.operationId));
-  for (const where of ["read_only", "destructive", "not_destructive", "open_world"] as const) {
+  for (const where of ["read_only", "destructive", "not_destructive", "open_world", "direct"] as const) {
     const unknown = o[where].filter((n) => !known.has(n)).sort();
     if (!unknown.length) continue;
     const problem = `openapi.${where} names ${unknown.join(", ")}, which the spec does not have`;

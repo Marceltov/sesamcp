@@ -319,6 +319,7 @@ class OpenApi(_Strict):
     not_destructive: list[str] = []  # a DELETE that only detaches, a PUT that only adds
     open_world: list[str] = []  # operations that reach beyond the app (it fetches a URL, sends mail)
     discovery: bool = False  # list a few tools that find and call the operations, instead of every operation (ADR 0008)
+    direct: list[str] = []  # with discovery: operations also listed as tools of their own
     redact: Redact = Redact()  # field names removed or masked in every JSON answer
 
     @field_validator("fetch_hosts", mode="before")
@@ -327,6 +328,14 @@ class OpenApi(_Strict):
         if value is None or isinstance(value, str):  # `${HOSTS:-}`, comma-separated
             value = (value or "").split(",")
         return [h.strip().lower() for h in value if h.strip()] if isinstance(value, list) else value
+
+    @model_validator(mode="after")
+    def _direct(self):
+        if self.direct and not self.discovery:
+            raise ValueError("openapi.direct needs openapi.discovery: without it every operation is a tool of its own")
+        if clash := sorted(set(self.direct) & {"search_tools", "call_read", "call_write", "call_destructive"}):
+            raise ValueError(f"openapi.direct names {', '.join(clash)}, which is the name of a discovery tool")
+        return self
 
     @property
     def annotation_sets(self) -> dict[str, list[str]]:

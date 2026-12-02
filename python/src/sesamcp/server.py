@@ -63,10 +63,10 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
                  permission_hint: str | None = None, max_file_bytes: int = MAX_FILE_BYTES,
                  max_upload_bytes: int = MAX_UPLOAD_BYTES, uploads_dir: Path | None = None, fetch_hosts: Collection[str] = (),
                  fetch_private: bool = False, fetch_transport: httpx2.AsyncBaseTransport | None = None,
-                 discovery: bool = False, redact: Collection[str] = (), mask: Mapping[str, tuple[int, int]] = {}) -> FastMCP:
+                 discovery: bool = False, direct: Collection[str] = (), redact: Collection[str] = (), mask: Mapping[str, tuple[int, int]] = {}) -> FastMCP:
     """One tool per selected operation (see tools.select), described by tools.describe; every call carries
     `headers_for(grant)` and nothing the client sent. With `discovery`, the client lists the tools of
-    tools.discovery instead of the operations; `redact` and `mask` name fields taken out of every JSON answer
+    tools.discovery instead of the operations, and those `direct` names besides; `redact` and `mask` name fields taken out of every JSON answer
     (tools.redact)."""
     if client is None:
         if not api_url:
@@ -91,7 +91,7 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
         describe(route, tool)
         generated.append(tool)
         if isinstance(tool, OpenAPITool):
-            paths.append((tool, route.path))
+            paths.append((tool, route.path, getattr(route, "operation_id", None)))
         if take_files(route, tool, limit=max_upload_bytes, fetcher=fetcher, uploads=by_url):
             uploads[tool.name] = tool
         else:
@@ -117,7 +117,7 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
     if uploads:
         register_upload_route(mcp, uploads, client.auth, client, max_upload_bytes)
     if discovery:
-        add_discovery(mcp, paths, toolset_prefix)
+        add_discovery(mcp, paths, toolset_prefix, direct)
     register_routes(mcp, favicon)
     return mcp
 

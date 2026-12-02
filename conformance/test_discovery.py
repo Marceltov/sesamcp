@@ -41,22 +41,21 @@ def listed(server, token) -> dict:
     return {t["name"]: t for t in body_of(server.rpc("tools/list", token=token))["result"]["tools"]}
 
 
-def test_the_client_lists_discovery_and_what_destroys(found, ada):
+def test_the_client_lists_search_and_three_call_tools(found, ada):
     tools = listed(found, ada)
-    # deletePet (DELETE), movePet and setTags (PUT) destroy; detachOwner is not_destructive and goes through call_write
-    assert set(tools) == {"list_toolsets", "search_tools", "call_read", "call_write", "create_upload", "deletePet", "movePet", "setTags"}
-    assert tools["deletePet"]["annotations"]["destructiveHint"] is True
-    hints = {n: tools[n]["annotations"] for n in ("list_toolsets", "search_tools", "call_read", "call_write")}
+    assert set(tools) == {"search_tools", "call_read", "call_write", "call_destructive", "create_upload"}
+    hints = {n: tools[n]["annotations"] for n in ("search_tools", "call_read", "call_write", "call_destructive")}
     assert hints["call_read"] == {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
     # createPet is open_world
     assert hints["call_write"] == {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True}
-    assert hints["search_tools"]["readOnlyHint"] and hints["list_toolsets"]["readOnlyHint"]
+    assert hints["call_destructive"] == {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
+    assert hints["search_tools"]["readOnlyHint"]
     assert tools["call_read"]["inputSchema"]["required"] == ["name"]
     assert set(tools["search_tools"]["inputSchema"]["properties"]) == {"query", "toolset", "limit"}
 
 
-def test_toolsets_name_every_tool(found, ada):
-    r = found.call(ada, "list_toolsets")["structuredContent"]
+def test_search_without_a_query_names_the_toolsets(found, ada):
+    r = found.call(ada, "search_tools")["structuredContent"]
     sets = {t["name"]: t["tools"] for t in r["toolsets"]}
     assert sets["files"] == ["getFile"]
     assert {"getPet", "addPhoto", "deletePet", "detachOwner"} <= set(sets["pets"]) and sets["pets"] == sorted(sets["pets"])
@@ -68,10 +67,10 @@ def test_search_finds_with_schema_hints_and_how_to_call(found, ada):
     assert names[:2] == ["addPhoto", "addPhotos"], names
     photo = r["tools"][0]
     assert photo["call"] == "call_write" and photo["toolset"] == "pets" and photo["description"].startswith("POST /pets/{petId}/photo")
+    assert photo["direct"] is False
     assert {"petId", "filename", "content_base64", "upload_id"} <= set(photo["inputSchema"]["properties"])
     gone = found.call(ada, "search_tools", query="delete", toolset="pets", limit=1)["structuredContent"]
-    assert [(t["name"], t["call"], t["annotations"]["destructiveHint"]) for t in gone["tools"]] == [("deletePet", "direct", True)]
-    assert gone["more"] >= 0
+    assert [(t["name"], t["call"], t["annotations"]["destructiveHint"]) for t in gone["tools"]] == [("deletePet", "call_destructive", True)]
     every = found.call(ada, "search_tools", toolset="files")["structuredContent"]
     assert [(t["name"], t["call"]) for t in every["tools"]] == [("getFile", "call_read")] and every["more"] == 0
     for wrong in ({"toolset": "nope"}, {"limit": 0}, {"limit": 51}, {"other": 1}):
@@ -90,6 +89,9 @@ def test_a_call_is_the_direct_call(found, backend, ada):
                                                                   "content_base64": base64.b64encode(fake.PNG).decode()})
     assert not r.get("isError"), r
     assert ("photo", "a.png", fake.PNG) in parts(backend.to("/api/pets/p1/photo")[0])
+    backend.requests.clear()
+    assert not found.call(ada, "call_destructive", name="deletePet", arguments={"petId": "p1"}).get("isError")
+    assert (backend.requests[-1]["method"], backend.requests[-1]["path"]) == ("DELETE", "/api/pets/p1")
     image = found.call(ada, "call_read", name="getFile", arguments={"id": "image"})
     assert image["content"][0]["type"] == "image"
     refused = found.call(ada, "call_read", name="getFile", arguments={"id": "forbidden"})
@@ -98,29 +100,50 @@ def test_a_call_is_the_direct_call(found, backend, ada):
 
 
 @pytest.mark.parametrize("tool, name, says", [
-    ("call_write", "getPet", "call_read"), ("call_read", "detachOwner", "call_write"), ("call_read", "deletePet", "of its own"),
-    ("call_read", "nope", "search_tools"), ("call_write", "deletePet", "of its own")])
-def test_each_operation_has_one_way(found, backend, ada, tool, name, says):
+    ("call_write", "getPet", "call_read"), ("call_read", "detachOwner", "call_write"), ("call_read", "deletePet", "call_destructive"),
+    ("call_write", "movePet", "call_destructive"), ("call_destructive", "getPet", "call_read"),
+    ("call_destructive", "detachOwner", "call_write"), ("call_read", "nope", "search_tools")])
+def test_each_call_tool_takes_only_its_kind(found, backend, ada, tool, name, says):
     backend.requests.clear()
-    r = found.call(ada, tool, name=name, arguments={"petId": "p1", "ownerId": "o1"})
+    r = found.call(ada, tool, name=name, arguments={"petId": "p1", "ownerId": "o1", "id": "x"})
     assert r["isError"] and says in r["content"][0]["text"], r
     assert not [q for q in backend.requests if q["path"].startswith("/api/")]
 
 
 def test_what_is_found_is_not_listed_nor_called_directly(found, ada):
-    r = found.call(ada, "getPet", petId="p1")
-    assert r["isError"] and "Unknown tool" in r["content"][0]["text"]
-    assert not found.call(ada, "deletePet", petId="p1").get("isError")
+    for name in ("getPet", "deletePet"):
+        r = found.call(ada, name, petId="p1")
+        assert r["isError"] and "Unknown tool" in r["content"][0]["text"]
 
 
-def test_a_destructive_operation_named_like_a_discovery_tool_stops_the_start(target, backend, tmp_path):
+def test_direct_lists_an_operation_besides(target, backend, tmp_path):
+    c = config(backend.url)
+    c["openapi"] = {**c["openapi"], "discovery": True, "direct": ["deletePet"]}
+    with running(target, c, backend, tmp_path) as s:
+        token = s.connect(api_key="key-ada").access
+        tools = listed(s, token)
+        assert set(tools) == {"search_tools", "call_read", "call_write", "call_destructive", "create_upload", "deletePet"}
+        assert tools["deletePet"]["annotations"]["destructiveHint"] is True
+        backend.requests.clear()
+        assert not s.call(token, "deletePet", petId="p1").get("isError")
+        assert not s.call(token, "call_destructive", name="deletePet", arguments={"petId": "p2"}).get("isError")
+        assert [r["path"] for r in backend.requests] == ["/api/pets/p1", "/api/pets/p2"]
+        found = s.call(token, "search_tools", query="deletePet")["structuredContent"]["tools"][0]
+        assert (found["name"], found["direct"]) == ("deletePet", True)
+        assert s.call(token, "movePet", id="x")["isError"]
+
+
+@pytest.mark.parametrize("direct, says", [
+    (["search_tools__x"], "search_tools has the name of a discovery tool"),  # the tool's name is the operationId's first part
+    (["nope"], "openapi.direct names nope, which the spec does not have")])
+def test_a_wrong_direct_stops_the_start(target, backend, tmp_path, direct, says):
     spec = {"openapi": "3.0.3", "info": {"title": "t", "version": "1"},
-            "paths": {"/a": {"delete": {"operationId": "search_tools", "responses": {}}, "get": {"operationId": "look", "responses": {}}}}}
+            "paths": {"/a": {"get": {"operationId": "look", "responses": {}}}, "/b": {"get": {"operationId": "search_tools__x", "responses": {}}}}}
     (tmp_path / "spec.json").write_text(json.dumps(spec))
     c = config(backend.url)
-    c["openapi"] = {"spec": {"file": "spec.json"}, "api_url": f"{backend.url}/api", "discovery": True}
+    c["openapi"] = {"spec": {"file": "spec.json"}, "api_url": f"{backend.url}/api", "discovery": True, "direct": direct}
     with running(target, c, backend, tmp_path) as s:
-        assert "search_tools has the name of a discovery tool" in startup_error(s)
+        assert says in startup_error(s)
 
 
 # -- redaction ---------------------------------------------------------------------------------------------
