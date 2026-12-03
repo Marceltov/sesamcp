@@ -11,7 +11,8 @@ And, beside it or alone:
   the ID token); the proxy lets them in when their name or one of their groups is allowed. With
   `credential`, the provider's access token then buys the upstream's credential (one request, e.g. an app
   token of the service), which the grant keeps; the access token itself is used once and dropped. With
-  `link`, the provider says who it is and the person links their key through the form, once.
+  `link`, the provider says who it is and the person links their key through the form, once. With
+  `credential.renew` (a request without the access token), the credential is made again when the app refuses it.
 - app: the app is its own authorization server. The person signs in on the app's own page (authorization code
   with PKCE, signin/app.py), Sesamcp redeems the code at the app's token endpoint with its client secret, and
   `take` names where the answer holds who it is and the credential every call carries. An answer without the
@@ -73,6 +74,7 @@ class LoginHooks:
     verify_static: Callable[[str], Awaitable[dict | None]] | None
     link: bool = False
     renew: Callable[[dict, dict], Awaitable[dict]] | None = None  # login.app: the grant after a refresh
+    remint: Callable[[dict], Awaitable[dict | None]] | None = None  # oidc.credential.renew: the credential made again
 
 
 def grant_variables(proxy: ServiceConfig) -> set[str]:
@@ -244,8 +246,11 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str],
 
 
 def _identity_check(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = ""):
+    """login.oidc: who the provider signed in, and with `credential` the upstream's credential made for them. Gives
+    (check_login, remint): remint makes a grant's credential again, with `credential.renew`."""
     oidc = proxy.login.oidc
     allowed_users, allowed_groups = set(oidc.allowed_users), set(oidc.allowed_groups)
+    credential = oidc.credential
 
     async def check_login(claims: dict) -> dict:
         name = claims.get(oidc.user_claim)
@@ -258,19 +263,26 @@ def _identity_check(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = 
             raise LoginRejected(f"{name} may not use {proxy.service_name}.")
         if oidc.link:
             return None  # allowed, and the key comes from the link (or is asked for once)
-        if not oidc.credential:
+        if not credential:
             return {"user": name}
-        access = claims.get("access_token")
-        if not isinstance(access, str) or not access:
-            raise LoginRejected(f"{oidc.name} sent no access token to create the {proxy.service_name} login.")
-        credential = oidc.credential
+        inputs = {"user": name}
+        if uses_access_token(oidc):
+            access = claims.get("access_token")
+            if not isinstance(access, str) or not access:
+                raise LoginRejected(f"{oidc.name} sent no access token to create the {proxy.service_name} login.")
+            inputs["access_token"] = access
+        renewable = {RENEWABLE: "1"} if credential.renew else {}
+        return {"user": name, credential.variable: await mint(inputs), **_account(key, [name]), **renewable}
+
+    async def mint(inputs: dict) -> str:
+        """The upstream's credential, from one request with {user} (and at the sign-in {access_token})."""
         try:
-            r = await _send(client, credential.request, {"access_token": access, "user": name})
+            r = await _send(client, credential.request, inputs)
         except httpx.HTTPError as e:
             log.warning("login: the credential URL is unreachable: %s", type(e).__name__)
             raise LoginRejected("The service is unreachable, try again later.") from None
         if not r.is_success:
-            raise LoginRejected(f"{proxy.service_name} refused to create a login for {name} "
+            raise LoginRejected(f"{proxy.service_name} refused to create a login for {inputs['user']} "
                                 f"(HTTP {r.status_code}).")
         try:
             token = r.json()[credential.token]
@@ -278,8 +290,26 @@ def _identity_check(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = 
             raise LoginRejected(f"The answer holds no {credential.token!r}.") from None
         if not isinstance(token, str) or not token:
             raise LoginRejected(f"The answer holds no {credential.token!r}.")
-        return {"user": name, credential.variable: token, **_account(key, [name])}
-    return check_login
+        return token
+
+    async def remint(grant: dict) -> dict | None:
+        """The grant with its credential made again (credential.renew). None for a grant it can't renew: one that
+        another way in made, whose user name the provider never vouched for."""
+        user = grant.get("user")
+        if grant.get(RENEWABLE) != "1" or not isinstance(user, str) or not user:
+            return None
+        return {**grant, credential.variable: await mint({"user": user})}
+
+    return check_login, remint if credential and credential.renew else None
+
+
+def uses_access_token(oidc) -> bool:
+    """Whether the credential request needs the provider's access token, which is then asked for at the sign-in."""
+    return bool(oidc.credential) and "access_token" in placeholders(oidc.credential.request.model_dump())
+
+
+# Marks a grant whose credential login.oidc.credential made with renew on. No placeholder's name: it never reaches the app.
+RENEWABLE = "@renew"
 
 
 def _app_check(proxy: ServiceConfig, key: str = ""):
@@ -335,11 +365,11 @@ def _app_check(proxy: ServiceConfig, key: str = ""):
 
 def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = "") -> LoginHooks:
     keep = grant_variables(proxy)
-    renew = None
+    renew = remint = check_identity = None
     if proxy.login.app:
         check_identity, renew = _app_check(proxy, key)
-    else:
-        check_identity = _identity_check(proxy, client, key) if proxy.login.oidc else None
+    elif proxy.login.oidc:
+        check_identity, remint = _identity_check(proxy, client, key)
     # Without a form the provider is the only way in, and check_login is its check.
     check_login = _form_check(proxy, client, keep, key) if proxy.login.form_kind else check_identity
 
@@ -362,7 +392,8 @@ def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = "") 
             return {variable: token} if token else None  # the upstream decides whether it's valid
 
     return LoginHooks(check_login=check_login, check_identity=check_identity, on_revoke=on_revoke,
-                      verify_static=verify_static, link=bool(proxy.login.oidc and proxy.login.oidc.link), renew=renew)
+                      verify_static=verify_static, link=bool(proxy.login.oidc and proxy.login.oidc.link), renew=renew,
+                      remint=remint)
 
 
 def build_provider(config: Config, client: httpx.AsyncClient, store_dir: Path, **overrides) -> LoginOAuthProvider:
@@ -379,7 +410,8 @@ def build_provider(config: Config, client: httpx.AsyncClient, store_dir: Path, *
     if oidc := service.login.oidc:
         args["oidc"] = OidcLogin(issuer=oidc.issuer, client_id=oidc.client_id, client_secret=oidc.client_secret,
                                  scopes=tuple(oidc.scopes), name=oidc.name, verify_tls=oidc.verify_tls,
-                                 pass_access_token=oidc.credential is not None)
+                                 pass_access_token=uses_access_token(oidc))
+        args["remint"] = hooks.remint
         if service.login.form_kind:
             args.update(check_identity=hooks.check_identity, link=hooks.link)
     if app := service.login.app:

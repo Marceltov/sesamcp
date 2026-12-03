@@ -154,6 +154,7 @@ class Credential(_Strict):
     request: HttpRequest
     token: str  # the JSON field of the answer that holds the credential
     variable: str = "token"  # the variable it becomes, e.g. {token}
+    renew: bool = False  # made again when the upstream refuses it (401); the request may not use {access_token}
 
 
 CREDENTIAL_INPUTS = {"access_token", "user"}
@@ -592,8 +593,12 @@ def _check(proxy: ServiceConfig) -> None:
             if not placeholders(proxy.revoke.model_dump()) & minted:
                 raise ConfigError("revoke would also revoke a key the person pasted: use a variable only "
                                   "login.exchange takes, e.g. the new key's id")
-    if proxy.login.oidc and proxy.login.oidc.credential:
-        _known("login.oidc.credential.request", proxy.login.oidc.credential.request.model_dump(), CREDENTIAL_INPUTS)
+    if proxy.login.oidc and (credential := proxy.login.oidc.credential):
+        _known("login.oidc.credential.request", credential.request.model_dump(), CREDENTIAL_INPUTS)
+        if credential.renew and "access_token" in placeholders(credential.request.model_dump()):
+            raise ConfigError("login.oidc.credential.renew: the request uses {access_token}, and the provider's access "
+                              "token is never kept, so the credential can only be made at the sign-in; renew needs a "
+                              "request with only {user}, the environment and literals")
     if login.exchange:
         have = (set(login.exchange.fields) or every) | LOGIN_INPUTS
         for n, step in enumerate(login.exchange.steps):
