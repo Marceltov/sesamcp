@@ -1,0 +1,154 @@
+# The roadmap, as data. docs_hooks/roadmap.py (from passageway) renders it as the timeline on the roadmap page.
+#
+# Open entries (status now, next, later or decide) are shown first, in the order of this file, each with a `when` label and `details`.
+# Done entries are shown below them, newest date first (the order of this file breaks ties), each with a `date` and a link to its
+# pull request or release.
+#
+# To finish a step: set `status: done`, replace `when` with `date: YYYY-MM-DD`, add the link to its pull request, and move it to the
+# top of the done entries. `icon` is the name of a Material Design icon (https://pictogrammers.com/library/mdi/).
+# `details` is a small subset of markdown: paragraphs, "- " lists, **bold**, `code` and [links](https://...).
+# Links are raw HTML that MkDocs does not rewrite: value points and pages as absolute URLs (https://sesamcp.marceltov.de/...).
+
+items:
+  # ---- open ------------------------------------------------------------------------------------------------------------
+  - id: credential-renew
+    status: now
+    when: Now
+    icon: key-change
+    title: Renew a credential minted from the sign-in when the app refuses it
+    summary: "With `oidc.credential.renew`, a credential the app refuses is made again from the sign-in, so the person stays signed in as themselves."
+    links:
+      - {label: "#29", url: "https://github.com/Marceltov/sesamcp/issues/29"}
+      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-every-call-carries-the-credential-of-the-person-who-signed-in"}
+    details: |
+      Mealie is the first case: its per-person token is made from `{user}`. Only a request that needs nothing but `{user}`, the environment and literals can be sent again; the provider's access token is never kept. A refused renewal ends the login, and it never falls back to a shared key.
+
+  - id: one-refusal-not-a-dead-login
+    status: next
+    when: Next
+    icon: account-alert-outline
+    title: A refused call is not a dead sign-in
+    summary: A 401 or 403 for one object returns the app's answer and leaves the connection alone, instead of asking to reconnect.
+    links:
+      - {label: "#28", url: "https://github.com/Marceltov/sesamcp/issues/28"}
+      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-every-call-carries-the-credential-of-the-person-who-signed-in"}
+    details: |
+      Seen with Invoice Ninja: an id from another company gets a 401, and the tool says to reconnect although the sign-in is fine. Only a failed check of the credential itself ends the login.
+
+  - id: pick-from-a-list
+    status: next
+    when: Next
+    icon: format-list-checks
+    title: A credential per account or company from one sign-in
+    summary: "`login.exchange` picks one entry of a list in the login answer, so a person's token for the chosen company is minted, not pasted."
+    links:
+      - {label: "#26", url: "https://github.com/Marceltov/sesamcp/issues/26"}
+      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-every-call-carries-the-credential-of-the-person-who-signed-in"}
+    details: |
+      Invoice Ninja answers its login with one entry per company. No match, or more than one, refuses the login; there is never a silent fallback to the first entry.
+
+  - id: stdio-proxy
+    status: next
+    when: Next
+    icon: console-line
+    title: Serve a stdio MCP server over HTTP
+    summary: Proxy mode runs a command and speaks stdio to it, so a stdio-only server needs no bridge of its own behind the sign-in.
+    links:
+      - {label: "#19", url: "https://github.com/Marceltov/sesamcp/issues/19"}
+      - {label: "V7", url: "https://sesamcp.marceltov.de/values/#v7-an-app-is-a-config"}
+    details: |
+      To decide: one process for everyone, or one per login, which would let each person's credential reach the process through `env` (V1). Both languages, with a stdio case in the conformance suite.
+
+  - id: general-tools
+    status: later
+    when: Later
+    icon: api
+    title: General tools next to the generated ones
+    summary: An opt-in tool per kind that calls any path of the API with the person's credential, for apps whose spec is wrong in many places.
+    links:
+      - {label: "#27", url: "https://github.com/Marceltov/sesamcp/issues/27"}
+      - {label: "V7", url: "https://sesamcp.marceltov.de/values/#v7-an-app-is-a-config"}
+      - {label: "V9", url: "https://sesamcp.marceltov.de/values/#v9-tool-hints-a-client-can-trust"}
+    details: |
+      Off by default, with truthful hints (a read-only tool takes only GET) and the same credential, redaction, `never_exposed` and limits as the generated tools. A new ADR amends ADR 0003 and says when a config may open it.
+
+  # ---- done, newest first ----------------------------------------------------------------------------------------------
+  - id: discovery-redaction
+    status: done
+    date: 2026-12-02
+    icon: magnify-scan
+    title: v0.4.0, discovery and redaction
+    summary: "`openapi.discovery` lists `search_tools` and one call tool per kind in place of hundreds of operations; `openapi.redact` removes or masks fields in every answer."
+    links:
+      - {label: "#18", url: "https://github.com/Marceltov/sesamcp/issues/18"}
+      - {label: "PR #24", url: "https://github.com/Marceltov/sesamcp/pull/24"}
+      - {label: "ADR 0008", url: "https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0008-discovery-calls-by-kind.md"}
+      - {label: "V9", url: "https://sesamcp.marceltov.de/values/#v9-tool-hints-a-client-can-trust"}
+
+  - id: app-login
+    status: done
+    date: 2026-12-02
+    icon: login-variant
+    title: v0.4.0, sign in at the app's own login page
+    summary: "`login.app`: the app's own OAuth code flow, and every call carries the credential it hands over, refreshed where it offers one."
+    links:
+      - {label: "#20", url: "https://github.com/Marceltov/sesamcp/issues/20"}
+      - {label: "PR #21", url: "https://github.com/Marceltov/sesamcp/pull/21"}
+      - {label: "ADR 0007", url: "https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0007-an-app-that-signs-in-hands-over-a-credential.md"}
+      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-every-call-carries-the-credential-of-the-person-who-signed-in"}
+
+  - id: security-review
+    status: done
+    date: 2026-11-30
+    icon: shield-check-outline
+    title: v0.3.2, a security review and the security setup
+    summary: Limits on every answer and each person's uploads, only a URL's host in the log, SECURITY.md, a daily audit, Dependabot, and an SBOM and provenance on every release.
+    links:
+      - {label: "#7", url: "https://github.com/Marceltov/sesamcp/issues/7"}
+      - {label: "PR #13", url: "https://github.com/Marceltov/sesamcp/pull/13"}
+      - {label: "PR #14", url: "https://github.com/Marceltov/sesamcp/pull/14"}
+      - {label: "V2", url: "https://sesamcp.marceltov.de/values/#v2-a-credential-stays-on-your-servers-and-nothing-usable-rests"}
+
+  - id: uploads-by-url
+    status: done
+    date: 2026-11-30
+    icon: cloud-upload-outline
+    title: v0.3.0, uploads by URL
+    summary: "`create_upload` hands out a one-file URL for 15 minutes, and the tool takes the `upload_id`: no file written as base64 by the model."
+    links:
+      - {label: "#5", url: "https://github.com/Marceltov/sesamcp/issues/5"}
+      - {label: "PR #9", url: "https://github.com/Marceltov/sesamcp/pull/9"}
+      - {label: "ADR 0002", url: "https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0002-uploads-by-url.md"}
+      - {label: "V2", url: "https://sesamcp.marceltov.de/values/#v2-a-credential-stays-on-your-servers-and-nothing-usable-rests"}
+
+  - id: email-code
+    status: done
+    date: 2026-11-30
+    icon: email-lock-outline
+    title: v0.3.0, sign in with a code sent by email
+    summary: "`login.email`: a code to an allowed address, kept as a hash, once, for ten minutes, in the browser that asked."
+    links:
+      - {label: "PR #8", url: "https://github.com/Marceltov/sesamcp/pull/8"}
+      - {label: "V3", url: "https://sesamcp.marceltov.de/values/#v3-closed-unless-the-config-opens-it-and-revoked-is-gone"}
+
+  - id: registries
+    status: done
+    date: 2026-11-30
+    icon: package-variant-closed
+    title: v0.2.1, on PyPI and npm
+    summary: "`uv add sesamcp` and `npm install sesamcp`, published from the tag, besides the image."
+    links:
+      - {label: "PR #2", url: "https://github.com/Marceltov/sesamcp/pull/2"}
+      - {label: "v0.2.1", url: "https://github.com/Marceltov/sesamcp/releases/tag/v0.2.1"}
+      - {label: "V4", url: "https://sesamcp.marceltov.de/values/#v4-it-runs-where-you-run-it"}
+
+  - id: first-release
+    status: done
+    date: 2026-11-30
+    icon: key-variant
+    title: v0.2.0, Sesamcp in Python and TypeScript
+    summary: The sign-in of mcp-login-oauth and the proxy of mcp-login-proxy in one product, with tools generated from an OpenAPI spec, in two languages held to one conformance suite.
+    links:
+      - {label: "PR #1", url: "https://github.com/Marceltov/sesamcp/pull/1"}
+      - {label: "ADR 0001", url: "https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0001-two-languages-one-contract.md"}
+      - {label: "V8", url: "https://sesamcp.marceltov.de/values/#v8-two-languages-one-contract"}

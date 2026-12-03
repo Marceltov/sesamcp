@@ -11,6 +11,8 @@ cd typescript && npm run build; cd conformance && uv run pytest -q --target pyth
 docker build -t sesamcp:dev python
 ```
 
+- What Sesamcp stands for is `docs/values.md`: changes are judged against it, and a review names the point it touches ("this breaks V1").
+- The roadmap is `docs/roadmap.yml`, rendered as a timeline by `docs_hooks/roadmap.py`; the pull request that finishes or changes a step updates it (`status: done`, a `date`, the PR link).
 - AGPL-3.0 plus a commercial licence: outside pull requests need the CLA (`CLA.md`, `.github/workflows/cla.yml`).
 - Never log form values, OIDC claims, tokens or keys.
 - `signin/` came from mcp-login-oauth 0.6.0, `config.py`/`credentials.py`/`login.py`/`proxy/` from mcp-login-proxy 0.5.1, `tools/` and `server.py` from paperless-ngx-mcp and karakeep-mcp. Nothing from teamscale-mcp, and no Teamscale code is ever copied in (ADR 0006).
