@@ -1,6 +1,6 @@
 # 10. An app's settings on the person are optional fields of the user
 
-Date: 2026-12-03. Status: proposed. For https://github.com/Marceltov/next-app-kit/issues/37 (a person's chosen time zone); the order (Sesamcp first, then next-app-kit, then the apps) decided by the owner.
+Date: 2026-12-03. Status: accepted. For https://github.com/Marceltov/next-app-kit/issues/37 (a person's chosen time zone); the order (Sesamcp first, then next-app-kit, then the apps) decided by the owner.
 
 An app built on `openAuth` wants to keep a setting on the person: next-app-kit the time zone a person chose, so that dates read in their time. `openAuth` gave the app no way to add to Better Auth's user, so the kit's draft kept a table of its own beside it: a second place that names the person, to join on and to clean up when they are deleted.
 
