@@ -23,6 +23,7 @@ What the person then gets at the app depends on the app:
 
 - **It trusts the provider's user** (OpenBB behind Authentik): `{user}` is passed on, for example as a header.
 - **It makes a credential from the provider's token** (OpenCloud's app tokens): `credential` sends one request with the access token right after the sign-in and keeps the answer. Nobody pastes anything.
+- **It makes a credential for a user name and a shared secret** (Mealie's reverse-proxy login): the same `credential`, without the access token, and with `renew` Sesamcp makes it again before it ends and whenever the app refuses it, so nobody has to reconnect. Whoever holds that secret can act as anyone in the app: it stays with Sesamcp.
 - **It knows nothing about the provider**: *link once*, below.
 
 ## At the app itself

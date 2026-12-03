@@ -20,7 +20,7 @@ In `/data`, encrypted with a key derived from `MCP_OAUTH_SECRET`: the registered
 | `users` | the user name only |
 | `verify`, `upstream` | the form values the headers use (an API key) |
 | `exchange` | the token from the login answer, form values the headers use, and a keyed hash of the account |
-| `oidc` | the user name, plus a `credential` if one is made; the provider's tokens are dropped after the check |
+| `oidc` | the user name, plus a `credential` if one is made (with `renew`, when it ends); the provider's tokens are dropped after the check |
 | `email` | the address; with `link` the linked key instead, under a hash of the address |
 | `oidc` with `link` | the user name and the linked key; the link itself under a hash of the issuer and `sub` |
 
@@ -33,6 +33,10 @@ Anyone with the volume *and* the secret could use what is stored: keep `MCP_OAUT
 - With `users`: argon2id hashes only, an unknown name takes as long as a wrong password, and raw tokens are refused, since nothing behind would check them.
 - By email: only `allowed` addresses get a code; it is kept as a hash, counts only in the browser that asked, once, for ten minutes and five tries.
 - With link once: a key is linked only after the app accepted it, and only to an account the provider signed in or an address that proved itself.
+
+## A credential made again
+
+With `login.oidc.credential.renew`, Sesamcp makes a person's credential again by itself, from the user name the provider signed in and a secret the app shares with Sesamcp (Mealie's reverse-proxy secret). That secret is a key to every account of the app: with it and a way to the app, anyone can make a credential for any user, with no sign-in. It belongs in the environment or the vault and nowhere else, and the app's port must not be reachable from where Sesamcp is published. A request that needs the provider's access token can't be renewed (the token is never stored), and a login the form made is never renewed: only the provider vouches for the user name.
 
 ## What it can't protect
 

@@ -210,8 +210,20 @@ For an upstream that takes a credential of its own on every request and makes on
 | `request` | required | `{method, url, headers, json}` as in `login.exchange`; it may use `{access_token}` (the provider's) and `{user}` |
 | `token` | required | The JSON field of the answer that holds the credential |
 | `variable` | `token` | The variable it becomes, for `vars` and `upstream_headers` |
+| `renew` | `false` | `true`: Sesamcp makes the credential again by itself ([below](#renew)). Only for a request without `{access_token}` |
 
-A refused answer or one without the field shows on the login page, and the person is not let in. A credential with an expiry (OpenCloud's `expiry=2160h`) ends that login when it runs out: the upstream then refuses it, and the client has to sign in again. Pick the expiry with that in mind. The provider's client also needs the scopes the upstream wants in the access token (OpenCloud with roles from Authentik: `roles`).
+A refused answer or one without the field shows on the login page, and the person is not let in. Without `renew`, a credential with an expiry (OpenCloud's `expiry=2160h`) ends that login when it runs out: the upstream then refuses it, and the client has to sign in again. Pick the expiry with that in mind. The provider's client also needs the scopes the upstream wants in the access token (OpenCloud with roles from Authentik: `roles`).
+
+##### `renew`
+
+Some apps make a credential for a user name and a secret they share with Sesamcp, without the provider's access token. Mealie is one: `GET /api/auth/reverse-proxy` with `X-Forwarded-User` and `X-Mealie-Reverse-Proxy-Secret` answers with a session token that lasts 48 hours. Such a request can be sent again at any time, and with `renew: true` Sesamcp does:
+
+- **When the app refuses it.** A call the app answers with 401 makes the credential again for that login (the same request, with the `{user}` the provider signed in), keeps the new one, and sends the call once more. If the request is refused, or the call is refused again, it fails as without `renew`: the person has to sign in again. Calls refused at once make it once. This holds for tool calls, the upload route and, in proxy mode, every request to the MCP server.
+- **Before it ends.** When the answer holds `expires_in` (seconds, as Mealie's does), the call that finds the credential within 30 seconds of its end makes it again first. If that fails, the call goes on with the one it has.
+
+The request may use `{user}`, environment values and literals; one with `{access_token}` is refused at load, because the provider's access token is used once at the sign-in and never kept. Only a login the provider signed in is renewed. The connection itself still ends when its client is revoked, or when its refresh token runs out unused (30 days).
+
+**What it means for security:** whoever holds the shared secret and can reach the app can make a credential for *any* user, without signing in anywhere. Keep the secret with Sesamcp (in the environment or the vault, `${...}` in the config, never in the file), and keep the app's own port out of reach from where Sesamcp is published. Example: [`docs/examples/mealie-oidc.yaml`](https://github.com/Marceltov/sesamcp/blob/main/docs/examples/mealie-oidc.yaml). [ADR 0009](https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0009-a-credential-without-the-access-token-is-made-again.md) has the reasons.
 
 In Authentik: *Applications → Providers → Create → OAuth2/OpenID Provider*, then an application for it. Checked against Authentik 2026.8:
 
