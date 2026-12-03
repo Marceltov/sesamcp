@@ -155,4 +155,21 @@ const ctx = { auth, signIn, tools: [echo], serverInfo: { name: "box", version: "
 export const POST = (req: Request) => mcpRoute(req, ctx);
 ```
 
+An app can keep a setting of its own on the person, such as the time zone they chose, as a field of the user: `userFields` adds a column to the user table in `auth.sqlite`, and the field comes back on the session's user and in `auth.api`, typed.
+
+```ts
+const auth = await openAuth(signIn, {
+  apiTokenPrefix: "box_",
+  texts,
+  userFields: { timeZone: { type: "string", input: true } },
+});
+const session = await auth.api.getSession({ headers: req.headers });
+session?.user.timeZone; // string | null | undefined
+```
+
+- Every such field is optional: accounts made before it existed have none, and no way of signing in asks for it. `required` is refused, and so is a name Better Auth's user already has.
+- The person may set a field through Better Auth's `/api/auth/update-user` only with `input: true`. Without it, only the app's server side writes it (`(await auth.$context).adapter`).
+- An `auth.sqlite` that already has accounts gains the column at the next start; nothing else in it changes.
+- `Auth` alone stands for any instance, whatever its fields, so `personOf`, `sesamcp/tokens` and the rest take one with fields as they are. In tests, `freshAuth` takes the same `userFields`.
+
 An app that has accounts already keeps them: it adds `oauthPlugins({ baseUrl, pages, api })` to its own Better Auth instance and passes `mcpRoute` a context with `person: (id) => ...`, which says who a token's user is, or null for someone who is gone.
