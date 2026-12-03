@@ -69,3 +69,204 @@
 
 .md-typeset .grid.cards > ul > li { border-color: var(--md-default-fg-color--lightest); }
 .md-typeset .grid.cards > ul > li:hover { border-color: var(--ss-gold); box-shadow: none; }
+
+/* The roadmap timeline (docs_hooks/roadmap.py renders docs/roadmap.yml), in the site's own colours: every marker is the gold accent,
+   the step being built now has a teal ring with a soft gold halo. A label on the left (Now / Next / Later, or the day it shipped),
+   a line with a marker (hollow: planned; filled with a check: shipped) and a card. On a phone the label moves into the card. */
+.ss-timeline {
+  --ss-dot: 1.1rem;
+  --ss-when: 6.2rem;
+  --ss-gap: 0.9rem;
+  max-width: 46rem;
+  margin: 2.2rem auto 2.6rem;
+}
+.ss-tl-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--ss-when) var(--ss-dot) minmax(0, 1fr);
+  column-gap: var(--ss-gap);
+  padding-bottom: 0.6rem;
+}
+.ss-tl-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--ss-when) + var(--ss-gap) + var(--ss-dot) / 2 - 1px);
+  width: 2px;
+  background: var(--md-default-fg-color--lightest);
+}
+.ss-tl-row:first-child::before {
+  top: 1.25rem;
+}
+.ss-tl-row:last-child::before {
+  bottom: calc(100% - 1.25rem);
+}
+
+.ss-tl-when {
+  padding-top: 0.78rem;
+  text-align: right;
+  font-size: 0.72rem;
+  font-style: italic;
+  white-space: nowrap;
+  color: var(--md-default-fg-color--light);
+}
+.ss-tl-dot {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  width: var(--ss-dot);
+  height: var(--ss-dot);
+  margin-top: 0.7rem;
+  border: 2px solid var(--ss-gold);
+  border-radius: 50%;
+  background: var(--md-default-bg-color);
+}
+.ss-now .ss-tl-dot {
+  border-width: 3px;
+  border-color: var(--ss-teal);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ss-gold) 22%, transparent);
+}
+.ss-later .ss-tl-dot {
+  border-color: var(--md-default-fg-color--lighter);
+}
+.ss-decide .ss-tl-dot {
+  border-style: dashed;
+  border-color: var(--ss-teal);
+}
+.ss-done .ss-tl-dot {
+  background: var(--ss-gold);
+}
+.ss-done .ss-tl-dot::after {
+  content: "";
+  position: absolute;
+  left: 0.27rem;
+  top: 0.06rem;
+  width: 0.28rem;
+  height: 0.56rem;
+  border: solid var(--md-default-bg-color);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.ss-tl-card {
+  padding: 0.65rem 1rem 0.7rem;
+  border-radius: 0.6rem;
+  background: var(--ss-mist);
+}
+.ss-tl-head {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.ss-ic {
+  display: inline-flex;
+  flex: none;
+  width: 1.05rem;
+  height: 1.05rem;
+  color: var(--ss-gold);
+}
+.ss-ic svg {
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+.ss-later .ss-ic {
+  color: var(--md-default-fg-color--light);
+}
+.ss-decide .ss-ic {
+  color: var(--ss-teal);
+}
+.ss-tl-title {
+  flex: 1 1 auto;
+  font-weight: 600;
+}
+.ss-tl-links {
+  display: flex;
+  gap: 0.7rem;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+.md-typeset .ss-tl-summary {
+  margin: 0.2rem 0 0;
+  font-size: 0.78rem;
+  color: var(--md-default-fg-color--light);
+}
+/* Material styles every <details> as an admonition (a box with an icon and a chevron); here it is a quiet "Details" toggle. */
+.md-typeset details.ss-tl-details {
+  margin: 0.45rem 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  font-size: 0.76rem;
+}
+.md-typeset details.ss-tl-details > summary {
+  margin: 0;
+  padding: 0;
+  background: none;
+  font-weight: 500;
+  cursor: pointer;
+  color: var(--md-typeset-a-color);
+}
+.md-typeset details.ss-tl-details > summary::before {
+  content: none;
+}
+.md-typeset details.ss-tl-details > summary::after {
+  content: "\203A";
+  position: static;
+  display: inline-block;
+  width: auto;
+  height: auto;
+  margin-left: 0.35em;
+  background: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+  color: inherit;
+  transition: transform 0.15s;
+}
+.md-typeset details.ss-tl-details[open] > summary::after {
+  transform: rotate(90deg);
+}
+.md-typeset .ss-tl-details p,
+.md-typeset .ss-tl-details ul {
+  margin: 0.4em 0;
+}
+
+@media screen and (max-width: 44.9375em) {
+  .ss-timeline {
+    --ss-when: 0rem;
+  }
+  .ss-tl-row {
+    grid-template-columns: var(--ss-dot) minmax(0, 1fr);
+    grid-template-areas: ". when" "dot card";
+  }
+  .ss-tl-row::before {
+    left: calc(var(--ss-dot) / 2 - 1px);
+  }
+  .ss-tl-when {
+    grid-area: when;
+    padding: 0.2rem 0 0.15rem;
+    text-align: left;
+    font-size: 0.68rem;
+  }
+  .ss-tl-dot {
+    grid-area: dot;
+    margin-top: 0.7rem;
+  }
+  .ss-tl-card {
+    grid-area: card;
+  }
+  .ss-tl-head {
+    flex-wrap: wrap;
+  }
+  /* The icon and the title stay on one line; the links go below them. */
+  .ss-tl-title {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .ss-tl-links {
+    flex-basis: 100%;
+  }
+}
