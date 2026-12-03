@@ -11,10 +11,13 @@ export {
   signInMethods,
   signInSettingsOf,
   type Auth,
+  type NoUserFields,
   type OpenAuthOptions,
   type Provider,
   type Refusal,
   type SignInSettings,
+  type UserField,
+  type UserFields,
 } from "./accounts.js";
 export { mailLanguage, renderMail, smtpMailer, type MailTexts, type Mailer, type SignInMail, type Smtp } from "./mail.js";
 export { allowedPerson, personOf, stillAllowed, type Person } from "./person.js";

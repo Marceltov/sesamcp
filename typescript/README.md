@@ -10,6 +10,8 @@ Per-person sign-in for MCP servers of your own, on [Better Auth](https://www.bet
 | `sesamcp/service` | `openService`, `serve`: what a config file describes, as the `sesamcp` command serves it |
 | `sesamcp/testing` | `freshAuth`, `signedInCookie`, `callTool`: be someone in a test, without a mail          |
 
+An app keeps its own settings on the person (a time zone, say) with `openAuth`'s `userFields`: [the library guide](https://sesamcp.marceltov.de/library/) says how.
+
 Next.js apps use [next-app-kit](https://github.com/Marceltov/next-app-kit), which adds the route handlers, REST and uploads.
 
 Documentation: [sesamcp.marceltov.de](https://sesamcp.marceltov.de/). Licence: AGPL-3.0, or a [commercial licence](https://sesamcp.marceltov.de/licensing/).
