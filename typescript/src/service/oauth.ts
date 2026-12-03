@@ -82,6 +82,9 @@ function registrable(text: string): boolean {
 }
 
 /** Where a redirect really goes: host and port, never the userinfo, which can pose as a host (https://claude.ai@evil.example/). */
+const sameGrant = (a: Grant, b: Grant): boolean =>
+  Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([k, v]) => Object.hasOwn(b, k) && b[k] === v);
+
 const hostOf = (uri: string): string => (URL.canParse(uri) ? new URL(uri).host || uri : uri);
 
 export class OAuth {
@@ -89,6 +92,8 @@ export class OAuth {
   private readonly app: AppClient | null;
   /** The renewals under way, by person: the app may rotate its refresh token, so two calls at once renew once. */
   private readonly renewing = new Map<string, Promise<Grant | null>>();
+  /** The credentials being made again, by person (login.oidc.credential.renew): two calls refused at once make it once. */
+  private readonly reissuing = new Map<string, Promise<Grant | null>>();
 
   private constructor(
     readonly auth: Auth,
@@ -221,6 +226,18 @@ export class OAuth {
   private async renew(person: string): Promise<Grant | null> {
     const stored = this.store.get<Stored>("grants", person);
     if (!stored || !due(stored.grant)) return stored?.grant ?? null;
+    if (!this.app) {
+      // login.oidc.credential.renew: made again before it ends; when it can't be, used as it is (the app decides, and a refusal makes it again)
+      let grant: Grant | null = null;
+      try {
+        grant = await this.hooks.remint(stored.grant);
+      } catch (e) {
+        this.log(`the credential could not be made again: ${(e as Error).message}`);
+      }
+      if (!grant) return stored.grant;
+      this.store.put("grants", person, { ...stored, grant });
+      return grant;
+    }
     const refresh = stored.grant[REFRESH];
     let grant: Grant | null = null;
     if (this.app && refresh) {
@@ -236,6 +253,34 @@ export class OAuth {
       return null;
     }
     this.store.put("grants", person, { ...stored, grant });
+    return grant;
+  }
+
+  /**
+   * The person's grant with its credential made again, after the app refused the one in `refused` (login.oidc.credential.renew); null when it
+   * can't be, and then nothing changes: the call fails as it did, and the person signs in again.
+   */
+  reissue(person: string, refused: Grant): Promise<Grant | null> {
+    let under = this.reissuing.get(person);
+    if (!under) {
+      under = this.remint(person, refused).finally(() => this.reissuing.delete(person));
+      this.reissuing.set(person, under);
+    }
+    return under;
+  }
+
+  private async remint(person: string, refused: Grant): Promise<Grant | null> {
+    const stored = this.store.get<Stored>("grants", person);
+    if (!stored) return null;
+    if (!sameGrant(stored.grant, refused)) return stored.grant; // another call made it again meanwhile
+    let grant: Grant | null;
+    try {
+      grant = await this.hooks.remint(stored.grant);
+    } catch (e) {
+      this.log(`the credential could not be made again: ${(e as Error).message}`);
+      return null;
+    }
+    if (grant) this.store.put("grants", person, { ...stored, grant });
     return grant;
   }
 

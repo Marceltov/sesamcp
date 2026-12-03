@@ -5,7 +5,8 @@
 // - verify: the form's values fill one request (e.g. GET /api/me with the key); a 2xx accepts them.
 // And, beside it or alone, oidc: an OpenID Connect provider says who it is (oidc.ts), and the person gets in when their name or one of their
 // groups is allowed. With `credential` the provider's access token buys the upstream's credential; with `link` the person links their key
-// through the form, once. Or app: the person signs in on the app's own page (app.ts), and `take` names where the app's token answer holds
+// through the form, once; with `credential.renew` (a request without the access token) the credential is made again when the app refuses
+// it. Or app: the person signs in on the app's own page (app.ts), and `take` names where the app's token answer holds
 // who it is and the credential every call carries; an answer without the credential refuses the login, and a refresh token with
 // `expires_in` keeps the credential fresh. Passwords and tokens from the form are never logged.
 import { createHmac, randomBytes } from "node:crypto";
@@ -113,7 +114,18 @@ export type Hooks = {
   raw: (token: string) => Grant | null;
   /** login.app: the grant with the credential from the app's refresh answer. */
   renew: (grant: Grant, answer: Record<string, unknown>) => Grant;
+  /**
+   * login.oidc.credential.renew: the grant with its credential made again; null for a grant it can't renew (one another way in made, whose
+   * user name the provider never vouched for), or without renew.
+   */
+  remint: (grant: Grant) => Promise<Grant | null>;
 };
+
+/** Marks a grant whose credential login.oidc.credential made with renew on. No placeholder's name: it never reaches the app. */
+export const RENEWABLE = "@renew";
+
+/** Whether the credential request needs the provider's access token, which is then asked for at the sign-in. */
+export const usesAccessToken = (s: Service): boolean => !!s.login.oidc?.credential && placeholders(s.login.oidc.credential.request).has("access_token");
 
 export function loginHooks(s: Service, log: Log, secret: string): Hooks {
   const keep = kept(s);
@@ -190,6 +202,22 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
     if (empty.length) throw new LoginRejected(`Also fill in: ${named(empty)}.`);
   };
 
+  /**
+   * The upstream's credential, from one request with {user} (and at the sign-in {access_token}); with renew, and `expires_in` in the answer,
+   * when it ends, so it is made again shortly before.
+   */
+  const mint = async (inputs: Vars): Promise<Vars> => {
+    const credential = oidc!.credential!;
+    const r = await reach(() => send(credential.request, inputs), "the credential URL");
+    if (!r.ok) throw new LoginRejected(`${s.service_name} refused to create a login for ${inputs.user} (HTTP ${r.status}).`);
+    const token = isObject(r.json) ? r.json[credential.token] : undefined;
+    if (typeof token !== "string" || !token) throw new LoginRejected(`The answer holds no '${credential.token}'.`);
+    const expires = isObject(r.json) ? r.json.expires_in : undefined;
+    const out: Vars = { [credential.variable]: token };
+    if (credential.renew && typeof expires === "number" && expires > 0) out[EXPIRES] = String(Math.floor(Date.now() / 1000 + expires));
+    return out;
+  };
+
   const users = new Map(formKind(s.login) === "users" ? parseUsers(s.login.users ?? "") : []);
   // Checked for an unknown user name, so it takes as long as a wrong password and doesn't reveal names.
   const dummy = users.size ? hashPassword(randomBytes(16).toString("hex")) : null;
@@ -248,13 +276,20 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
       if (oidc!.link) return null;
       const { credential } = oidc!;
       if (!credential) return { user };
-      const access = claims.access_token;
-      if (typeof access !== "string" || !access) throw new LoginRejected(`${oidc!.name} sent no access token to create the ${s.service_name} login.`);
-      const r = await reach(() => send(credential.request, { access_token: access, user }), "the credential URL");
-      if (!r.ok) throw new LoginRejected(`${s.service_name} refused to create a login for ${user} (HTTP ${r.status}).`);
-      const token = isObject(r.json) ? r.json[credential.token] : undefined;
-      if (typeof token !== "string" || !token) throw new LoginRejected(`The answer holds no '${credential.token}'.`);
-      return { user, [credential.variable]: token, ...account(secret, [user]) };
+      const inputs: Vars = { user };
+      if (usesAccessToken(s)) {
+        const access = claims.access_token;
+        if (typeof access !== "string" || !access) throw new LoginRejected(`${oidc!.name} sent no access token to create the ${s.service_name} login.`);
+        inputs.access_token = access;
+      }
+      return { user, ...(await mint(inputs)), ...account(secret, [user]), ...(credential.renew ? { [RENEWABLE]: "1" } : {}) };
+    },
+    async remint(grant) {
+      const credential = oidc?.credential;
+      const user = grant.user;
+      if (!credential?.renew || grant[RENEWABLE] !== "1" || !user) return null;
+      const kept = Object.fromEntries(Object.entries(grant).filter(([k]) => k !== EXPIRES));
+      return { ...kept, ...(await mint({ user })) };
     },
     async revoke(grant) {
       // a pasted key has no id to revoke: it stays the person's

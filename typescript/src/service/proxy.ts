@@ -58,15 +58,24 @@ export class Forwarder {
     private readonly log: Log,
   ) {}
 
-  async forward(req: Request, body: Buffer, added: Vars): Promise<Response> {
+  /** `again`: the headers with the credential made again, after the upstream refused it (401); null when it can't be. */
+  async forward(req: Request, body: Buffer, added: Vars, again?: () => Promise<Vars | null>): Promise<Response> {
     const rewrite = this.instructions !== undefined && isInitialize(body);
-    const drop = new Set([...HOP_BY_HOP, "host", "authorization", "content-length", ...listed(req.headers.get("connection")), ...Object.keys(added)]);
-    const headers = Object.fromEntries([...req.headers].filter(([k]) => !drop.has(k)));
-    if (rewrite) headers["accept-encoding"] = "identity";
     const target = new URL(this.upstream.pathname + new URL(req.url).search, this.upstream);
+    const sent = (added: Vars) => {
+      const drop = new Set([...HOP_BY_HOP, "host", "authorization", "content-length", ...listed(req.headers.get("connection")), ...Object.keys(added)]);
+      const headers = Object.fromEntries([...req.headers].filter(([k]) => !drop.has(k)));
+      if (rewrite) headers["accept-encoding"] = "identity";
+      return this.send(target, req.method, { ...headers, ...added, ...(body.length ? { "content-length": String(body.length) } : {}) }, body, req.signal);
+    };
     let r: IncomingMessage;
     try {
-      r = await this.send(target, req.method, { ...headers, ...added, ...(body.length ? { "content-length": String(body.length) } : {}) }, body, req.signal);
+      r = await sent(added);
+      const fresh = r.statusCode === 401 && again ? await again() : null;
+      if (fresh) {
+        r.resume();
+        r = await sent(fresh);
+      }
     } catch (e) {
       this.log(`the upstream is unreachable: ${(e as NodeJS.ErrnoException).code ?? (e as Error).name}`);
       return Response.json({ error: "upstream unreachable" }, { status: 502 });

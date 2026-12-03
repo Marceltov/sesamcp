@@ -20,9 +20,12 @@ const DELETE_NOTE = "Deletes permanently; this cannot be undone.";
 
 export type ToolServer = {
   /** `who` is the signed-in person, null for a caller with the app's own key. */
-  mcp: (req: Request, grant: Grant, who: Signed | null) => Promise<Response>;
-  upload: (req: Request, grant: Grant) => Promise<Response>;
+  mcp: (req: Request, grant: Grant, who: Signed | null, again?: Again) => Promise<Response>;
+  upload: (req: Request, grant: Grant, again?: Again) => Promise<Response>;
 };
+
+/** The grant with its credential made again, after the app refused the one in `refused`; null when it can't be. */
+export type Again = (refused: Grant) => Promise<Grant | null>;
 
 export type Signed = { person: string; clientId: string };
 
@@ -142,17 +145,25 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
 
   const base = o.api_url.replace(/\/+$/, "");
   const app: App = { service: s.service_name, prefix: new URL(base).pathname.replace(/\/+$/, ""), hint: s.permission_hint, limit: o.max_file_bytes };
-  const send = (grant: Grant) => (r: Outgoing) => {
-    const headers = new Headers(fixed);
-    for (const [k, v] of [...r.headers, ...Object.entries(headersFor(s, grant))]) headers.set(k, v);
-    // redirects are the app's answer: followed, they could take the credential elsewhere
-    const { method, url, body } = r;
-    return fetch(url, { method, headers, redirect: "manual", signal: AbortSignal.timeout(60_000), ...(body === undefined ? {} : { body }) }).then((answer) =>
-      redactAnswer(answer, o.redact, o.max_file_bytes),
-    );
+  const send = (grant: Grant, again?: Again) => async (r: Outgoing) => {
+    const once = (grant: Grant) => {
+      const headers = new Headers(fixed);
+      for (const [k, v] of [...r.headers, ...Object.entries(headersFor(s, grant))]) headers.set(k, v);
+      // redirects are the app's answer: followed, they could take the credential elsewhere
+      const { method, url, body } = r;
+      return fetch(url, { method, headers, redirect: "manual", signal: AbortSignal.timeout(60_000), ...(body === undefined ? {} : { body }) });
+    };
+    let answer = await once(grant);
+    // The app refused the credential: made again where the config allows it, and the call sent once more.
+    const fresh = answer.status === 401 && again ? await again(grant) : null;
+    if (fresh) {
+      await answer.body?.cancel();
+      answer = await once(fresh);
+    }
+    return redactAnswer(answer, o.redact, o.max_file_bytes);
   };
 
-  const call = async ({ op, upload }: Generated, given: Args, grant: Grant, who: Signed | null): Promise<CallToolResult> => {
+  const call = async ({ op, upload }: Generated, given: Args, grant: Grant, who: Signed | null, again?: Again): Promise<CallToolResult> => {
     const args = { ...given };
     const byId = urls && takesId({ op, upload });
     const id = byId ? args.upload_id : undefined;
@@ -163,17 +174,17 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
       if ("error" in taken) throw new ToolError(taken.error);
       let answer: CallToolResult | undefined;
       try {
-        answer = await run({ op, upload }, args, grant, taken);
+        answer = await run({ op, upload }, args, grant, again, taken);
         return answer;
       } finally {
         await taken.done(answer !== undefined && !answer.isError);
       }
     }
     if (byId) delete args.upload_id;
-    return run({ op, upload }, args, grant);
+    return run({ op, upload }, args, grant, again);
   };
 
-  const run = async ({ op, upload }: Pick<Generated, "op" | "upload">, args: Args, grant: Grant, taken?: Taken): Promise<CallToolResult> => {
+  const run = async ({ op, upload }: Pick<Generated, "op" | "upload">, args: Args, grant: Grant, again?: Again, taken?: Taken): Promise<CallToolResult> => {
     let request: Outgoing;
     if (upload) {
       const unknown = Object.keys(args).filter(
@@ -199,7 +210,7 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
     }
     let r: Response;
     try {
-      r = await send(grant)(request);
+      r = await send(grant, again)(request);
     } catch (e) {
       throw new ToolError(`Request error (${(e as Error).name}): ${((e as Error).cause as NodeJS.ErrnoException | undefined)?.code ?? (e as Error).message}`, {
         cause: e,
@@ -222,7 +233,7 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
     const result = { ...made, guidance: uploadGuidance(made) };
     return { structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }] };
   };
-  const server = (grant: Grant, who: Signed | null) => {
+  const server = (grant: Grant, who: Signed | null, again?: Again) => {
     const mcp = new Server(info, options);
     mcp.setRequestHandler("tools/list", () => ({ tools: [...(urls ? [CREATE] : []), ...(found?.tools ?? []), ...listed.map((t) => t.tool)] }));
     mcp.setRequestHandler("tools/call", async ({ params }) => {
@@ -230,10 +241,10 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
       const args = params.arguments ?? {};
       const tool = tools.get(params.name);
       try {
-        const viaDiscovery = found?.call(params.name, args, (name, given) => call(tools.get(name)!, given, grant, who));
+        const viaDiscovery = found?.call(params.name, args, (name, given) => call(tools.get(name)!, given, grant, who, again));
         if (viaDiscovery) return await viaDiscovery;
         if (!tool || !own(tool)) return failed(`Unknown tool: '${params.name}'`);
-        return await call(tool, args, grant, who);
+        return await call(tool, args, grant, who, again);
       } catch (e) {
         if (e instanceof ToolError) return failed(e.message);
         log(`${params.name}: ${(e as Error).stack}`);
@@ -244,8 +255,8 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
   };
   const uploads = new Map([...tools.values()].flatMap((t) => (t.upload ? [[t.op.name, t.upload] as const] : [])));
   return {
-    mcp: (req, grant, who) => createMcpHandler(() => server(grant, who), { legacy: "stateless" }).fetch(req),
-    upload: (req, grant) => uploadRoute(req, uploads, o, app, send(grant)),
+    mcp: (req, grant, who, again) => createMcpHandler(() => server(grant, who, again), { legacy: "stateless" }).fetch(req),
+    upload: (req, grant, again) => uploadRoute(req, uploads, o, app, send(grant, again)),
   };
 }
 

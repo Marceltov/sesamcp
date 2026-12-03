@@ -101,7 +101,7 @@ const Verify = z.strictObject({
 export type Way = { error?: string | undefined; reason: string[] };
 
 /** One request with the provider's access token and the user name, whose JSON answer holds the upstream's credential. */
-const Credential = z.strictObject({ request: HttpRequest, token: z.string(), variable: z.string().default("token") });
+const Credential = z.strictObject({ request: HttpRequest, token: z.string(), variable: z.string().default("token"), renew: z.boolean().default(false) });
 const Oidc = z.strictObject({
   issuer: z.string(),
   client_id: z.string(),
@@ -475,7 +475,13 @@ function check(s: Service): void {
         fail("revoke would also revoke a key the person pasted: use a variable only login.exchange takes, e.g. the new key's id");
     }
   }
-  if (oidc?.credential) known("login.oidc.credential.request", oidc.credential.request, new Set(["access_token", "user"]));
+  if (oidc?.credential) {
+    known("login.oidc.credential.request", oidc.credential.request, new Set(["access_token", "user"]));
+    if (oidc.credential.renew && placeholders(oidc.credential.request).has("access_token"))
+      fail(
+        "login.oidc.credential.renew: the request uses {access_token}, and the provider's access token is never kept, so the credential can only be made at the sign-in; renew needs a request with only {user}, the environment and literals",
+      );
+  }
   if (exchange) {
     const have = new Set([...(exchange.fields.length ? exchange.fields : every), ...LOGIN_INPUTS]);
     exchange.steps.forEach((step, n) => {

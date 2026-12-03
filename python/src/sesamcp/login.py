@@ -272,10 +272,11 @@ def _identity_check(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = 
                 raise LoginRejected(f"{oidc.name} sent no access token to create the {proxy.service_name} login.")
             inputs["access_token"] = access
         renewable = {RENEWABLE: "1"} if credential.renew else {}
-        return {"user": name, credential.variable: await mint(inputs), **_account(key, [name]), **renewable}
+        return {"user": name, **await mint(inputs), **_account(key, [name]), **renewable}
 
-    async def mint(inputs: dict) -> str:
-        """The upstream's credential, from one request with {user} (and at the sign-in {access_token})."""
+    async def mint(inputs: dict) -> dict[str, str]:
+        """The upstream's credential, from one request with {user} (and at the sign-in {access_token}); with renew, and
+        `expires_in` in the answer, when it ends, so it is made again shortly before."""
         try:
             r = await _send(client, credential.request, inputs)
         except httpx.HTTPError as e:
@@ -290,7 +291,11 @@ def _identity_check(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = 
             raise LoginRejected(f"The answer holds no {credential.token!r}.") from None
         if not isinstance(token, str) or not token:
             raise LoginRejected(f"The answer holds no {credential.token!r}.")
-        return token
+        out = {credential.variable: token}
+        expires = r.json().get("expires_in")
+        if credential.renew and isinstance(expires, (int, float)) and not isinstance(expires, bool) and expires > 0:
+            out[EXPIRES] = str(int(time.time() + expires))
+        return out
 
     async def remint(grant: dict) -> dict | None:
         """The grant with its credential made again (credential.renew). None for a grant it can't renew: one that
@@ -298,7 +303,7 @@ def _identity_check(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = 
         user = grant.get("user")
         if grant.get(RENEWABLE) != "1" or not isinstance(user, str) or not user:
             return None
-        return {**grant, credential.variable: await mint({"user": user})}
+        return {**{k: v for k, v in grant.items() if k != EXPIRES}, **await mint({"user": user})}
 
     return check_login, remint if credential and credential.renew else None
 

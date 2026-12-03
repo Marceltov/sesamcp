@@ -8,7 +8,7 @@ import { Uploads } from "../uploads/index.js";
 import { readUpTo } from "./answer.js";
 import { allowedHosts, type Config, type Env } from "./config.js";
 import { headersFor } from "./credentials.js";
-import { loginHooks, type Log } from "./login.js";
+import { loginHooks, type Grant, type Log } from "./login.js";
 import { peers } from "./limit.js";
 import { OAuth } from "./oauth.js";
 import { Forwarder } from "./proxy.js";
@@ -51,6 +51,7 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
   const login = new Login(s, oauth, hooks, log, config.proxyHops);
   const forwarder = s.upstream ? new Forwarder(new URL(s.upstream), s.instructions, log) : null;
   const hosts = s.openapi ? allowedHosts(env) : [];
+  const renews = !!s.login.oidc?.credential?.renew;
   const challenged = () => json(401, { error: "invalid_token", error_description: "sign in" }, { "www-authenticate": oauth.challenge() });
 
   const health = async () => {
@@ -80,10 +81,14 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
       if (!(upload ? ["POST"] : ["GET", "POST", "DELETE"]).includes(req.method)) return methodNotAllowed();
       const grant = await oauth.grantOf(req.headers.get("authorization"));
       if (!grant) return challenged();
-      if (tools) return upload ? tools.upload(req, grant) : tools.mcp(withoutCredentials(req), grant, await oauth.signedIn(req.headers.get("authorization")));
+      const who = await oauth.signedIn(req.headers.get("authorization"));
+      // login.oidc.credential.renew: the app refused the credential, so it is made again, once per call
+      const again = renews && who ? (refused: Grant) => oauth.reissue(who.person, refused) : undefined;
+      if (tools) return upload ? tools.upload(req, grant, again) : tools.mcp(withoutCredentials(req), grant, who, again);
       const body = await readUpTo(req.body, MAX_MCP);
       if (!body) return json(413, { error: "too large" }, { connection: "close" });
-      return forwarder!.forward(req, body, headersFor(s, grant));
+      const fresh = again && (async () => ((g) => g && headersFor(s, g))(await again(grant)));
+      return forwarder!.forward(req, body, headersFor(s, grant), fresh);
     }
     return (await oauth.route(req)) ?? (await login.route(req)) ?? json(404, { error: "not found" });
   };

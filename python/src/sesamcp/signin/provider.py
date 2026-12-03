@@ -229,6 +229,19 @@ class LoginOAuthProvider(OAuthProvider):
             grant = data["grant"]
             if not _due(grant):
                 return grant  # another call renewed it meanwhile
+            if self.remint:  # login.oidc.credential.renew: made again before it ends
+                try:
+                    new = await self.remint(grant)
+                except LoginRejected as e:
+                    log.warning("the credential could not be made again: %s", e)
+                    new = None
+                except Exception:
+                    log.exception("making the credential again failed")
+                    new = None
+                if new is None:
+                    return grant  # used as it is: the app decides, and a refusal makes it again
+                await self._regrant(token, data, new)
+                return new
             new = None
             if self.renew and isinstance(self.oidc_client, AppClient) and grant.get(REFRESH):
                 try:
