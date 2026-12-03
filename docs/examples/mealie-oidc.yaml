@@ -8,8 +8,9 @@
 # The shared secret lets whoever holds it act as ANY Mealie user. It stays with Sesamcp and Mealie: in the vault or the
 # environment, never in this file, and Mealie's port must not be reachable from where Sesamcp is published.
 #
-# In Mealie: the reverse-proxy login switched on, with the same secret as MEALIE_REVERSE_PROXY_SECRET. Authentik's
-# preferred_username has to be the person's Mealie user name (or set user_claim to the claim that is).
+# In Mealie: the reverse-proxy login switched on, with the same secret as MEALIE_REVERSE_PROXY_SECRET, and its signup
+# off, so only people Mealie already knows get in. Mealie finds the user by user name or by email; the email is what
+# links an Authentik account to the Mealie user its own OIDC login made, so it is the claim sent.
 # In Authentik: an OAuth2/OpenID provider (confidential client, redirect URI <MCP_BASE_URL>/login/callback, grant type
 # authorization_code, scope mappings openid, profile and email).
 service_name: Mealie
@@ -25,6 +26,7 @@ login:
     client_secret: ${OIDC_CLIENT_SECRET}
     name: Authentik
     allowed_groups: [mealie-users]
+    user_claim: email     # {user} is the person's email
     credential:
       request:
         method: GET
