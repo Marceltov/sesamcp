@@ -17,6 +17,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { apiKey } from "@better-auth/api-key";
 import { defineRequestState, getCurrentAdapter } from "@better-auth/core/context";
+import type { DBFieldAttribute } from "@better-auth/core/db";
 import { passkey } from "@better-auth/passkey";
 import BetterSqlite3 from "better-sqlite3";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
@@ -48,7 +49,40 @@ export type SignInSettings = {
   log: (line: string) => void;
 };
 
-export type OpenAuthOptions = {
+/**
+ * A field the app adds to the user (Better Auth's `user.additionalFields`), such as a person's chosen time zone. Every such field is
+ * optional: accounts made before it existed have none, and no way of signing in asks for it. `input` says whether the person may set it
+ * themselves through Better Auth's update-user endpoint (`/api/auth/update-user`); it defaults to `false`, where only the app's server
+ * side (`auth.$context`'s adapter) writes it.
+ */
+export type UserField = Omit<DBFieldAttribute, "required" | "input"> & { input?: boolean };
+
+/** The app's fields on the user, by name. */
+export type UserFields = Record<string, UserField>;
+
+/** No fields of the app's own: the user is Better Auth's alone. */
+export type NoUserFields = Record<never, UserField>;
+
+/** The fields as Better Auth gets them: optional, and settable by the person only where the app said `input: true`. */
+export type BetterAuthUserFields<F extends UserFields> = {
+  [K in keyof F]: Omit<F[K], "input"> & { type: F[K]["type"]; required: false; input: F[K] extends { input: true } ? true : false };
+};
+
+/** The user's own fields in Better Auth's schema and those of Sesamcp's plugins: an app's field may not take one of these names. */
+const TAKEN_USER_FIELDS = new Set(["id", "name", "email", "emailVerified", "image", "createdAt", "updatedAt"]);
+
+function betterAuthUserFields<F extends UserFields>(fields: F | undefined): BetterAuthUserFields<F> {
+  const out: Record<string, DBFieldAttribute> = {};
+  for (const [name, field] of Object.entries(fields ?? {})) {
+    if (TAKEN_USER_FIELDS.has(name)) throw new Error(`userFields: "${name}" is one of Better Auth's own user fields`);
+    if (!/^[A-Za-z][A-Za-z0-9]*$/.test(name)) throw new Error(`userFields: "${name}" must be a camelCase name of letters and digits`);
+    if ("required" in field) throw new Error(`userFields.${name}: every user field is optional, so "required" is not taken`);
+    out[name] = { ...field, required: false, input: field.input === true };
+  }
+  return out as BetterAuthUserFields<F>;
+}
+
+export type OpenAuthOptions<F extends UserFields = NoUserFields> = {
   /** API tokens start with this (`app_`, `nbx_`), so a bearer is told apart from an OAuth access token at a glance, and by a scanner. */
   apiTokenPrefix: string;
   /** The sign-in mail in each language the app speaks; the first is the fallback. */
@@ -61,6 +95,12 @@ export type OpenAuthOptions = {
    * use, so the mail speaks the language the page did.
    */
   languageOf?: (headers: Headers) => string;
+  /**
+   * Fields the app adds to the user, such as `{ timeZone: { type: "string", input: true } }`: a column of the user table in auth.sqlite,
+   * added at start to an existing one, and part of the user that sessions and `auth.api` return. Optional, and not settable by the person
+   * unless `input: true` (see UserField).
+   */
+  userFields?: F;
 };
 
 export { ACCESS_TOKEN_SECONDS };
@@ -142,7 +182,7 @@ async function adapterIn(ctx: unknown): Promise<Lookup | null> {
   return plain ? ((await getCurrentAdapter(plain as Parameters<typeof getCurrentAdapter>[0])) as unknown as Lookup) : null;
 }
 
-function options(s: SignInSettings, o: OpenAuthOptions, database: BetterSqlite3.Database, self: () => Auth) {
+function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>, database: BetterSqlite3.Database, self: () => Auth<F>) {
   const mail = s.mailer ?? (s.smtp ? smtpMailer(s.smtp, { texts: o.texts }) : null);
   const languages = Object.keys(o.texts);
   if (languages.length === 0) throw new Error("openAuth needs the sign-in mail texts of at least one language");
@@ -187,6 +227,7 @@ function options(s: SignInSettings, o: OpenAuthOptions, database: BetterSqlite3.
     database: database as BetterAuthOptions["database"],
     // Nothing turns telemetry on: no `telemetry` option and no BETTER_AUTH_TELEMETRY.
     emailAndPassword: { enabled: false },
+    user: { additionalFields: betterAuthUserFields(o.userFields) },
     disabledPaths: DISABLED_PATHS,
     // Apple posts its answer to the callback from its own origin.
     trustedOrigins: apple ? ["https://appleid.apple.com"] : [],
@@ -361,7 +402,12 @@ function options(s: SignInSettings, o: OpenAuthOptions, database: BetterSqlite3.
   };
 }
 
-export type Auth = ReturnType<typeof betterAuth<ReturnType<typeof options>>>;
+/**
+ * Better Auth as openAuth starts it; `F` are the app's user fields (OpenAuthOptions.userFields), on the user it returns. Plain `Auth` is
+ * any of them, whatever its fields: what a function that serves every app's instance takes (personOf, sesamcp/tokens, …).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- any fields: an Auth with fields is not assignable to one with others
+export type Auth<F extends UserFields = any> = ReturnType<typeof betterAuth<ReturnType<typeof options<F>>>>;
 
 /**
  * Ends everything an address no longer on the list still holds: its sessions, and its MCP clients' and scripts' OAuth tokens (an access
@@ -381,7 +427,7 @@ function sweepRemoved(s: SignInSettings, database: BetterSqlite3.Database): void
   if (ended > 0) s.log(`sign-in: ended ${ended} sessions and grants of ${gone.length} accounts no longer on ${s.prefix}_ALLOWED_EMAILS`);
 }
 
-const opened = new WeakMap<Auth, { apiTokenPrefix: string; settings: SignInSettings }>();
+const opened = new WeakMap<object, { apiTokenPrefix: string; settings: SignInSettings }>();
 
 function openedBy(auth: Auth) {
   const found = opened.get(auth);
@@ -395,8 +441,11 @@ export const apiTokenPrefixOf = (auth: Auth): string => openedBy(auth).apiTokenP
 /** The settings this instance was opened with, for what serves it from an Auth alone (sesamcp/next, sesamcp/testing). */
 export const signInSettingsOf = (auth: Auth): SignInSettings => openedBy(auth).settings;
 
-/** Opens auth.sqlite, creates or extends Better Auth's own tables as its version and plugins need, and starts it. */
-export async function openAuth(s: SignInSettings, o: OpenAuthOptions): Promise<Auth> {
+/**
+ * Opens auth.sqlite, creates or extends Better Auth's own tables as its version, its plugins and the app's user fields need (a missing
+ * column is added, nothing is dropped or rewritten), and starts it.
+ */
+export async function openAuth<const F extends UserFields = NoUserFields>(s: SignInSettings, o: OpenAuthOptions<F>): Promise<Auth<F>> {
   // Every JWT starts with "ey" (base64 of `{"`): a key with that prefix, or with none, could not be told from an access token at a glance.
   if (!o.apiTokenPrefix || o.apiTokenPrefix.startsWith("ey")) throw new Error(`apiTokenPrefix "${o.apiTokenPrefix}" must be non-empty and not start with "ey"`);
   if (s.file !== ":memory:") mkdirSync(dirname(s.file), { recursive: true });
@@ -404,7 +453,7 @@ export async function openAuth(s: SignInSettings, o: OpenAuthOptions): Promise<A
   try {
     database.pragma("journal_mode = wal");
     // Migrated before Better Auth starts, which would otherwise report the tables it is about to get as missing.
-    const started: { auth?: Auth } = {};
+    const started: { auth?: Auth<F> } = {};
     const opts = options(s, o, database, () => started.auth!);
     const { runMigrations } = await getMigrations(opts);
     await runMigrations();

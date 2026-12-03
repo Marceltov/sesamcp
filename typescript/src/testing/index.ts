@@ -14,14 +14,15 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import { makeSignature } from "better-auth/crypto";
 import { mcpAs, PROTOCOL, type McpContext } from "../mcp/route.js";
 import type { Who } from "../mcp/tools.js";
-import { openAuth, safeNext, type Auth, type SignInSettings } from "../signin/accounts.js";
+import { openAuth, safeNext, type Auth, type NoUserFields, type SignInSettings, type UserFields } from "../signin/accounts.js";
 import type { MailTexts, SignInMail } from "../signin/mail.js";
 
 export { mcpAs } from "../mcp/route.js";
 export { checkPeers } from "./peers.js";
 
-export type FreshAuth = {
-  auth: Auth;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- as Auth: any fields
+export type FreshAuth<F extends UserFields = any> = {
+  auth: Auth<F>;
   signIn: SignInSettings;
   /** The last sign-in mail to each address. */
   mail: Map<string, SignInMail>;
@@ -29,7 +30,7 @@ export type FreshAuth = {
   logs: string[];
 };
 
-export type FreshAuthOptions = {
+export type FreshAuthOptions<F extends UserFields = NoUserFields> = {
   /** Who may sign in (addresses and @domain entries); default `@example.com`. */
   allowed?: string[];
   /** PUBLIC_URL; default `http://localhost:3000`. Nothing listens there: an app's test that needs HTTP serves Better Auth itself. */
@@ -38,6 +39,8 @@ export type FreshAuthOptions = {
   apiTokenPrefix?: string;
   /** The sign-in mail; default an English one. */
   texts?: Record<string, MailTexts>;
+  /** The app's fields on the user, as it passes them to openAuth (OpenAuthOptions.userFields). */
+  userFields?: F;
 };
 
 const TEXTS: Record<string, MailTexts> = {
@@ -48,7 +51,7 @@ const TEXTS: Record<string, MailTexts> = {
  * Better Auth as openAuth opens it, with auth.sqlite in a new directory under DATA_DIR (the test's temporary one; the system's temporary
  * directory when unset), sign-in mail caught in `mail` and the log in `logs`.
  */
-export async function freshAuth(prefix: string, o: FreshAuthOptions = {}): Promise<FreshAuth> {
+export async function freshAuth<const F extends UserFields = NoUserFields>(prefix: string, o: FreshAuthOptions<F> = {}): Promise<FreshAuth<F>> {
   const baseUrl = (o.baseUrl ?? "http://localhost:3000").replace(/\/$/, "");
   const dir = mkdtempSync(join(process.env.DATA_DIR || tmpdir(), "auth-"));
   const mail = new Map<string, SignInMail>();
@@ -68,7 +71,7 @@ export async function freshAuth(prefix: string, o: FreshAuthOptions = {}): Promi
     passkey: { rpName: "Test App" },
     log: (line) => void logs.push(line),
   };
-  const auth = await openAuth(signIn, { apiTokenPrefix: o.apiTokenPrefix ?? "test_", texts: o.texts ?? TEXTS });
+  const auth = await openAuth<F>(signIn, { apiTokenPrefix: o.apiTokenPrefix ?? "test_", texts: o.texts ?? TEXTS, userFields: o.userFields });
   return { auth, signIn, mail, logs };
 }
 

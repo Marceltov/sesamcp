@@ -33,6 +33,13 @@ test("signedInCookie signs a person on the list in, the same person each time", 
   expect(again?.id).toBe(ada?.id);
 });
 
+test("freshAuth takes the app's user fields, as openAuth does", async () => {
+  const { auth } = await freshAuth("TEST", { allowed: ["ada@example.com"], userFields: { timeZone: { type: "string", input: true } } });
+  const headers = new Headers({ cookie: await signedInCookie(auth, "ada@example.com") });
+  await auth.api.updateUser({ headers, body: { timeZone: "Europe/Berlin" } });
+  expect((await auth.api.getSession({ headers }))?.user.timeZone).toBe("Europe/Berlin");
+});
+
 test("signedInCookie refuses an address not on the list, as any sign-in does", async () => {
   const { auth } = await freshAuth("TEST", { allowed: ["ada@example.com"] });
   await expect(signedInCookie(auth, "eve@example.com")).rejects.toThrow(SignInRefused);
