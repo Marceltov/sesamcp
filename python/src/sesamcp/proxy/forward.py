@@ -11,7 +11,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 import httpx
 
@@ -76,14 +76,17 @@ class Forwarder:
     access token's claims (mcp-login-oauth); `headers_for(grant)` says what to add upstream."""
 
     def __init__(self, upstream: httpx.AsyncClient, path: str,
-                 headers_for: Callable[[dict], list[tuple[bytes, bytes]]], instructions: str | None = None):
+                 headers_for: Callable[[dict], list[tuple[bytes, bytes]]], instructions: str | None = None,
+                 reissue: Callable[[str, dict], Awaitable[dict | None]] | None = None):
         self.upstream = upstream
         self.path = path
         self.headers_for = headers_for
         self.instructions = instructions
+        self.reissue = reissue  # (access token, refused grant) -> the grant with its credential made again
 
     async def __call__(self, scope, receive, send):
-        added = self.headers_for(scope["user"].access_token.claims["grant"])
+        access = scope["user"].access_token
+        grant = access.claims["grant"]
         try:
             body = await _read_body(receive)
         except ConnectionAbortedError:
@@ -91,13 +94,12 @@ class Forwarder:
         except _TooLarge:
             await _json(send, 413, {"error": "too large"})
             return
-        drop = REQUEST_DROP | _connection_listed(scope["headers"]) | {k.decode("latin-1") for k, _ in added}
-        headers = [(k, v) for k, v in scope["headers"] if k.decode("latin-1").lower() not in drop] + added
-        query = scope.get("query_string", b"").decode("latin-1")
-        request = self.upstream.build_request(scope["method"], self.path + (f"?{query}" if query else ""),
-                                              headers=headers, content=body)
         try:
-            response = await self.upstream.send(request, stream=True)
+            response = await self._send(scope, body, grant)
+            # The app refused the credential: made again where the config allows it, and the request sent once more.
+            if response.status_code == 401 and self.reissue and (new := await self.reissue(access.token, grant)):
+                await response.aclose()
+                response = await self._send(scope, body, new)
         except httpx.HTTPError as e:
             log.warning("the upstream is unreachable: %s", type(e).__name__)
             await _json(send, 502, {"error": "upstream unreachable"})
@@ -109,6 +111,15 @@ class Forwarder:
                 await self._stream(response, receive, send)
         finally:
             await response.aclose()
+
+    async def _send(self, scope, body: bytes, grant: dict) -> httpx.Response:
+        added = self.headers_for(grant)
+        drop = REQUEST_DROP | _connection_listed(scope["headers"]) | {k.decode("latin-1") for k, _ in added}
+        headers = [(k, v) for k, v in scope["headers"] if k.decode("latin-1").lower() not in drop] + added
+        query = scope.get("query_string", b"").decode("latin-1")
+        request = self.upstream.build_request(scope["method"], self.path + (f"?{query}" if query else ""),
+                                              headers=headers, content=body)
+        return await self.upstream.send(request, stream=True)
 
     async def _rewritten(self, response: httpx.Response, send) -> None:
         await response.aread()  # decoded, so content-encoding goes and content-length is ours

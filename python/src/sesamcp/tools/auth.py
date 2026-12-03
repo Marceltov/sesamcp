@@ -4,7 +4,7 @@ OAuth: the grant from the access token (`claims["grant"]`). Token mode: the raw 
 client sent, captured by TokenCaptureMiddleware, as the grant {static_variable: token}.
 """
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 
 import httpx2
@@ -40,6 +40,36 @@ class GrantAuth(httpx2.Auth):
         for name, value in self.headers_for(self.grant()).items():
             request.headers[name] = value
         yield request
+
+
+class Reissuing(httpx2.AsyncBaseTransport):
+    """Under the client: a call the app refuses (401) for a login whose credential Sesamcp can make again
+    (login.oidc.credential.renew) is sent once more with the new one. Below the response hooks, so they see only
+    the answer that counts: a second 401 still says to sign in again."""
+
+    def __init__(self, inner: httpx2.AsyncBaseTransport, headers_for: Callable[[dict], dict[str, str]],
+                 reissue: Callable[[str, dict], Awaitable[dict | None]]):
+        self.inner = inner
+        self.headers_for = headers_for
+        self.reissue = reissue  # (access token, refused grant) -> the grant with its credential made again
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        access = get_access_token()
+        grant = access.claims.get("grant") if access is not None else None
+        if not isinstance(grant, dict):
+            return await self.inner.handle_async_request(request)
+        await request.aread()  # a body that can be sent twice
+        response = await self.inner.handle_async_request(request)
+        if response.status_code != 401 or (new := await self.reissue(access.token, grant)) is None:
+            return response
+        await response.aclose()
+        for name in self.headers_for(grant):
+            request.headers.pop(name, None)
+        request.headers.update(self.headers_for(new))
+        return await self.inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
 
 
 class TokenCaptureMiddleware:

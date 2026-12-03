@@ -89,6 +89,11 @@ class Backend:
         self.tamper: dict = {}  # changes to the next ID tokens' claims
         self.app_answer: dict = {}  # changes to the app's next token answers; a value None drops the key
         self.app_refreshes: dict[str, str] = {}  # the app's live refresh tokens -> the key a refresh gives
+        self.minted: set[str] = set()  # keys the reverse-proxy login made that the app still takes; clear it and they ended
+        self.minting = True  # whether the reverse-proxy login makes keys
+        self.taking = True  # whether the app takes the keys it made
+        self.made = 0  # keys it made, ever
+        self.lasting: int | None = None  # the `expires_in` of the keys it makes (Mealie's: 172800)
         self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         backend = self
 
@@ -148,9 +153,17 @@ class Backend:
             return h.send(200, {"data": {"session": "s-" + sent["email"]}})
         if p == "/api/keys" and r["headers"].get("authorization", "").startswith("Bearer s-"):
             return h.send(200, {"result": [{"id": 7, "key": "key-minted"}]})
+        if p == "/api/auth/reverse-proxy":  # Mealie's: a key for whoever the shared secret vouches for
+            if r["headers"].get("x-proxy-secret") != "rp-secret" or not self.minting:
+                return h.send(401, {"detail": "no"})
+            self.made += 1
+            key = f"rp-{r['headers'].get('x-forwarded-user')}-{self.made}"
+            self.minted.add(key)
+            lasting = {} if self.lasting is None else {"expires_in": self.lasting}
+            return h.send(200, {"access_token": key, "token_type": "bearer", **lasting})
         if p == "/api/app-token":
             return h.send(200, {"token": "key-ada"}) if r["headers"].get("authorization") == "Bearer at-ada" else h.send(403, {})
-        if r["headers"].get("x-api-key") not in KEYS:
+        if r["headers"].get("x-api-key") not in KEYS | (self.minted if self.taking else set()):
             return h.send(401, {"code": "BAD_KEY", "message": "bad key"})
         if p == "/api/files/image":
             return h.send(200, PNG, "image/png")
@@ -180,7 +193,7 @@ class Backend:
 
     def mcp(self, h, r):
         sent = json.loads(r["raw"] or b"{}")
-        if r["headers"].get("x-api-key", "key-ada") not in KEYS:
+        if r["headers"].get("x-api-key", "key-ada") not in KEYS | (self.minted if self.taking else set()):
             return h.send(401, {"error": "bad key"})
         if sent.get("method") == "initialize":
             result = {"protocolVersion": "2025-06-18", "instructions": "The app's own.", "capabilities": {}, "serverInfo": {"name": "u", "version": "1"}}

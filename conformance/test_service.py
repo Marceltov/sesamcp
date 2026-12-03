@@ -73,6 +73,9 @@ def fresh(backend):
     backend.person = {"sub": "sub-ada", "preferred_username": "ada", "groups": ["pets"]}
     backend.tamper = {}
     backend.app_answer = {}
+    backend.minted.clear()
+    backend.minting = backend.taking = True
+    backend.lasting = None
 
 
 @pytest.fixture(scope="module")
@@ -522,6 +525,96 @@ def test_the_provider_buys_the_credential(target, backend, tmp_path):
         assert json.loads(backend.to("/api/app-token")[0]["raw"]) == {"for": "ada"}
         s.rpc("tools/list", token=t.access)
         assert backend.to("/mcp")[-1]["headers"]["x-api-key"] == "key-ada"
+
+
+# A credential made with {user} alone (Mealie's reverse-proxy login), made again when the app refuses it.
+RENEWED = {"token": "access_token", "variable": "api_key", "renew": True, "request": {
+    "method": "GET", "url": "{url}/api/auth/reverse-proxy", "headers": {"X-Forwarded-User": "{user}", "X-Proxy-Secret": "rp-secret"}}}
+
+
+def renewed(url: str) -> dict:
+    return {"oidc": oidc(url, credential={**RENEWED, "request": {**RENEWED["request"], "url": f"{url}/api/auth/reverse-proxy"}})}
+
+
+@pytest.fixture(scope="module")
+def renewing(target, backend, tmp_path_factory):
+    c = proxy(backend.url, fields=[], login=renewed(backend.url), revoke=None, static_tokens=None)
+    with running(target, c, backend, tmp_path_factory.mktemp("renewing")) as s:
+        yield s
+
+
+def test_a_credential_that_needs_no_access_token_is_made_again_when_the_app_refuses_it(renewing, backend):
+    t = renewing.connect("oidc")
+    made = backend.to("/api/auth/reverse-proxy")
+    assert len(made) == 1 and made[0]["headers"]["x-forwarded-user"] == "ada" and "authorization" not in made[0]["headers"]
+    assert rpc(renewing, t.access, "tools/list").status_code == 200
+    first = backend.to("/mcp")[-1]["headers"]["x-api-key"]
+    backend.minted.clear()  # the key ended at the app
+    with ThreadPoolExecutor(3) as pool:
+        answers = list(pool.map(lambda _: rpc(renewing, t.access, "tools/list").status_code, range(3)))
+    assert answers == [200] * 3
+    assert len(backend.to("/api/auth/reverse-proxy")) == 2  # made again once, for all three
+    again = backend.to("/mcp")[-1]["headers"]["x-api-key"]
+    assert again != first and again in backend.minted
+    refreshed = renewing.refresh(t).json()  # the new key is the connection's, past its next token
+    assert rpc(renewing, refreshed["access_token"], "tools/list").status_code == 200
+    assert backend.to("/mcp")[-1]["headers"]["x-api-key"] == again and len(backend.to("/api/auth/reverse-proxy")) == 2
+    assert again not in renewing.log.read_text()
+
+
+def test_a_credential_made_again_is_tried_once(renewing, backend):
+    t = renewing.connect("oidc")
+    backend.requests.clear()
+    backend.minted.clear()
+    backend.taking = False  # the app takes none of the new keys either
+    assert rpc(renewing, t.access, "tools/list").status_code == 401  # as without renew: sign in again
+    assert len(backend.to("/api/auth/reverse-proxy")) == 1 and len(backend.to("/mcp")) == 2
+
+
+def test_a_credential_that_cannot_be_made_again_fails_as_before(renewing, backend):
+    t = renewing.connect("oidc")
+    backend.requests.clear()
+    backend.minted.clear()
+    backend.minting = False
+    assert rpc(renewing, t.access, "tools/list").status_code == 401
+    assert len(backend.to("/api/auth/reverse-proxy")) == 1 and len(backend.to("/mcp")) == 1
+    backend.minting = True
+    assert rpc(renewing, t.access, "tools/list").status_code == 200  # the next call tries again
+
+
+def test_a_credential_that_ends_is_made_again_before_it_ends(renewing, backend):
+    backend.lasting = 1  # inside the margin: made again at the first call
+    t = renewing.connect("oidc")
+    backend.lasting = 3600
+    with ThreadPoolExecutor(3) as pool:
+        answers = list(pool.map(lambda _: rpc(renewing, t.access, "tools/list").status_code, range(3)))
+    assert answers == [200] * 3
+    assert len(backend.to("/api/auth/reverse-proxy")) == 2 and len(backend.to("/mcp")) == 3  # before the call: the app refused none
+    assert backend.to("/mcp")[-1]["headers"]["x-api-key"] == f"rp-ada-{backend.made}"
+    assert rpc(renewing, t.access, "tools/list").status_code == 200 and len(backend.to("/api/auth/reverse-proxy")) == 2
+
+
+def test_a_credential_that_cannot_be_made_before_it_ends_is_used_as_it_is(renewing, backend):
+    backend.lasting = 1
+    t = renewing.connect("oidc")
+    backend.minting = False
+    assert rpc(renewing, t.access, "tools/list").status_code == 200  # the app still takes it
+    assert backend.to("/mcp")[-1]["headers"]["x-api-key"] == f"rp-ada-{backend.made}"
+
+
+def test_tools_from_a_spec_get_the_credential_made_again(target, backend, tmp_path):
+    c = config(backend.url, fields=[], login=renewed(backend.url), revoke=None, static_tokens=None)
+    with running(target, c, backend, tmp_path) as s:
+        t = s.connect("oidc")
+        assert s.call(t.access, "listPets")["structuredContent"]
+        backend.minted.clear()
+        assert s.call(t.access, "listPets")["structuredContent"]
+        assert len(backend.to("/api/auth/reverse-proxy")) == 2
+        assert backend.to("/api/pets")[-1]["headers"]["x-api-key"] in backend.minted
+        backend.minted.clear()
+        backend.minting = False
+        r = s.call(t.access, "listPets")
+        assert r["isError"] and "sign in again" in r["content"][0]["text"]
 
 
 def test_a_key_is_linked_once(target, backend, tmp_path):
@@ -1211,6 +1304,9 @@ BAD = {
     "plain password": (lambda c: {**c, "login": {"users": "a:pw"}, "revoke": None, "upstream_headers": {}, "static_tokens": None}, "not argon2id"),
     "no users": (lambda c: {**c, "login": {"users": ""}, "revoke": None, "upstream_headers": {}, "static_tokens": None}, "holds no users"),
     "everyone": (changed(login__oidc={"issuer": "https://a/", "client_id": "x"}), "allowed_groups or allowed_users"),
+    "renew with the access token": (lambda c: {**c, "login": {"oidc": {**GOOD_LOGIN["oidc"], "credential": {
+        "token": "t", "variable": "api_key", "renew": True, "request": {"url": "https://a/t", "headers": {"Authorization": "Bearer {access_token}"}}}}},
+        "fields": [], "revoke": None, "static_tokens": None}, "login.oidc.credential.renew: the request uses {access_token}"),
     "fields with a provider alone": (lambda c: {**c, "login": GOOD_LOGIN, "revoke": None, "static_tokens": None, "upstream_headers": {}},
                                      "fields can't be used with login.oidc alone"),
     "link without a form": (lambda c: {**c, "login": {"oidc": {**GOOD_LOGIN["oidc"], "link": True}}, "fields": [], "revoke": None,

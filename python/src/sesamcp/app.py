@@ -33,6 +33,7 @@ from sesamcp.login import build_provider
 from sesamcp.proxy.forward import Forwarder
 from sesamcp.server import allowed_hosts, build_error_server, build_http_app, build_server
 from sesamcp.signin import BearerPrefixMiddleware, OriginMiddleware
+from sesamcp.tools.auth import Reissuing
 from sesamcp.tools.overlay import OverlayError, apply_overlay
 from sesamcp.tools.select import is_operation, resolve_toolsets, without_headers
 from sesamcp.tools.urls import yaml_where
@@ -56,7 +57,7 @@ def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"),
     provider = build_provider(config, client, store_dir, **provider_overrides)
     metadata_url = build_resource_metadata_url(AnyHttpUrl(config.base_url + MCP_PATH))
     forwarder = Forwarder(client, parts.path or "/", lambda grant: headers_for(service, grant),
-                          service.instructions)
+                          service.instructions, reissue=provider.reissue if provider.remint else None)
     gate = RequireAuthMiddleware(forwarder, provider.required_scopes or [], metadata_url)
 
     async def health(_: Request) -> JSONResponse:
@@ -180,6 +181,9 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
     def headers(grant: dict) -> dict[str, str]:
         return {k.decode("latin-1"): v.decode("latin-1") for k, v in headers_for(service, grant)}
 
+    transport = api_transport
+    if provider.remint:  # login.oidc.credential.renew
+        transport = Reissuing(api_transport or httpx2.AsyncHTTPTransport(), headers, provider.reissue)
     try:
         mcp = build_server(name=name, service_name=service.service_name, spec=spec, headers_for=headers,
                            toolsets=toolsets, auth=provider, static_variable=service.static_tokens,
@@ -192,7 +196,7 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
                            instructions=service.instructions, permission_hint=service.permission_hint,
                            icons=[Icon(src=str(i.src), mime_type=i.mime_type, sizes=i.sizes) for i in service.icons] or None,
                            favicon=str(service.favicon) if service.favicon else None,
-                           client=httpx2.AsyncClient(base_url=openapi.api_url, transport=api_transport, timeout=60,
+                           client=httpx2.AsyncClient(base_url=openapi.api_url, transport=transport, timeout=60,
                                                      headers=static_headers))
     except Exception as e:  # noqa: BLE001 — the spec may hold what no tool can be made of
         return failed(e)

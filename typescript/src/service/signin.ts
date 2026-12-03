@@ -2,7 +2,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Service } from "./config.js";
-import { LoginRejected, type Grant, type Hooks, type Log } from "./login.js";
+import { LoginRejected, usesAccessToken, type Grant, type Hooks, type Log } from "./login.js";
 import type { OAuth, Stored } from "./oauth.js";
 import { address, HOPS_HINT, Limit, PER_ACCOUNT, PER_ADDRESS, tooFewHops } from "./limit.js";
 import { CODE_TTL, codeHash, EmailLogin, mailAddress, newCode, PER_INBOX, PER_SENDER, typedCode } from "./email.js";
@@ -321,7 +321,6 @@ export class Login {
   }
 
   private async callback(req: Request, q: URLSearchParams): Promise<Response> {
-    const { oidc } = this.service.login;
     const name = this.away!;
     const state = q.get("state") ?? "";
     const waiting = state ? this.oauth.store.get<Round>("oidc", state) : null;
@@ -337,7 +336,7 @@ export class Login {
     try {
       const found = await this.oidc!.claims(q.get("code") ?? "", round.verifier, round.nonce, this.callbackUrl());
       claims = found.claims;
-      if (oidc?.credential) claims = { ...claims, access_token: found.access };
+      if (usesAccessToken(this.service)) claims = { ...claims, access_token: found.access };
     } catch (e) {
       if (!(e instanceof OidcError)) throw e;
       this.log(`sign-in at the provider failed: ${e.message}`);

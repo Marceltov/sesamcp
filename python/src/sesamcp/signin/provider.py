@@ -71,6 +71,7 @@ CheckLogin = Callable[..., Awaitable[dict]]  # (form) or (form, client: LoginCli
 CheckIdentity = Callable[..., Awaitable[dict | None]]  # (claims) or (claims, client) -> grant (None: link, see link=)
 OnRevoke = Callable[[dict], Awaitable[None]]
 Renew = Callable[[dict, dict], Awaitable[dict]]  # (grant, the app's refresh answer) -> the grant with the new credential
+Remint = Callable[[dict], Awaitable[dict | None]]  # grant -> the grant with its credential made again, None: it can't be
 VerifyStatic = Callable[[str], Awaitable[dict | None]]
 
 
@@ -87,7 +88,7 @@ class LoginOAuthProvider(OAuthProvider):
                  theme: PageTheme | None = None, check_identity: CheckIdentity | None = None,
                  form_group: str = "Use an API key or password instead", link: bool = False,
                  access: Access | None = None, proxy_hops: int = 1,
-                 email: EmailLogin | None = None, renew: Renew | None = None):
+                 email: EmailLogin | None = None, renew: Renew | None = None, remint: Remint | None = None):
         super().__init__(base_url=base_url,
                          client_registration_options=ClientRegistrationOptions(enabled=True),
                          revocation_options=RevocationOptions(enabled=True))
@@ -110,6 +111,7 @@ class LoginOAuthProvider(OAuthProvider):
         # The app's own sign-in (login.app) takes the same round trip as a provider's; only the client differs.
         self.oidc_client = AppClient(oidc) if isinstance(oidc, AppLogin) else OidcClient(oidc) if oidc else None
         self.renew = renew
+        self.remint = remint
         self._renewing = asyncio.Lock()  # the app may rotate its refresh token: one renewal at a time
         self.check_login = check_login
         # Without fields the provider is the only way in, and check_login checks its claims (as before).
@@ -227,6 +229,19 @@ class LoginOAuthProvider(OAuthProvider):
             grant = data["grant"]
             if not _due(grant):
                 return grant  # another call renewed it meanwhile
+            if self.remint:  # login.oidc.credential.renew: made again before it ends
+                try:
+                    new = await self.remint(grant)
+                except LoginRejected as e:
+                    log.warning("the credential could not be made again: %s", e)
+                    new = None
+                except Exception:
+                    log.exception("making the credential again failed")
+                    new = None
+                if new is None:
+                    return grant  # used as it is: the app decides, and a refusal makes it again
+                await self._regrant(token, data, new)
+                return new
             new = None
             if self.renew and isinstance(self.oidc_client, AppClient) and grant.get(REFRESH):
                 try:
@@ -244,13 +259,41 @@ class LoginOAuthProvider(OAuthProvider):
             if new is None:
                 await self._drop(token, data["refresh"])
                 return None
-            now = int(time.time())
-            await self.store.put(token, {**data, "grant": new}, collection="access", ttl=max(1, data["expires_at"] - now))
-            pair = await self.store.get(data["refresh"], collection="refresh")
-            if pair:
-                await self.store.put(data["refresh"], {**pair, "grant": new}, collection="refresh",
-                                     ttl=max(1, pair["expires_at"] - now))
+            await self._regrant(token, data, new)
             return new
+
+    async def reissue(self, token: str, refused: dict) -> dict | None:
+        """The grant of an access token with its credential made again, after the app refused the one in `refused`
+        (login.oidc.credential.renew); None when it can't be, and then nothing changes: the call fails as it did, and
+        the person signs in again. Two calls refused at once make it once."""
+        if not self.remint:
+            return None
+        async with self._renewing:
+            data = await self.store.get(token, collection="access")
+            if not data:
+                return None
+            if data["grant"] != refused:
+                return data["grant"]  # another call made it again meanwhile
+            try:
+                new = await self.remint(data["grant"])
+            except LoginRejected as e:
+                log.warning("the credential could not be made again: %s", e)
+                return None
+            except Exception:
+                log.exception("making the credential again failed")
+                return None
+            if new is not None:
+                await self._regrant(token, data, new)
+            return new
+
+    async def _regrant(self, token: str, data: dict, grant: dict) -> None:
+        """The pair of an access token keeps `grant` from now on: its refresh token gives it to the next pair."""
+        now = int(time.time())
+        await self.store.put(token, {**data, "grant": grant}, collection="access", ttl=max(1, data["expires_at"] - now))
+        pair = await self.store.get(data["refresh"], collection="refresh")
+        if pair:
+            await self.store.put(data["refresh"], {**pair, "grant": grant}, collection="refresh",
+                                 ttl=max(1, pair["expires_at"] - now))
 
     async def verify_token(self, token: str) -> AccessToken | None:
         if token.startswith(self.token_prefix):
