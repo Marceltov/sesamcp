@@ -261,4 +261,12 @@
   .ss-tl-head {
     flex-wrap: wrap;
   }
+  /* The icon and the title stay on one line; the links go below them. */
+  .ss-tl-title {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .ss-tl-links {
+    flex-basis: 100%;
+  }
 }
