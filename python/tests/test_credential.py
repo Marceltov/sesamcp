@@ -183,23 +183,23 @@ def test_the_mealie_example_renews_and_never_asks_for_the_access_token(tmp_path)
 async def test_the_credential_is_made_with_the_user_and_the_secret_and_marked_renewable():
     seen = []
     hooks = build_hooks(mealie(), httpx.AsyncClient(transport=reverse_proxy(seen)))
-    grant = await hooks.check_login({"preferred_username": "marcel", "groups": ["mealie-users"]})
-    assert grant["user"] == "marcel" and grant["token"] == "mealie-1" and grant[RENEWABLE] == "1"
+    grant = await hooks.check_login({"email": "marcel@example.org", "groups": ["mealie-users"]})
+    assert grant["user"] == "marcel@example.org" and grant["token"] == "mealie-1" and grant[RENEWABLE] == "1"
     assert int(grant[EXPIRES]) - time.time() == pytest.approx(172800, abs=5)
     sent = seen[0]
     assert sent.method == "GET" and str(sent.url) == "http://mealie:9000/api/auth/reverse-proxy"
-    assert sent.headers["x-forwarded-user"] == "marcel" and sent.headers["x-mealie-reverse-proxy-secret"] == "rp-secret"
+    assert sent.headers["x-forwarded-user"] == "marcel@example.org" and sent.headers["x-mealie-reverse-proxy-secret"] == "rp-secret"
     assert "authorization" not in sent.headers
 
 
 async def test_remint_makes_it_again_only_for_a_grant_the_provider_vouched_for():
     seen = []
     hooks = build_hooks(mealie(), httpx.AsyncClient(transport=reverse_proxy(seen)))
-    grant = await hooks.check_login({"preferred_username": "marcel", "groups": ["mealie-users"]})
+    grant = await hooks.check_login({"email": "marcel@example.org", "groups": ["mealie-users"]})
     again = await hooks.remint({**grant, EXPIRES: "1"})
-    assert again["token"] == "mealie-2" and again["user"] == "marcel" and int(again[EXPIRES]) > time.time()
-    assert seen[-1].headers["x-forwarded-user"] == "marcel"
-    assert await hooks.remint({"user": "marcel", "token": "typed"}) is None  # no mark: another way in made it
+    assert again["token"] == "mealie-2" and again["user"] == "marcel@example.org" and int(again[EXPIRES]) > time.time()
+    assert seen[-1].headers["x-forwarded-user"] == "marcel@example.org"
+    assert await hooks.remint({"user": "marcel@example.org", "token": "typed"}) is None  # no mark: another way in made it
     assert len(seen) == 2
 
 
@@ -230,7 +230,7 @@ async def signed_in(tmp_path, transport):
     provider = build_provider(Config(service=mealie(), base_url=BASE, oauth_secret="s"), httpx.AsyncClient(transport=transport),
                               tmp_path / "oauth")
     hooks = build_hooks(mealie(), httpx.AsyncClient(transport=transport))
-    grant = await hooks.check_login({"preferred_username": "marcel", "groups": ["mealie-users"]})
+    grant = await hooks.check_login({"email": "marcel@example.org", "groups": ["mealie-users"]})
     tokens = await provider._issue("client", [], grant, None)
     return provider, grant, tokens
 
