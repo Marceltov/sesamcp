@@ -24,7 +24,7 @@ What the person then gets at the app depends on the app:
 - **It trusts the provider's user** (OpenBB behind Authentik): `{user}` is passed on, for example as a header.
 - **It makes a credential from the provider's token** (OpenCloud's app tokens): `credential` sends one request with the access token right after the sign-in and keeps the answer. Nobody pastes anything.
 - **It makes a credential for a user name and a shared secret** (Mealie's reverse-proxy login): the same `credential`, without the access token, and with `renew` Sesamcp makes it again before it ends and whenever the app refuses it, so nobody has to reconnect. Whoever holds that secret can act as anyone in the app: it stays with Sesamcp.
-- **It knows nothing about the provider**: *link once*, below.
+- **It knows nothing about the provider**: then single sign-on can't give the app a credential, and the [form](#a-form) alone, with the person's own key, is the way ([V1](values.md#v1-every-call-carries-the-credential-of-the-person-who-signed-in), step 2); *link once*, below, only where a provider sign-in is required anyway.
 
 ## At the app itself
 
@@ -81,6 +81,8 @@ flowchart TD
 ```
 
 Start at the provider's button: after the first time, a sign-in at the provider is all it takes.
+
+**Where it fits:** [V1](values.md#v1-every-call-carries-the-credential-of-the-person-who-signed-in) prefers single sign-on that yields the app's credential (step 1), and otherwise the person's own key on the plain [form](#a-form), with no provider in front (step 2): when the app's key decides what the person may do, the provider adds no rights of its own. Link once is that step 2 with a provider in front, so use it only where the deployment needs the provider sign-in for its own sake, for example because every service there must be reached through it. It saves pasting the key again for each new client; it does not make the key any more the person's own.
 
 With `oidc.link: true`, the provider decides who it is, and the app's own key decides what they may do. The first sign-in asks for that key on the form and stores it, encrypted, under the provider's issuer and the person's `sub`. Every later sign-in, from any client, uses it. *Link a different key* on the page replaces it; revoking one connector leaves the link in place, because the next sign-in needs it.
 
