@@ -19,7 +19,7 @@ items:
     summary: "With `oidc.credential.renew`, a credential the app refuses is made again from the sign-in, so the person stays signed in as themselves."
     links:
       - {label: "#29", url: "https://github.com/Marceltov/sesamcp/issues/29"}
-      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-every-call-carries-the-credential-of-the-person-who-signed-in"}
+      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-the-persons-own-credential-the-highest-way-first"}
     details: |
       Mealie is the first case: its per-person token is made from `{user}`. Only a request that needs nothing but `{user}`, the environment and literals can be sent again; the provider's access token is never kept. A refused renewal ends the login, and it never falls back to a shared key.
 
@@ -31,7 +31,7 @@ items:
     summary: A 401 or 403 for one object returns the app's answer and leaves the connection alone, instead of asking to reconnect.
     links:
       - {label: "#28", url: "https://github.com/Marceltov/sesamcp/issues/28"}
-      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-every-call-carries-the-credential-of-the-person-who-signed-in"}
+      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-the-persons-own-credential-the-highest-way-first"}
     details: |
       Seen with Invoice Ninja: an id from another company gets a 401, and the tool says to reconnect although the sign-in is fine. Only a failed check of the credential itself ends the login.
 
@@ -43,7 +43,7 @@ items:
     summary: "`login.exchange` picks one entry of a list in the login answer, so a person's token for the chosen company is minted, not pasted."
     links:
       - {label: "#26", url: "https://github.com/Marceltov/sesamcp/issues/26"}
-      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-every-call-carries-the-credential-of-the-person-who-signed-in"}
+      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-the-persons-own-credential-the-highest-way-first"}
     details: |
       Invoice Ninja answers its login with one entry per company. No match, or more than one, refuses the login; there is never a silent fallback to the first entry.
 
@@ -95,7 +95,7 @@ items:
       - {label: "#20", url: "https://github.com/Marceltov/sesamcp/issues/20"}
       - {label: "PR #21", url: "https://github.com/Marceltov/sesamcp/pull/21"}
       - {label: "ADR 0007", url: "https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0007-an-app-that-signs-in-hands-over-a-credential.md"}
-      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-every-call-carries-the-credential-of-the-person-who-signed-in"}
+      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-the-persons-own-credential-the-highest-way-first"}
 
   - id: security-review
     status: done

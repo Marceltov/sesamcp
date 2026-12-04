@@ -1,8 +1,22 @@
-# Bambuddy (a FastAPI app with an OpenAPI 3.1 spec of some 670 operations), behind a sign-in at an OpenID Connect
-# provider, every call made with one Bambuddy API key. Discovery keeps the tool list short: the client sees
+# Bambuddy (a FastAPI app with an OpenAPI 3.1 spec of some 670 operations), signed in with the person's OWN Bambuddy
+# API key on Sesamcp's form, and every call made with that key. Discovery keeps the tool list short: the client sees
 # search_tools, call_read, call_write and call_destructive (and create_upload); stopping a print is also a tool of its
 # own, so the client can ask before it alone. Redaction lets the printer list through without the printer's serial
 # number and address.
+#
+# Why the form and not single sign-on (V1, step 2): Bambuddy 1.3 can't make a credential for a provider's user. Its
+# OIDC login ends in its own browser page, it takes no provider access token and no trusted header, and its connected
+# apps don't hand out a token yet. What it has is an API key per user: each key belongs to the person who created it,
+# is refused once that person is deactivated, and never does more than that person may (core/auth.py,
+# _check_apikey_permissions). With the key deciding what the person may do, a provider sign-in in front adds little
+# (login.oidc with link: true would add one, if a deployment wants the provider to decide who gets in).
+# Once https://github.com/maziggy/bambuddy/issues/3293 lands, bambuddy.yaml (login.app, Bambuddy's own sign-in page) is
+# the step-1 way and replaces this file.
+#
+# GET /api/v1/auth/me checks the key and answers with its owner.
+# In Bambuddy: each person makes a key under Settings, API keys, with the scopes they want the assistant to have.
+# Only Administrators may create keys by default: give the people's group the permission api_keys:create (a key never
+# outranks its owner, so this grants nothing beyond what they have already).
 service_name: Bambuddy
 openapi:
   api_url: ${BAMBUDDY_URL}
@@ -17,10 +31,11 @@ openapi:
   redact:
     remove: [ip_address, access_code]
     mask: {serial_number: {first: 3, last: 4}}   # 01S00A123456 -> 01S*****3456
+fields:
+  - {name: api_key, label: Your Bambuddy API key, type: password, required: true,
+     hint: "Create one in Bambuddy under Settings, API keys."}
 login:
-  oidc:
-    issuer: ${OIDC_ISSUER}
-    client_id: ${OIDC_CLIENT_ID}
-    client_secret: ${OIDC_CLIENT_SECRET}
-    allowed_users: [marcel]
-upstream_headers: {X-API-Key: "${BAMBUDDY_API_KEY}"}
+  verify:
+    request: {method: GET, url: "${BAMBUDDY_URL}/api/v1/auth/me", headers: {X-API-Key: "{api_key}"}}
+    reason: [detail]
+upstream_headers: {X-API-Key: "{api_key}"}

@@ -106,7 +106,9 @@ def test_search_counts_names_twice_and_breaks_ties_by_name():
 
 def test_the_bambuddy_example_loads():
     from tests.examples import example
-    c = example("bambuddy-key", BAMBUDDY_URL="http://bambuddy:8000", OIDC_ISSUER="https://id.example/", OIDC_CLIENT_ID="x",
-                OIDC_CLIENT_SECRET="y", BAMBUDDY_API_KEY="k")
+    c = example("bambuddy-key", BAMBUDDY_URL="http://bambuddy:8000")
+    # V1 step 2: each person's own key on the form, no provider in front, never one shared key from the environment
+    assert c.login.oidc is None and c.login.verify is not None and [f.name for f in c.fields] == ["api_key"]
+    assert c.upstream_headers == {"X-API-Key": "{api_key}"}
     assert c.openapi.discovery and c.openapi.redact.remove == ["ip_address", "access_code"]
     assert (c.openapi.redact.mask["serial_number"].first, c.openapi.redact.mask["serial_number"].last) == (3, 4)
