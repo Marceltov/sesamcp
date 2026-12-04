@@ -8,7 +8,7 @@ It is for anyone deciding whether to trust their app's sign-in to it, and it is 
 
 When a feature would be easier, or would sell better, by bending one of these, the feature changes or is not built.
 
-### V1. Every call carries the credential of the person who signed in
+### V1. The person's own credential, the highest way first
 
 Sesamcp forwards what each person provides, so each person has their own login in the app and the app sees who did what, with that person's rights and history. It offers every way to get there, and it is built around this order of preference:
 

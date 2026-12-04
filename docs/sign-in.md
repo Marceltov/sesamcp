@@ -24,7 +24,7 @@ What the person then gets at the app depends on the app:
 - **It trusts the provider's user** (OpenBB behind Authentik): `{user}` is passed on, for example as a header.
 - **It makes a credential from the provider's token** (OpenCloud's app tokens): `credential` sends one request with the access token right after the sign-in and keeps the answer. Nobody pastes anything.
 - **It makes a credential for a user name and a shared secret** (Mealie's reverse-proxy login): the same `credential`, without the access token, and with `renew` Sesamcp makes it again before it ends and whenever the app refuses it, so nobody has to reconnect. Whoever holds that secret can act as anyone in the app: it stays with Sesamcp.
-- **It knows nothing about the provider**: then single sign-on can't give the app a credential. The person's own key on the [form](#a-form) is the direct way ([V1](values.md#v1-every-call-carries-the-credential-of-the-person-who-signed-in), step 2); with *link once*, below, the provider decides who gets in and the key is pasted once.
+- **It knows nothing about the provider**: then single sign-on can't give the app a credential. The person's own key on the [form](#a-form) is the direct way ([V1](values.md#v1-the-persons-own-credential-the-highest-way-first), step 2); with *link once*, below, the provider decides who gets in and the key is pasted once.
 
 ## At the app itself
 
@@ -82,7 +82,7 @@ flowchart TD
 
 Start at the provider's button: after the first time, a sign-in at the provider is all it takes.
 
-**What it gives:** the provider decides who gets in, and the key is pasted once for every client after it, instead of once per client. The app's own key still decides what the person may do; where no provider sign-in is wanted for its own sake, the [form](#a-form) alone is the more direct way to the same thing ([V1](values.md#v1-every-call-carries-the-credential-of-the-person-who-signed-in), step 2).
+**What it gives:** the provider decides who gets in, and the key is pasted once for every client after it, instead of once per client. The app's own key still decides what the person may do; where no provider sign-in is wanted for its own sake, the [form](#a-form) alone is the more direct way to the same thing ([V1](values.md#v1-the-persons-own-credential-the-highest-way-first), step 2).
 
 With `oidc.link: true`, the provider decides who it is, and the app's own key decides what they may do. The first sign-in asks for that key on the form and stores it, encrypted, under the provider's issuer and the person's `sub`. Every later sign-in, from any client, uses it. *Link a different key* on the page replaces it; revoking one connector leaves the link in place, because the next sign-in needs it.
 

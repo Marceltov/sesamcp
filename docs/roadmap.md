@@ -9,7 +9,7 @@ Sesamcp grew out of mcp-login-oauth and mcp-login-proxy, the sign-in and the pro
 
 ## The idea behind all of it
 
-Every call reaches the app as the person who signed in ([V1](values.md#v1-every-call-carries-the-credential-of-the-person-who-signed-in)), and getting there takes a config, not code ([V7](values.md#v7-an-app-is-a-config)): each step makes one more kind of app reachable that way, or keeps a person signed in as themselves for longer, without a shared key and without a code path for one app.
+Every call reaches the app as the person who signed in ([V1](values.md#v1-the-persons-own-credential-the-highest-way-first)), and getting there takes a config, not code ([V7](values.md#v7-an-app-is-a-config)): each step makes one more kind of app reachable that way, or keeps a person signed in as themselves for longer, without a shared key and without a code path for one app.
 
 <!-- roadmap -->
 
@@ -19,7 +19,7 @@ Nothing yet.
 
 ## Decided against
 
-- **A sign-in in which the app only says who signed in and a service key does the calls.** The app would see one user for everyone ([V1](values.md#v1-every-call-carries-the-credential-of-the-person-who-signed-in), ADR 0007).
+- **A sign-in in which the app only says who signed in and a service key does the calls.** The app would see one user for everyone ([V1](values.md#v1-the-persons-own-credential-the-highest-way-first), ADR 0007).
 - **Helper tools defined in the config** (one GET, a filter and a projection, like bambuddy-mcp's `find_printer`): a small query language in YAML, kept the same in two languages, for little gain; a guide names the list operation and the field instead ([V7](values.md#v7-an-app-is-a-config), ADR 0008).
 - **One `execute_tool` for every operation:** a client would ask before every read or never before a delete ([V9](values.md#v9-tool-hints-a-client-can-trust), ADR 0008).
 
