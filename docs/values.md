@@ -10,13 +10,15 @@ When a feature would be easier, or would sell better, by bending one of these, t
 
 ### V1. Every call carries the credential of the person who signed in
 
-Sesamcp forwards what each person provides, so each person has their own login in the app and the app sees who did what, with that person's rights and history. The way to get it is chosen in this order:
+Sesamcp forwards what each person provides, so each person has their own login in the app and the app sees who did what, with that person's rights and history. It offers every way to get there, and it is built around this order of preference:
 
 1. **Single sign-on that yields the person's own credential for the app**: minted from the sign-in (`oidc.credential`), or the app's own OAuth (`login.app`), and renewed (`renew`, a refresh token) so nobody has to reconnect.
-2. **Only where the app offers no such way: the person's own key or password, typed into Sesamcp's form** (`verify`, `exchange`). No single sign-on goes in front of it: when the app's own key decides what the person may do anyway, signing in at a provider first adds nothing.
-3. **One access token shared by everyone, only as the written exception**: for an app that offers truly no per-person credential, and then the config and its docs say so and why.
+2. **The person's own key or password, typed into Sesamcp's form** (`verify`, `exchange`), for an app that offers no such way. When the app's own key decides what the person may do, a provider sign-in in front of it adds little; *link once* (`oidc.link`) is there for deployments that want it.
+3. **One access token shared by everyone**, for an app that offers truly no per-person credential.
 
-**Rules out:** a shared service key as the default, or as a convenience next to a per-person way that works; a way lower in this order where a higher one works; a config example, guide or quick start that uses one where the app has per-person credentials; a feature that makes a shared key easier to set up than the per-person way; a sign-in mode in which the app only says who signed in and a service key does the calls; falling back to a shared key when a person's credential is refused or can't be renewed.
+Whoever runs Sesamcp configures what they want. What Sesamcp itself does is lead to the highest way the app allows: its docs, examples and defaults take that way, and a lower one says what it gives up.
+
+**Rules out:** a shared service key as Sesamcp's default; a config example, guide or quick start that takes a lower way where the app allows a higher one, or that doesn't say what a lower way gives up; a feature that makes a lower way easier to set up than a higher one; a sign-in mode in which the app only says who signed in and a service key does the calls; Sesamcp falling back to a shared key when a person's credential is refused or can't be renewed.
 
 **ADRs:** [0003](https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0003-an-app-is-a-config.md), [0007](https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0007-an-app-that-signs-in-hands-over-a-credential.md)
 

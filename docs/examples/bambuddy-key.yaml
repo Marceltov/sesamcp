@@ -8,7 +8,8 @@
 # OIDC login ends in its own browser page, it takes no provider access token and no trusted header, and its connected
 # apps don't hand out a token yet. What it has is an API key per user: each key belongs to the person who created it,
 # is refused once that person is deactivated, and never does more than that person may (core/auth.py,
-# _check_apikey_permissions). With the key deciding everything, a provider sign-in in front would add nothing.
+# _check_apikey_permissions). With the key deciding what the person may do, a provider sign-in in front adds little
+# (login.oidc with link: true would add one, if a deployment wants the provider to decide who gets in).
 # Once https://github.com/maziggy/bambuddy/issues/3293 lands, bambuddy.yaml (login.app, Bambuddy's own sign-in page) is
 # the step-1 way and replaces this file.
 #
