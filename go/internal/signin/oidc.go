@@ -57,7 +57,7 @@ type OidcLogin struct {
 func httpClient(verify bool) *http.Client {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	if !verify {
-		t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // the config's verify_tls: false
+		t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // verify_tls: false in the config turns TLS verification off
 	}
 	t.DisableCompression = true
 	return &http.Client{Transport: t, Timeout: 15 * time.Second,
