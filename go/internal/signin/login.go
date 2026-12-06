@@ -47,7 +47,7 @@ func (p *Provider) foreign(w http.ResponseWriter, r *http.Request) bool {
 	origin, hasOrigin := r.Header["Origin"]
 	ok := false
 	if site != "" {
-		ok = site == "same-origin" || site == "none"
+		ok = site == "same-origin" || site == fetchSiteNone
 	} else {
 		ok = !hasOrigin || origin[0] == p.origin
 	}
@@ -265,8 +265,8 @@ func (p *Provider) login(w http.ResponseWriter, r *http.Request) {
 		p.toProvider(w, r, pendingID, page, form["relink"] == "1")
 		return
 	}
-	if p.Email != nil && (len(p.Fields) == 0 || form["way"] == "email") {
-		to := mail.Address(form["email"])
+	if p.Email != nil && (len(p.Fields) == 0 || form["way"] == keyEmail) {
+		to := mail.Address(form[keyEmail])
 		if to == "" {
 			page("That is no email address.", 400).Write(w)
 			return
@@ -420,7 +420,7 @@ func (p *Provider) code(w http.ResponseWriter, r *http.Request) {
 		p.expired(w)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(mail.CodeHash(roundID, mail.TypedCode(form["code"]))), []byte(data.CodeHash)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(mail.CodeHash(roundID, mail.TypedCode(form[paramCode]))), []byte(data.CodeHash)) != 1 {
 		p.sleep(r.Context())
 		page("This code is wrong.", 401).Write(w)
 		return
@@ -436,17 +436,17 @@ func (p *Provider) code(w http.ResponseWriter, r *http.Request) {
 	p.Store.Delete("mailed", roundID)
 	p.counting.Unlock()
 	if !p.link {
-		p.complete(w, data.PendingID, Grant{"email": to})
+		p.complete(w, data.PendingID, Grant{keyEmail: to})
 		return
 	}
-	p.linkedOrForm(w, data, linkKey("email", to), to, data.PendingID)
+	p.linkedOrForm(w, data, linkKey(keyEmail, to), to, data.PendingID)
 }
 
 // callback is where the provider sends the browser back. The state works once; then the code is traded, the ID token
 // checked, and its claims go to the check.
 func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 	q := lastOf(r.URL.Query())
-	state := q["state"]
+	state := q[paramState]
 	var data round
 	found := state != "" && p.Store.Get("oidc", state, &data)
 	if found {
@@ -469,13 +469,13 @@ func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := p.Remote.Name()
-	if e, ok := q.get("error"); ok && e != "" {
+	if e, ok := q.get(paramError); ok && e != "" {
 		p.deadEnd(w, "Sign-in at "+name+" not completed", fmt.Sprintf("%s answered \"%s\". Go back to your app and start the login again.",
 			name, e), 400, false)
 		return
 	}
 	who, page := p.context(data.PendingID, pend)
-	tokens, err := p.Remote.Exchange(r.Context(), q["code"], data.Verifier, p.callbackURL())
+	tokens, err := p.Remote.Exchange(r.Context(), q[paramCode], data.Verifier, p.callbackURL())
 	var claims map[string]any
 	if err == nil {
 		claims, err = p.Remote.Claims(r.Context(), tokens, data.Nonce)
@@ -534,7 +534,7 @@ func (p *Provider) linkedOrAsk(w http.ResponseWriter, data round, claims map[str
 		return
 	}
 	user := sub
-	for _, k := range []string{"preferred_username", "email"} {
+	for _, k := range []string{"preferred_username", claimEmail} {
 		if v, ok := claims[k]; ok && truthy(v) {
 			user = pyStr(v)
 			break
@@ -697,9 +697,9 @@ func (p *Provider) complete(w http.ResponseWriter, pendingID string, grant Grant
 		ExpiresAt: float64(time.Now().Unix()) + codeTTL.Seconds(), Challenge: params.CodeChallenge, Redirect: params.RedirectURI,
 		Explicit: params.Explicit, Resource: params.Resource}
 	_ = p.Store.Put("codes", c.Code, codeEntry{Code: c, Grant: grant}, codeTTL)
-	pairs := [][2]string{{"code", c.Code}}
+	pairs := [][2]string{{paramCode, c.Code}}
 	if params.State != nil {
-		pairs = append(pairs, [2]string{"state", *params.State})
+		pairs = append(pairs, [2]string{paramState, *params.State})
 	}
 	// RFC 9207: clients compare iss byte for byte with the metadata's issuer, so send exactly that.
 	pairs = append(pairs, [2]string{"iss", p.issuer})

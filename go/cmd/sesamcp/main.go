@@ -121,7 +121,7 @@ func healthcheck() int {
 		return 1
 	}
 	r.Body.Close()
-	if r.StatusCode != 200 {
+	if r.StatusCode != http.StatusOK {
 		fmt.Fprintf(os.Stderr, "sesamcp: /health answered %d\n", r.StatusCode)
 		return 1
 	}

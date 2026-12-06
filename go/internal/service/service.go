@@ -122,6 +122,7 @@ func New(c *config.Config, dataDir string, log *slog.Logger) (*Service, error) {
 	resource := base + MCPPath
 	metadataURL := base + "/.well-known/oauth-protected-resource" + MCPPath
 	mux.HandleFunc("/.well-known/oauth-protected-resource"+MCPPath, signin.CORS(func(w http.ResponseWriter, r *http.Request) {
+		//nolint:tagliatelle // RFC 9728 names these fields
 		type prm struct {
 			Resource             string   `json:"resource"`
 			AuthorizationServers []string `json:"authorization_servers"`
@@ -172,7 +173,7 @@ func New(c *config.Config, dataDir string, log *slog.Logger) (*Service, error) {
 			// passes; one with another origin than ours, null included, is refused before any token is read.
 			if values, ok := r.Header["Origin"]; ok && len(values) > 0 && strings.ToLower(values[0]) != origin {
 				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(403)
+				w.WriteHeader(http.StatusForbidden)
 				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","error":{"code":-32600,"message":"forbidden origin"}}`))
 				return
 			}
@@ -185,7 +186,7 @@ func New(c *config.Config, dataDir string, log *slog.Logger) (*Service, error) {
 		if pattern == "" {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.Header().Set("Content-Length", "9")
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte("Not Found"))
 			return
 		}
@@ -210,7 +211,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "GET, POST, DELETE")
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Length", "18")
-		w.WriteHeader(405)
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		_, _ = w.Write([]byte("Method Not Allowed"))
 		return
 	}
@@ -231,7 +232,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body := `{"error": "invalid_token", "error_description": "` + invalidToken + `"}`
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", itoa(len(body)))
-		w.WriteHeader(401)
+		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(body))
 		return
 	}

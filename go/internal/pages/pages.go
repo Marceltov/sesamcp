@@ -98,7 +98,7 @@ type Theme struct {
 }
 
 func sortedNames() string {
-	var names []string
+	names := make([]string, 0, len(ThemeVariables))
 	for n := range ThemeVariables {
 		names = append(names, n)
 	}
@@ -154,7 +154,7 @@ func (t *Theme) css() string {
 }
 
 // FieldIcons are the icons a field may name.
-var FieldIcons = map[string]bool{"key": true, "lock": true, "user": true, "mail": true}
+var FieldIcons = map[string]bool{iconKey: true, "lock": true, "user": true, iconMail: true}
 
 // Field is one input of the sign-in form (LoginField).
 type Field struct {
@@ -335,8 +335,11 @@ func input(f Field, first bool) string {
 		about + "<input " + strings.Join(attrs, " ") + "></div>"
 }
 
-var emailField = Field{Name: "email", Label: "Email address", Type: "email", Required: true, Autocomplete: "email", Icon: "mail"}
-var codeField = Field{Name: "code", Label: "Code from the mail", Type: "text", Required: true, Autocomplete: "one-time-code", Inputmode: "numeric", Icon: "key"}
+// fieldEmail is the email field: its name, its input type and its autocomplete token.
+const fieldEmail = "email"
+
+var emailField = Field{Name: fieldEmail, Label: "Email address", Type: fieldEmail, Required: true, Autocomplete: fieldEmail, Icon: iconMail}
+var codeField = Field{Name: "code", Label: "Code from the mail", Type: "text", Required: true, Autocomplete: "one-time-code", Inputmode: "numeric", Icon: iconKey}
 
 // inputs is the ungrouped fields in order, then one collapsed section per group, in order of first appearance. The first
 // ungrouped field gets the focus; a field inside a closed section can't take it.
@@ -401,7 +404,7 @@ func LoginPage(l Login) *Page {
 	}
 	if l.Email {
 		ways += `<form method="post">` + hidden + input(emailField, true) + l.OidcExtra + `<button name="way" value="email">` +
-			Icon("mail") + "Send me a code</button></form>"
+			Icon(iconMail) + "Send me a code</button></form>"
 	}
 	if len(l.Fields) > 0 {
 		target := ""

@@ -2,6 +2,11 @@ package signin
 
 import "testing"
 
+const (
+	publicIP = "203.0.113.9" // a client
+	proxyIP  = "10.0.0.2"    // a proxy of ours
+)
+
 func TestTheAddressIsTheOneTheProxiesWrote(t *testing.T) {
 	cases := []struct {
 		peer      string
@@ -9,10 +14,10 @@ func TestTheAddressIsTheOneTheProxiesWrote(t *testing.T) {
 		hops      int
 		want      string
 	}{
-		{"203.0.113.9", []string{"198.51.100.1"}, 1, "203.0.113.9"}, // a public peer is no proxy of ours
-		{"10.0.0.2", []string{"198.51.100.1, 203.0.113.9"}, 1, "203.0.113.9"},
-		{"10.0.0.2", []string{"198.51.100.1, 203.0.113.9"}, 2, "198.51.100.1"},
-		{"10.0.0.2", nil, 1, "10.0.0.2"},
+		{publicIP, []string{"198.51.100.1"}, 1, publicIP}, // a public peer is no proxy of ours
+		{proxyIP, []string{"198.51.100.1, 203.0.113.9"}, 1, publicIP},
+		{proxyIP, []string{"198.51.100.1, 203.0.113.9"}, 2, "198.51.100.1"},
+		{proxyIP, nil, 1, proxyIP},
 	}
 	for _, c := range cases {
 		if got := Address(c.peer, c.forwarded, c.hops); got != c.want {
@@ -22,8 +27,8 @@ func TestTheAddressIsTheOneTheProxiesWrote(t *testing.T) {
 }
 
 func TestAnIPv6NetworkIsOneAddress(t *testing.T) {
-	a := Address("10.0.0.2", []string{"2001:db8:1:2:3::1"}, 1)
-	b := Address("10.0.0.2", []string{"2001:db8:1:2:4::9"}, 1)
+	a := Address(proxyIP, []string{"2001:db8:1:2:3::1"}, 1)
+	b := Address(proxyIP, []string{"2001:db8:1:2:4::9"}, 1)
 	if a != b {
 		t.Fatalf("%q != %q", a, b)
 	}

@@ -11,7 +11,7 @@ import (
 )
 
 func main() {
-	variables := []string{}
+	variables := make([]string, 0, len(pages.ThemeVariables))
 	for name := range pages.ThemeVariables {
 		variables = append(variables, name)
 	}

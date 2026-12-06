@@ -183,9 +183,9 @@ func (c *OidcClient) AuthorizeURL(ctx context.Context, state, nonce, challenge, 
 	if err != nil {
 		return "", err
 	}
-	q := query([2]string{"response_type", "code"}, [2]string{"client_id", c.login.ClientID}, [2]string{"redirect_uri", redirect},
-		[2]string{"scope", strings.Join(c.login.Scopes, " ")}, [2]string{"state", state}, [2]string{"nonce", nonce},
-		[2]string{"code_challenge", challenge}, [2]string{"code_challenge_method", "S256"})
+	q := query([2]string{"response_type", paramCode}, [2]string{paramClientID, c.login.ClientID}, [2]string{paramRedirectURI, redirect},
+		[2]string{"scope", strings.Join(c.login.Scopes, " ")}, [2]string{paramState, state}, [2]string{"nonce", nonce},
+		[2]string{"code_challenge", challenge}, [2]string{"code_challenge_method", pkceS256})
 	return withQuery(meta["authorization_endpoint"].(string), q), nil
 }
 
@@ -228,8 +228,8 @@ func (c *OidcClient) Exchange(ctx context.Context, code, verifier, redirect stri
 	if c.login.ClientSecret != "" {
 		user, password = c.login.ClientID, c.login.ClientSecret
 	}
-	r, body, err := postForm(ctx, c.http, meta["token_endpoint"].(string), [][2]string{{"grant_type", "authorization_code"},
-		{"code", code}, {"redirect_uri", redirect}, {"code_verifier", verifier}, {"client_id", c.login.ClientID}}, user, password)
+	r, body, err := postForm(ctx, c.http, meta["token_endpoint"].(string), [][2]string{{paramGrantType, grantAuthorizationCode},
+		{paramCode, code}, {paramRedirectURI, redirect}, {"code_verifier", verifier}, {paramClientID, c.login.ClientID}}, user, password)
 	if err != nil {
 		return nil, oidcErr("%s could not be reached (%s).", c.login.Label, errName(err))
 	}
@@ -237,7 +237,7 @@ func (c *OidcClient) Exchange(ctx context.Context, code, verifier, redirect stri
 	if r.StatusCode >= 300 {
 		code := fmt.Sprint(r.StatusCode)
 		if isObject {
-			if e, ok := answer["error"]; ok {
+			if e, ok := answer[paramError]; ok {
 				code = pyStr(e)
 			}
 		}
@@ -577,8 +577,8 @@ func (c *AppClient) PassAccessToken() bool { return false }
 
 // AuthorizeURL is the app's page; the nonce belongs to OpenID Connect and is not sent.
 func (c *AppClient) AuthorizeURL(_ context.Context, state, _, challenge, redirect string) (string, error) {
-	pairs := [][2]string{{"response_type", "code"}, {"client_id", c.login.ClientID}, {"redirect_uri", redirect},
-		{"state", state}, {"code_challenge", challenge}, {"code_challenge_method", "S256"}}
+	pairs := [][2]string{{"response_type", paramCode}, {paramClientID, c.login.ClientID}, {paramRedirectURI, redirect},
+		{paramState, state}, {"code_challenge", challenge}, {"code_challenge_method", pkceS256}}
 	if len(c.login.Scopes) > 0 {
 		pairs = append(pairs, [2]string{"scope", strings.Join(c.login.Scopes, " ")})
 	}
@@ -586,13 +586,13 @@ func (c *AppClient) AuthorizeURL(_ context.Context, state, _, challenge, redirec
 }
 
 func (c *AppClient) Exchange(ctx context.Context, code, verifier, redirect string) (map[string]any, error) {
-	return c.token(ctx, [][2]string{{"grant_type", "authorization_code"}, {"code", code}, {"redirect_uri", redirect},
+	return c.token(ctx, [][2]string{{paramGrantType, grantAuthorizationCode}, {paramCode, code}, {paramRedirectURI, redirect},
 		{"code_verifier", verifier}}, "refused the sign-in")
 }
 
 // Refresh trades the app's refresh token for a new answer.
 func (c *AppClient) Refresh(ctx context.Context, refresh string) (map[string]any, error) {
-	return c.token(ctx, [][2]string{{"grant_type", "refresh_token"}, {"refresh_token", refresh}}, "refused the refresh")
+	return c.token(ctx, [][2]string{{paramGrantType, grantRefreshToken}, {grantRefreshToken, refresh}}, "refused the refresh")
 }
 
 // Claims is the token answer: all the app says.
@@ -602,7 +602,7 @@ func (c *AppClient) Claims(_ context.Context, tokens map[string]any, _ string) (
 
 func (c *AppClient) token(ctx context.Context, data [][2]string, refused string) (map[string]any, error) {
 	name := c.login.Label
-	data = append(data, [2]string{"client_id", c.login.ClientID})
+	data = append(data, [2]string{paramClientID, c.login.ClientID})
 	if c.login.ClientSecret != "" {
 		data = append(data, [2]string{"client_secret", c.login.ClientSecret})
 	}
@@ -634,7 +634,7 @@ func (c *AppClient) token(ctx context.Context, data [][2]string, refused string)
 	if r.StatusCode >= 300 {
 		code := fmt.Sprint(r.StatusCode)
 		if isObject {
-			if e, ok := answer["error"].(string); ok {
+			if e, ok := answer[paramError].(string); ok {
 				code = e
 			}
 		}

@@ -139,6 +139,8 @@ func digest(value string) string {
 // -- what the store keeps ----------------------------------------------------------------------
 
 // ClientInfo is a registered client, in the order the SDK writes it.
+//
+//nolint:tagliatelle // RFC 7591 names these fields: /register answers with it
 type ClientInfo struct {
 	ResponseTypes           []string  `json:"response_types"`
 	Scope                   *string   `json:"scope,omitempty"`
@@ -166,14 +168,14 @@ type ClientInfo struct {
 type Params struct {
 	State         *string  `json:"state"`
 	Scopes        []string `json:"scopes"`
-	CodeChallenge string   `json:"code_challenge"`
-	RedirectURI   string   `json:"redirect_uri"`
-	Explicit      bool     `json:"redirect_uri_provided_explicitly"`
+	CodeChallenge string   `json:"codeChallenge"`
+	RedirectURI   string   `json:"redirectUri"`
+	Explicit      bool     `json:"redirectUriProvidedExplicitly"`
 	Resource      *string  `json:"resource"`
 }
 
 type pending struct {
-	ClientID string `json:"client_id,omitempty"`
+	ClientID string `json:"clientId,omitempty"`
 	Params   Params `json:"params"`
 	Attempts int    `json:"attempts"`
 	Done     bool   `json:"done,omitempty"`
@@ -181,12 +183,12 @@ type pending struct {
 
 type code struct {
 	Code      string   `json:"code"`
-	ClientID  string   `json:"client_id"`
+	ClientID  string   `json:"clientId"`
 	Scopes    []string `json:"scopes"`
-	ExpiresAt float64  `json:"expires_at"`
-	Challenge string   `json:"code_challenge"`
-	Redirect  string   `json:"redirect_uri"`
-	Explicit  bool     `json:"redirect_uri_provided_explicitly"`
+	ExpiresAt float64  `json:"expiresAt"`
+	Challenge string   `json:"codeChallenge"`
+	Redirect  string   `json:"redirectUri"`
+	Explicit  bool     `json:"redirectUriProvidedExplicitly"`
 	Resource  *string  `json:"resource"`
 }
 
@@ -196,18 +198,18 @@ type codeEntry struct {
 }
 
 type tokenEntry struct {
-	ClientID  string   `json:"client_id"`
+	ClientID  string   `json:"clientId"`
 	Scopes    []string `json:"scopes"`
 	Grant     Grant    `json:"grant"`
 	Resource  *string  `json:"resource"`
 	Refresh   string   `json:"refresh,omitempty"` // of an access token
 	Access    string   `json:"access,omitempty"`  // of a refresh token
-	ExpiresAt int64    `json:"expires_at"`
+	ExpiresAt int64    `json:"expiresAt"`
 }
 
 // round is a sign-in in a browser that went somewhere: to the provider (oidc), a code by mail (mailed), or the link form.
 type round struct {
-	PendingID string  `json:"pending_id"`
+	PendingID string  `json:"pendingId"`
 	Verifier  string  `json:"verifier,omitempty"`
 	Nonce     string  `json:"nonce,omitempty"`
 	Relink    bool    `json:"relink,omitempty"`
@@ -408,7 +410,7 @@ func (p *Provider) issue(clientID string, scopes []string, grant Grant, resource
 	_ = p.Store.Put("refresh", refresh, tokenEntry{ClientID: clientID, Scopes: scopes, Grant: grant, Resource: resource,
 		Access: access, ExpiresAt: now + int64(refreshTTL.Seconds())}, refreshTTL)
 	out := map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": int(accessTTL.Seconds()),
-		"refresh_token": refresh}
+		grantRefreshToken: refresh}
 	if s := strings.Join(scopes, " "); s != "" {
 		out["scope"] = s
 	}
@@ -441,5 +443,5 @@ func errKind(err error) string {
 	case interface{ Kind() string }:
 		return e.Kind()
 	}
-	return "error"
+	return kindError
 }

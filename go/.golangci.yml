@@ -1,0 +1,125 @@
+# The golangci-lint linters Teamscale checks (YELLOW or RED) in the shared profiles "Conventions Go" (product code) and
+# "Conventions Go Tests" (test code), with the profiles' options: Teamscale is the authority, this file follows it. A linter the
+# profiles have OFF stays off here (depguard, lll, mnd, gofmt, gofumpt, whitespace, nlreturn, dupword); gofmt, go vet and
+# staticcheck run as steps of their own in CI. Run: golangci-lint run (the version is pinned in .github/workflows/go.yml).
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - asciicheck
+    - bidichk
+    - copyloopvar
+    - decorder
+    - dogsled
+    - gocheckcompilerdirectives
+    - gochecknoinits
+    - gocognit
+    - goconst
+    - godot
+    - goheader
+    - goprintffuncname
+    - grouper
+    - inamedparam
+    - ineffassign
+    - interfacebloat
+    - maintidx
+    - misspell
+    - nakedret
+    - nolintlint
+    - nosprintfhostport
+    - prealloc
+    - predeclared
+    - promlinter
+    - tagalign
+    - tagliatelle
+    - testableexamples
+    - usestdlibvars
+
+  settings:
+    bidichk:
+      left-to-right-embedding: false
+      right-to-left-embedding: false
+      pop-directional-formatting: false
+      left-to-right-override: false
+      right-to-left-override: false
+      left-to-right-isolate: false
+      right-to-left-isolate: false
+      first-strong-isolate: false
+      pop-directional-isolate: false
+    copyloopvar:
+      check-alias: false
+    decorder:
+      dec-order: [type, const, var, func]
+      ignore-underscore-vars: true
+      disable-dec-order-check: true
+      disable-init-func-first-check: true
+      disable-dec-num-check: true
+      disable-type-dec-num-check: true
+      disable-const-dec-num-check: true
+      disable-var-dec-num-check: true
+    dogsled:
+      max-blank-identifiers: 2
+    gocognit:
+      # 60 for test code: see the exclusion below.
+      min-complexity: 30
+    goconst:
+      min-len: 3
+      min-occurrences: 3
+      match-constant: true
+      numbers: false
+      min: 3
+      max: 3
+      ignore-calls: true
+      find-duplicates: false
+      eval-const-expressions: false
+    godot:
+      scope: declarations
+      period: true
+      capital: false
+    grouper:
+      const-require-single-const: false
+      const-require-grouping: false
+      import-require-single-import: false
+      import-require-grouping: false
+      type-require-single-type: false
+      type-require-grouping: false
+      var-require-single-var: false
+      var-require-grouping: false
+    inamedparam:
+      skip-single-param: false
+    maintidx:
+      under: 20
+    nakedret:
+      max-func-lines: 30
+    nolintlint:
+      allow-unused: true
+      require-explanation: false
+      require-specific: false
+    prealloc:
+      simple: true
+      range-loops: true
+      for-loops: false
+    tagalign:
+      align: true
+      sort: true
+      strict: false
+    usestdlibvars:
+      http-method: true
+      http-status-code: true
+      time-weekday: false
+      time-month: false
+      time-layout: false
+      crypto-hash: false
+      default-rpc-path: false
+      sql-isolation-level: false
+      tls-signature-scheme: false
+      constant-kind: false
+      time-date-month: false
+
+  exclusions:
+    rules:
+      # "Conventions Go Tests": cognitive complexity from 60 in test code, not 30.
+      - path: _test\.go$
+        linters: [gocognit]
+        text: "cognitive complexity (3[1-9]|[45][0-9]|60) of func"

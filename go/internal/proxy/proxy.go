@@ -75,7 +75,7 @@ func (f *Forwarder) Serve(w http.ResponseWriter, r *http.Request, access *signin
 		return
 	}
 	resp, err := f.send(r, body, access.Grant)
-	if err == nil && resp.StatusCode == 401 && f.Reissue != nil {
+	if err == nil && resp.StatusCode == http.StatusUnauthorized && f.Reissue != nil {
 		// The app refused the credential: made again where the config allows it, and the request sent once more.
 		if next := f.Reissue(r.Context(), access.Token, access.Grant); next != nil {
 			resp.Body.Close()

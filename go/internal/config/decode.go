@@ -294,7 +294,7 @@ func (d *decoder) service(v any) *Service {
 	}
 	s := &Service{}
 	s.ServiceName = o.reqStr("service_name")
-	if v, p, ok := o.optional("upstream"); ok && v != nil {
+	if v, p, ok := o.optional(keyUpstream); ok && v != nil {
 		s.Upstream, s.HasUpstream = d.str(v, p)
 		s.HasUpstream = true
 	}
@@ -406,7 +406,7 @@ func (d *decoder) formField(v any, path []string) *FormField {
 	f.Label = o.reqStr("label")
 	f.Type = "text"
 	if v, p, ok := o.optional("type"); ok {
-		f.Type = d.literal(v, p, "text", "password", "email")
+		f.Type = d.literal(v, p, "text", "password", fieldTypeEmail)
 	}
 	f.Required = o.optBool("required", false)
 	f.Autocomplete, _ = o.optStr("autocomplete", "")
@@ -451,8 +451,12 @@ func (d *decoder) theme(v any, path []string) *pages.Theme {
 	}
 	t := &pages.Theme{LogoTint: true}
 	kvs := func(name string) []pages.KV {
-		var out []pages.KV
-		for _, p := range o.optMap(name) {
+		pairs := o.optMap(name)
+		if len(pairs) == 0 {
+			return nil
+		}
+		out := make([]pages.KV, 0, len(pairs))
+		for _, p := range pairs {
 			out = append(out, pages.KV{Key: p.Key, Value: p.Value})
 		}
 		return out
@@ -580,7 +584,7 @@ func (d *decoder) oidc(v any, path []string) *Oidc {
 	c.ClientID = o.reqStr("client_id")
 	c.ClientSecret, c.HasSecret = o.optStr("client_secret", "")
 	c.Name, _ = o.optStr("name", "single sign-on")
-	c.Scopes = []string{"openid", "profile", "email"}
+	c.Scopes = []string{"openid", "profile", scopeEmail}
 	if v, p, ok := o.optional("scopes"); ok {
 		c.Scopes, _ = d.strList(v, p)
 	}
@@ -696,7 +700,7 @@ func (d *decoder) login(v any, path []string) *Login {
 		return nil
 	}
 	l := &Login{}
-	if v, p, ok := o.optional("users"); ok {
+	if v, p, ok := o.optional(formUsers); ok {
 		// `users: ${USERS}` with an empty variable is YAML null; it's an empty list, not a missing key.
 		if v == nil {
 			v = ""
@@ -705,26 +709,26 @@ func (d *decoder) login(v any, path []string) *Login {
 			l.Users = &s
 		}
 	}
-	if v, p, ok := o.optional("upstream"); ok && v != nil {
+	if v, p, ok := o.optional(formUpstream); ok && v != nil {
 		if m, good := v.(*Map); good {
 			l.Upstream = m
 		} else {
 			d.fail(p, "Input should be a valid dictionary")
 		}
 	}
-	if v, p, ok := o.optional("exchange"); ok && v != nil {
+	if v, p, ok := o.optional(formExchange); ok && v != nil {
 		l.Exchange = d.exchange(v, p)
 	}
-	if v, p, ok := o.optional("verify"); ok && v != nil {
+	if v, p, ok := o.optional(formVerify); ok && v != nil {
 		l.Verify = d.verify(v, p)
 	}
-	if v, p, ok := o.optional("oidc"); ok && v != nil {
+	if v, p, ok := o.optional(loginOIDC); ok && v != nil {
 		l.Oidc = d.oidc(v, p)
 	}
-	if v, p, ok := o.optional("app"); ok && v != nil {
+	if v, p, ok := o.optional(loginApp); ok && v != nil {
 		l.App = d.app(v, p)
 	}
-	if v, p, ok := o.optional("email"); ok && v != nil {
+	if v, p, ok := o.optional(loginEmail); ok && v != nil {
 		l.Email = d.email(v, p)
 	}
 	if !o.done() {
@@ -736,9 +740,9 @@ func (d *decoder) login(v any, path []string) *Login {
 			forms = append(forms, k)
 		}
 	}
-	both := len(forms) == 2 && forms[0] == "exchange" && forms[1] == "verify"
+	both := len(forms) == 2 && forms[0] == formExchange && forms[1] == formVerify
 	providers := 0
-	for _, k := range []string{"oidc", "app", "email"} {
+	for _, k := range []string{loginOIDC, loginApp, loginEmail} {
 		if l.has(k) {
 			providers++
 		}

@@ -1,6 +1,6 @@
 name: go
 
-# The Go service (ADR 0011): format, vet, staticcheck, its unit tests, and the conformance suite against it. Until the switch Go
+# The Go service (ADR 0011): format, vet, staticcheck, golangci-lint, its unit tests, and the conformance suite against it. Until the switch Go
 # blocks nothing: this check is not required, and only the `:go` image waits for it (publish.yml).
 #
 # The test jobs' names are the ones Teamscale's voting knows ("Included build jobs") and their coverage partitions; their coverage
@@ -28,6 +28,11 @@ jobs:
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - run: go vet ./...
       - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      # The linters Teamscale checks, with its profiles' options (.golangci.yml).
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          working-directory: go
       - run: go build -o dist/sesamcp ./cmd/sesamcp
 
   unit-tests:

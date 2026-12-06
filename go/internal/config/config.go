@@ -131,7 +131,7 @@ type Email struct {
 }
 
 // FormKinds are the form's checks, in their order.
-var FormKinds = []string{"users", "upstream", "exchange", "verify"}
+var FormKinds = []string{formUsers, formUpstream, formExchange, formVerify}
 
 // Login is how a person signs in.
 type Login struct {
@@ -146,19 +146,19 @@ type Login struct {
 
 func (l *Login) has(kind string) bool {
 	switch kind {
-	case "users":
+	case formUsers:
 		return l.Users != nil
-	case "upstream":
+	case formUpstream:
 		return l.Upstream != nil
-	case "exchange":
+	case formExchange:
 		return l.Exchange != nil
-	case "verify":
+	case formVerify:
 		return l.Verify != nil
-	case "oidc":
+	case loginOIDC:
 		return l.Oidc != nil
-	case "app":
+	case loginApp:
 		return l.App != nil
-	case "email":
+	case loginEmail:
 		return l.Email != nil
 	}
 	return false
@@ -180,18 +180,18 @@ func (l *Login) Kind() string {
 		return k
 	}
 	if l.Oidc != nil {
-		return "oidc"
+		return loginOIDC
 	}
 	if l.App != nil {
-		return "app"
+		return loginApp
 	}
-	return "email"
+	return loginEmail
 }
 
 // Ways is every way in the config has, in the order `sesamcp check` names them.
 func (l *Login) Ways() []string {
 	var out []string
-	for _, k := range append(append([]string{}, FormKinds...), "oidc", "app", "email") {
+	for _, k := range append(append([]string{}, FormKinds...), loginOIDC, loginApp, loginEmail) {
 		if l.has(k) {
 			out = append(out, k)
 		}
@@ -388,7 +388,7 @@ func (s *Service) FormWays() []set {
 
 // FormGrantNames is what a sign-in through the form produces (also a key linked once).
 func (s *Service) FormGrantNames() set {
-	if s.Login.FormKind() == "users" {
+	if s.Login.FormKind() == formUsers {
 		return setOf("user") // never the password: the upstream doesn't need it
 	}
 	ways := s.FormWays()
@@ -433,7 +433,7 @@ func (s *Service) GrantNames() set {
 		if s.Login.Email.Link {
 			ways = append(ways, s.FormGrantNames())
 		} else {
-			ways = append(ways, setOf("email"))
+			ways = append(ways, setOf(loginEmail))
 		}
 	}
 	out := ways[0]
@@ -444,7 +444,7 @@ func (s *Service) GrantNames() set {
 }
 
 func (s *Service) varsDump() []any {
-	out := []any{}
+	out := make([]any, 0, len(s.Vars))
 	for _, v := range s.Vars {
 		out = append(out, v.Template)
 	}
@@ -466,9 +466,9 @@ func (s *Service) GrantVariables() set {
 		keep = keep.union(used.intersect(all))
 	}
 	if s.Login.Email != nil && !s.Login.Email.Link {
-		keep["email"] = true
+		keep[loginEmail] = true
 	}
-	if s.Login.FormKind() == "users" || s.Login.Oidc != nil || s.Login.App != nil {
+	if s.Login.FormKind() == formUsers || s.Login.Oidc != nil || s.Login.App != nil {
 		keep["user"] = true
 	}
 	return keep
@@ -547,7 +547,7 @@ func check(s *Service) error {
 			return errorf("login.email.link needs a form check (verify, exchange or users): the form is how " +
 				"a key is linked once")
 		}
-		if !e.Link && s.fieldNames()["email"] {
+		if !e.Link && s.fieldNames()[loginEmail] {
 			return errorf("with login.email no field may be called email: what somebody typed there would reach " +
 				"the app as the address they proved")
 		}
@@ -556,22 +556,22 @@ func check(s *Service) error {
 		way := login.Kind()
 		if len(s.Fields) > 0 {
 			return errorf("%s", map[string]string{
-				"oidc":  "fields can't be used with login.oidc alone: the provider asks who you are",
-				"app":   "fields can't be used with login.app alone: the app asks who you are",
-				"email": "fields can't be used with login.email alone: the code says who you are"}[way])
+				loginOIDC:  "fields can't be used with login.oidc alone: the provider asks who you are",
+				loginApp:   "fields can't be used with login.app alone: the app asks who you are",
+				loginEmail: "fields can't be used with login.email alone: the code says who you are"}[way])
 		}
 		if s.StaticTokens != "" {
-			who := map[string]string{"oidc": "someone the provider signed in", "app": "someone the app signed in",
-				"email": "someone with a code"}[way]
+			who := map[string]string{loginOIDC: "someone the provider signed in", loginApp: "someone the app signed in",
+				loginEmail: "someone with a code"}[way]
 			return errorf("static_tokens can't be used with login.%s alone: only %s may get through", way, who)
 		}
 	} else if len(s.Fields) == 0 {
 		return errorf("fields is empty: the login form needs at least one field")
 	}
-	if s.OpenAPI != nil && login.FormKind() == "upstream" {
+	if s.OpenAPI != nil && login.FormKind() == formUpstream {
 		return errorf("login.upstream checks a login with the upstream MCP server; with openapi use login.verify")
 	}
-	if login.Kind() == "users" {
+	if login.Kind() == formUsers {
 		if s.StaticTokens != "" {
 			return errorf("static_tokens can't be used with login.users: the upstream has no login of its " +
 				"own, so a raw token would let anyone in")
@@ -596,10 +596,10 @@ func check(s *Service) error {
 	}
 	var parts []part
 	if login.Verify != nil {
-		parts = append(parts, part{"verify", login.Verify.Fields})
+		parts = append(parts, part{formVerify, login.Verify.Fields})
 	}
 	if login.Exchange != nil {
-		parts = append(parts, part{"exchange", login.Exchange.Fields})
+		parts = append(parts, part{formExchange, login.Exchange.Fields})
 	}
 	for _, p := range parts {
 		var unknown []string
@@ -858,7 +858,7 @@ func pyInt(s string) (int, bool) {
 
 // mimeTypes are the image types a logo may have, by extension, as Python's mimetypes knows them.
 var mimeTypes = map[string]string{
-	".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".jpe": "image/jpeg",
+	".svg": "image/svg+xml", ".png": "image/png", ".jpg": mimeJPEG, ".jpeg": mimeJPEG, ".jpe": mimeJPEG,
 	".gif": "image/gif", ".webp": "image/webp", ".ico": "image/vnd.microsoft.icon", ".bmp": "image/bmp",
 	".avif": "image/avif", ".tif": "image/tiff", ".tiff": "image/tiff", ".heic": "image/heic", ".heif": "image/heif",
 }

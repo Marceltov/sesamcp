@@ -41,7 +41,7 @@ func isPrivate(a netip.Addr) bool {
 }
 
 func chain(forwarded []string) []string {
-	var out []string
+	out := make([]string, 0, len(forwarded))
 	for _, v := range forwarded {
 		out = append(out, strings.Split(v, ",")...)
 	}

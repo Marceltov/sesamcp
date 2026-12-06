@@ -74,7 +74,7 @@ func CORS(h http.HandlerFunc, methods string) http.HandlerFunc {
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.Header().Set("Content-Length", "2")
-			w.WriteHeader(200)
+			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("OK"))
 			return
 		}
@@ -85,6 +85,7 @@ func CORS(h http.HandlerFunc, methods string) http.HandlerFunc {
 
 // Metadata is the authorization server's document (RFC 8414), with the RFC 9207 flag.
 func (p *Provider) Metadata() any {
+	//nolint:tagliatelle // RFC 8414 names these fields
 	type metadata struct {
 		Issuer                        string   `json:"issuer"`
 		AuthorizationEndpoint         string   `json:"authorization_endpoint"`
@@ -98,9 +99,9 @@ func (p *Provider) Metadata() any {
 		CodeChallengeMethods          []string `json:"code_challenge_methods_supported"`
 		AuthorizationResponseIssParam bool     `json:"authorization_response_iss_parameter_supported"`
 	}
-	methods := []string{"none", "client_secret_post", "client_secret_basic"}
-	return metadata{p.issuer, p.base + "/authorize", p.base + "/token", p.base + "/register", []string{"code"},
-		[]string{"authorization_code", "refresh_token"}, methods, p.base + "/revoke", methods, []string{"S256"}, true}
+	methods := []string{authNone, authClientSecretPost, authClientSecretBasic}
+	return metadata{p.issuer, p.base + "/authorize", p.base + "/token", p.base + "/register", []string{paramCode},
+		[]string{grantAuthorizationCode, grantRefreshToken}, methods, p.base + "/revoke", methods, []string{pkceS256}, true}
 }
 
 func (p *Provider) metadata(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +176,7 @@ func readRegistration(body []byte) (*ClientInfo, *string, string) {
 		return nil, nil, "Invalid JSON: the body is no JSON object"
 	}
 	var errs []string
-	c := &ClientInfo{ResponseTypes: []string{"code"}, GrantTypes: []string{"authorization_code", "refresh_token"},
+	c := &ClientInfo{ResponseTypes: []string{paramCode}, GrantTypes: []string{grantAuthorizationCode, grantRefreshToken},
 		ApplicationType: "native"}
 	isNull := func(m json.RawMessage) bool { return string(bytes.TrimSpace(m)) == "null" }
 	text := func(name string, optional bool) (*string, bool) {
@@ -262,7 +263,7 @@ func readRegistration(body []byte) (*ClientInfo, *string, string) {
 	method, _ := text("token_endpoint_auth_method", true)
 	if method != nil {
 		switch *method {
-		case "none", "client_secret_post", "client_secret_basic", "private_key_jwt":
+		case authNone, authClientSecretPost, authClientSecretBasic, "private_key_jwt":
 			c.TokenEndpointAuthMethod = *method
 		default:
 			fieldErr(&errs, "token_endpoint_auth_method", "Input should be 'none', 'client_secret_post', 'client_secret_basic' or 'private_key_jwt'")
@@ -292,7 +293,7 @@ func (p *Provider) register(w http.ResponseWriter, r *http.Request) {
 	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	fail := func(code, msg string) {
-		WriteJSON(w, 400, map[string]string{"error": code, "error_description": msg})
+		WriteJSON(w, 400, map[string]string{paramError: code, paramErrorDescription: msg})
 	}
 	c, _, problem := readRegistration(body)
 	if problem != "" {
@@ -300,13 +301,13 @@ func (p *Provider) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.TokenEndpointAuthMethod == "" {
-		c.TokenEndpointAuthMethod = "client_secret_post"
+		c.TokenEndpointAuthMethod = authClientSecretPost
 	}
 	if c.TokenEndpointAuthMethod == "private_key_jwt" {
 		fail("invalid_client_metadata", "token_endpoint_auth_method 'private_key_jwt' is not supported")
 		return
 	}
-	if !contains(c.GrantTypes, "authorization_code") {
+	if !contains(c.GrantTypes, grantAuthorizationCode) {
 		fail("invalid_client_metadata", "grant_types must include 'authorization_code'")
 		return
 	}
@@ -315,14 +316,14 @@ func (p *Provider) register(w http.ResponseWriter, r *http.Request) {
 			"the identity-assertion grant requires a pre-registered client")
 		return
 	}
-	if !contains(c.ResponseTypes, "code") {
+	if !contains(c.ResponseTypes, paramCode) {
 		fail("invalid_client_metadata", "response_types must include 'code' for authorization_code grant")
 		return
 	}
 	c.ClientID = uuid4()
 	now := time.Now().Unix()
 	c.ClientIDIssuedAt = &now
-	if c.TokenEndpointAuthMethod != "none" {
+	if c.TokenEndpointAuthMethod != authNone {
 		secret := randomHex(32)
 		zero := int64(0)
 		c.ClientSecret, c.ClientSecretExpiresAt = &secret, &zero
@@ -361,7 +362,7 @@ func (p *Provider) register(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := p.Store.Put("clients", c.ClientID, c, 0); err != nil {
 		p.log.Error("a client could not be stored: " + err.Error())
-		WriteJSON(w, 500, map[string]string{"error": "server_error"})
+		WriteJSON(w, 500, map[string]string{paramError: "server_error"})
 		return
 	}
 	WriteJSON(w, 201, c)
@@ -462,13 +463,13 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	var client *ClientInfo
 	redirect := ""
-	state, hasState := params.get("state")
+	state, hasState := params.get(paramState)
 	answer := func(code, msg string, loadClient bool) {
 		if client == nil && loadClient {
-			client = p.client(params["client_id"])
+			client = p.client(params[paramClientID])
 		}
 		if redirect == "" && client != nil {
-			raw, given := params.get("redirect_uri")
+			raw, given := params.get(paramRedirectURI)
 			var uri *string
 			ok := true
 			if given {
@@ -481,11 +482,11 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		body := map[string]string{"error": code, "error_description": msg}
-		pairs := [][2]string{{"error", code}, {"error_description", msg}}
+		body := map[string]string{paramError: code, paramErrorDescription: msg}
+		pairs := [][2]string{{paramError, code}, {paramErrorDescription, msg}}
 		if hasState {
-			body["state"] = state
-			pairs = append(pairs, [2]string{"state", state})
+			body[paramState] = state
+			pairs = append(pairs, [2]string{paramState, state})
 		}
 		if redirect != "" && client != nil {
 			w.Header().Set("Cache-Control", "no-store")
@@ -496,22 +497,22 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	// AuthorizationRequest's checks, in its field order
 	var errs []string
-	clientID, ok := params.get("client_id")
+	clientID, ok := params.get(paramClientID)
 	if !ok {
-		fieldErr(&errs, "client_id", "Field required")
+		fieldErr(&errs, paramClientID, "Field required")
 	}
 	var redirectURI *string
-	if raw, ok := params.get("redirect_uri"); ok {
+	if raw, ok := params.get(paramRedirectURI); ok {
 		if n, good := urls.AnyURL(raw); good {
 			redirectURI = &n
 		} else {
-			fieldErr(&errs, "redirect_uri", "Input should be a valid URL")
+			fieldErr(&errs, paramRedirectURI, "Input should be a valid URL")
 		}
 	}
 	unsupported := false
 	if rt, ok := params.get("response_type"); !ok {
 		fieldErr(&errs, "response_type", "Field required")
-	} else if rt != "code" {
+	} else if rt != paramCode {
 		fieldErr(&errs, "response_type", "Input should be 'code'")
 		unsupported = true
 	}
@@ -519,7 +520,7 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		fieldErr(&errs, "code_challenge", "Field required")
 	}
-	if m, ok := params.get("code_challenge_method"); ok && m != "S256" {
+	if m, ok := params.get("code_challenge_method"); ok && m != pkceS256 {
 		fieldErr(&errs, "code_challenge_method", "Input should be 'S256'")
 	}
 	if len(errs) > 0 {
@@ -573,11 +574,13 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 }
 
 func orderedError(code, msg, state string, hasState bool) any {
+	//nolint:tagliatelle // RFC 6749 (4.1.2.1) names these fields
 	type withState struct {
 		Error       string `json:"error"`
 		Description string `json:"error_description"`
 		State       string `json:"state"`
 	}
+	//nolint:tagliatelle // RFC 6749 (4.1.2.1) names these fields
 	type without struct {
 		Error       string `json:"error"`
 		Description string `json:"error_description"`
@@ -609,13 +612,13 @@ func validRedirect(c *ClientInfo, uri *string) (string, string) {
 // -- /token ----------------------------------------------------------------------------------------
 
 func tokenError(w http.ResponseWriter, status int, code, msg string) {
-	WriteJSON(w, status, map[string]string{"error": code, "error_description": msg}, "Cache-Control", "no-store",
+	WriteJSON(w, status, map[string]string{paramError: code, paramErrorDescription: msg}, "Cache-Control", "no-store",
 		"Pragma", "no-cache")
 }
 
 // authenticate is the SDK's ClientAuthenticator.
 func (p *Provider) authenticate(r *http.Request, form lastValues) (*ClientInfo, string) {
-	clientID := form["client_id"]
+	clientID := form[paramClientID]
 	if clientID == "" {
 		return nil, "Missing client_id"
 	}
@@ -625,7 +628,7 @@ func (p *Provider) authenticate(r *http.Request, form lastValues) (*ClientInfo, 
 	}
 	var secret *string
 	switch c.TokenEndpointAuthMethod {
-	case "client_secret_basic":
+	case authClientSecretBasic:
 		h := r.Header.Get("Authorization")
 		if !strings.HasPrefix(h, "Basic ") {
 			return nil, "Missing or invalid Basic authentication in Authorization header"
@@ -641,11 +644,11 @@ func (p *Provider) authenticate(r *http.Request, form lastValues) (*ClientInfo, 
 			return nil, "Client ID mismatch in Basic auth"
 		}
 		secret = &s
-	case "client_secret_post":
+	case authClientSecretPost:
 		if s := form["client_secret"]; s != "" {
 			secret = &s
 		}
-	case "none":
+	case authNone:
 	default:
 		return nil, "Unsupported auth method: " + c.TokenEndpointAuthMethod
 	}
@@ -681,10 +684,10 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	form := lastOf(r.PostForm)
 	c, problem := p.authenticate(r, form)
 	if problem != "" {
-		tokenError(w, 401, "invalid_client", problem)
+		tokenError(w, 401, errInvalidClient, problem)
 		return
 	}
-	grantType, ok := form.get("grant_type")
+	grantType, ok := form.get(paramGrantType)
 	var errs []string
 	need := func(names ...string) {
 		for _, n := range names {
@@ -696,17 +699,17 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !ok:
 		errs = append(errs, ": Unable to extract tag using discriminator 'grant_type'")
-	case grantType == "authorization_code":
-		need("code", "client_id", "code_verifier")
-		if raw, ok := form.get("redirect_uri"); ok {
+	case grantType == grantAuthorizationCode:
+		need(paramCode, paramClientID, "code_verifier")
+		if raw, ok := form.get(paramRedirectURI); ok {
 			if _, good := urls.AnyURL(raw); !good {
 				fieldErr(&errs, "authorization_code.redirect_uri", "Input should be a valid URL")
 			}
 		}
-	case grantType == "refresh_token":
-		need("refresh_token", "client_id")
+	case grantType == grantRefreshToken:
+		need(grantRefreshToken, paramClientID)
 	case grantType == "urn:ietf:params:oauth:grant-type:jwt-bearer":
-		need("assertion", "client_id")
+		need("assertion", paramClientID)
 	default:
 		errs = append(errs, fmt.Sprintf(": Input tag '%s' found using 'grant_type' does not match any of the expected tags: "+
 			"'authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'", grantType))
@@ -721,9 +724,9 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	}
 	var out map[string]any
 	switch grantType {
-	case "authorization_code":
+	case grantAuthorizationCode:
 		var entry codeEntry
-		if !p.Store.Get("codes", form["code"], &entry) || entry.Code.ClientID != c.ClientID || entry.Code.ClientID != form["client_id"] {
+		if !p.Store.Get("codes", form[paramCode], &entry) || entry.Code.ClientID != c.ClientID || entry.Code.ClientID != form[paramClientID] {
 			tokenError(w, 400, "invalid_grant", "authorization code does not exist")
 			return
 		}
@@ -731,7 +734,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 			tokenError(w, 400, "invalid_grant", "authorization code has expired")
 			return
 		}
-		given, hasGiven := form.get("redirect_uri")
+		given, hasGiven := form.get(paramRedirectURI)
 		if hasGiven {
 			given, _ = urls.AnyURL(given)
 		}
@@ -756,10 +759,10 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out = p.issue(c.ClientID, entry.Code.Scopes, again.Grant, entry.Code.Resource)
-	case "refresh_token":
-		token := form["refresh_token"]
+	case grantRefreshToken:
+		token := form[grantRefreshToken]
 		var data tokenEntry
-		if !p.Store.Get("refresh", token, &data) || data.ClientID != c.ClientID || data.ClientID != form["client_id"] {
+		if !p.Store.Get("refresh", token, &data) || data.ClientID != c.ClientID || data.ClientID != form[paramClientID] {
 			tokenError(w, 400, "invalid_grant", "refresh token does not exist")
 			return
 		}
@@ -799,6 +802,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, 400, "unsupported_grant_type", "The JWT bearer grant is not supported by this authorization server")
 		return
 	}
+	//nolint:tagliatelle // RFC 6749 (5.1) names these fields
 	type success struct {
 		AccessToken  string `json:"access_token"`
 		TokenType    string `json:"token_type"`
@@ -807,7 +811,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		RefreshToken string `json:"refresh_token"`
 	}
 	scope, _ := out["scope"].(string)
-	WriteJSON(w, 200, success{out["access_token"].(string), "Bearer", out["expires_in"].(int), scope, out["refresh_token"].(string)},
+	WriteJSON(w, 200, success{out["access_token"].(string), "Bearer", out["expires_in"].(int), scope, out[grantRefreshToken].(string)},
 		"Cache-Control", "no-store", "Pragma", "no-cache")
 }
 
@@ -824,12 +828,12 @@ func (p *Provider) revokeRoute(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	_ = r.ParseForm()
 	form := lastOf(r.PostForm)
-	clientID, hasID := form.get("client_id")
+	clientID, hasID := form.get(paramClientID)
 	secret, hasSecret := form.get("client_secret")
 	if basic := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(basic), "basic ") {
 		raw, err := base64.StdEncoding.DecodeString(basic[6:])
 		if err != nil || !utf8.Valid(raw) {
-			WriteJSON(w, 401, map[string]string{"error": "invalid_client"})
+			WriteJSON(w, 401, map[string]string{paramError: errInvalidClient})
 			return
 		}
 		clientID, secret, _ = strings.Cut(string(raw), ":")
@@ -840,13 +844,13 @@ func (p *Provider) revokeRoute(w http.ResponseWriter, r *http.Request) {
 		c = p.client(clientID)
 	}
 	if c == nil {
-		WriteJSON(w, 401, map[string]string{"error": "invalid_client"})
+		WriteJSON(w, 401, map[string]string{paramError: errInvalidClient})
 		return
 	}
-	if c.TokenEndpointAuthMethod != "none" {
+	if c.TokenEndpointAuthMethod != authNone {
 		if !hasSecret || c.ClientSecret == nil || *c.ClientSecret == "" ||
 			subtle.ConstantTimeCompare([]byte(secret), []byte(*c.ClientSecret)) != 1 {
-			WriteJSON(w, 401, map[string]string{"error": "invalid_client"})
+			WriteJSON(w, 401, map[string]string{paramError: errInvalidClient})
 			return
 		}
 	}

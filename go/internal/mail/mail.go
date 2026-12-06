@@ -28,6 +28,9 @@ const (
 	PerInbox   = 20 // higher than one sender's, so that no one sender can keep a person from their code
 	PerSender  = 10
 	sendTimout = 20 * time.Second
+
+	schemeSMTP  = "smtp"
+	schemeSMTPS = "smtps"
 )
 
 const local, domain = `[A-Za-z0-9!#$%&'*+/=?^_` + "`" + `{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_` + "`" + `{|}~-]+)*`, `[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+`
@@ -81,10 +84,10 @@ func ParseSmtp(raw string) (Smtp, error) {
 			}
 		}
 	}
-	if (u.Scheme != "smtp" && u.Scheme != "smtps") || u.Hostname() == "" || strings.Trim(u.Path, "/") != "" || u.Fragment != "" {
+	if (u.Scheme != schemeSMTP && u.Scheme != schemeSMTPS) || u.Hostname() == "" || strings.Trim(u.Path, "/") != "" || u.Fragment != "" {
 		return Smtp{}, errors.New("smtp is smtp://[user:password@]host[:port] or smtps://…")
 	}
-	off := u.Query == "tls=off" && u.Scheme == "smtp"
+	off := u.Query == "tls=off" && u.Scheme == schemeSMTP
 	if u.Query != "" && !off {
 		return Smtp{}, errors.New("smtp takes no option but ?tls=off (on smtp://)")
 	}
@@ -99,13 +102,13 @@ func ParseSmtp(raw string) (Smtp, error) {
 	s := Smtp{Host: u.Hostname(), Port: port, TLS: "starttls"}
 	if port <= 0 {
 		s.Port = 587
-		if u.Scheme == "smtps" {
+		if u.Scheme == schemeSMTPS {
 			s.Port = 465
 		}
 	}
 	if off {
 		s.TLS = "off"
-	} else if u.Scheme == "smtps" {
+	} else if u.Scheme == schemeSMTPS {
 		s.TLS = "implicit"
 	}
 	if hasUser {

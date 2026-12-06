@@ -40,6 +40,8 @@ const (
 	Renewable = "@renew"
 	expires   = "@expires"
 	refresh   = "@refresh"
+	// keyUser is the user name: the users form's field, and the key its grant carries.
+	keyUser = "user"
 	// WrongUserOrPassword is the one answer to a wrong user name or password.
 	WrongUserOrPassword = "Wrong user name or password."
 )
@@ -53,7 +55,7 @@ const (
 	argonTime, argonMemory, argonThreads, argonLength, argonSalt = 3, 64 * 1024, 4, 32, 16
 )
 
-// a check takes a moment and 64 MiB: few at a time
+// a check takes a moment and 64 MiB: few at a time.
 var verifiers = make(chan struct{}, 2)
 
 // HashPassword is an argon2id hash in the PHC format argon2-cffi writes.
@@ -367,7 +369,7 @@ var unreachable = &signin.Rejected{Msg: "The service is unreachable, try again l
 func (s *Service) checkUsers() func(context.Context, map[string]string, signin.Client) (signin.Grant, error) {
 	users, _, _ := config.ParseUsers(*s.Config.Login.Users)
 	return func(_ context.Context, form map[string]string, _ signin.Client) (signin.Grant, error) {
-		name, password := strings.TrimSpace(form["user"]), form["password"]
+		name, password := strings.TrimSpace(form[keyUser]), form["password"]
 		hash, known := users[name]
 		if !known {
 			hash = dummyHash
@@ -375,7 +377,7 @@ func (s *Service) checkUsers() func(context.Context, map[string]string, signin.C
 		if !VerifyPassword(hash, password) || !known {
 			return nil, &signin.Rejected{Msg: WrongUserOrPassword}
 		}
-		return signin.Grant{"user": name}, nil
+		return signin.Grant{keyUser: name}, nil
 	}
 }
 
@@ -595,7 +597,7 @@ func (s *Service) identity() (func(context.Context, map[string]any, signin.Clien
 		}
 		if !a.ok() {
 			return nil, &signin.Rejected{Msg: fmt.Sprintf("%s refused to create a login for %s (HTTP %d).", s.Config.ServiceName,
-				inputs["user"], a.status)}
+				inputs[keyUser], a.status)}
 		}
 		data, _ := a.data()
 		obj, _ := data.(map[string]any)
@@ -630,9 +632,9 @@ func (s *Service) identity() (func(context.Context, map[string]any, signin.Clien
 			return nil, nil // allowed, and the key comes from the link (or is asked for once)
 		}
 		if cred == nil {
-			return signin.Grant{"user": name}, nil
+			return signin.Grant{keyUser: name}, nil
 		}
-		inputs := map[string]string{"user": name}
+		inputs := map[string]string{keyUser: name}
 		if o.UsesAccessToken() {
 			access, ok := claims["access_token"].(string)
 			if !ok || access == "" {
@@ -644,7 +646,7 @@ func (s *Service) identity() (func(context.Context, map[string]any, signin.Clien
 		if err != nil {
 			return nil, err
 		}
-		out := signin.Grant{"user": name}
+		out := signin.Grant{keyUser: name}
 		for k, v := range made {
 			out[k] = v
 		}
@@ -659,11 +661,11 @@ func (s *Service) identity() (func(context.Context, map[string]any, signin.Clien
 	var remint func(context.Context, signin.Grant) (signin.Grant, error)
 	if cred != nil && cred.Renew {
 		remint = func(ctx context.Context, grant signin.Grant) (signin.Grant, error) {
-			user := grant["user"]
+			user := grant[keyUser]
 			if grant[Renewable] != "1" || user == "" {
 				return nil, nil
 			}
-			made, err := mint(ctx, map[string]string{"user": user})
+			made, err := mint(ctx, map[string]string{keyUser: user})
 			if err != nil {
 				return nil, err
 			}
@@ -711,7 +713,7 @@ func (s *Service) app() (func(context.Context, map[string]any, signin.Client) (s
 				return nil, &signin.Rejected{Msg: fmt.Sprintf("%s gave no %s (%s), so %s cannot call it as this person.", a.Name, what,
 					pyRepr(p.Value), s.Config.ServiceName)}
 			}
-			if p.Key == "user" {
+			if p.Key == keyUser {
 				text = strings.TrimSpace(text)
 			}
 			out[p.Key] = text
@@ -733,7 +735,7 @@ func (s *Service) app() (func(context.Context, map[string]any, signin.Client) (s
 	}
 	var userPath []config.Pair
 	for _, p := range a.Take {
-		if p.Key == "user" {
+		if p.Key == keyUser {
 			userPath = append(userPath, p)
 		}
 	}
@@ -742,7 +744,7 @@ func (s *Service) app() (func(context.Context, map[string]any, signin.Client) (s
 		if err != nil {
 			return nil, err
 		}
-		user := who["user"]
+		user := who[keyUser]
 		member := false
 		if a.Groups != "" {
 			if found, ok := config.Pick(answer, a.Groups); ok {
@@ -762,7 +764,7 @@ func (s *Service) app() (func(context.Context, map[string]any, signin.Client) (s
 		if err != nil {
 			return nil, err
 		}
-		out := signin.Grant{"user": user}
+		out := signin.Grant{keyUser: user}
 		for _, g := range []signin.Grant{cred, s.account([]string{user}), lifetime(answer, "")} {
 			for k, v := range g {
 				out[k] = v

@@ -9,6 +9,11 @@ import (
 	"strings"
 )
 
+const (
+	schemeHTTP  = "http"
+	schemeHTTPS = "https"
+)
+
 // Split is a URL in its five parts, as urlsplit gives them.
 type Split struct {
 	Scheme, Netloc, Path, Query, Fragment string
@@ -157,7 +162,7 @@ func Origin(raw string) string {
 // path. ok is false for anything else.
 func HTTPURL(raw string) (string, bool) {
 	s, err := Parse(strings.TrimSpace(raw))
-	if err != nil || (s.Scheme != "http" && s.Scheme != "https") || s.Hostname() == "" {
+	if err != nil || (s.Scheme != schemeHTTP && s.Scheme != schemeHTTPS) || s.Hostname() == "" {
 		return "", false
 	}
 	if _, err := s.Port(); err != nil {
@@ -172,7 +177,7 @@ func AnyURL(raw string) (string, bool) {
 	if err != nil || s.Scheme == "" {
 		return "", false
 	}
-	if s.Scheme == "http" || s.Scheme == "https" {
+	if s.Scheme == schemeHTTP || s.Scheme == schemeHTTPS {
 		if s.Hostname() == "" {
 			return "", false
 		}
@@ -185,7 +190,7 @@ func AnyURL(raw string) (string, bool) {
 
 func (s Split) normal() string {
 	out := s.Scheme + ":"
-	if s.Netloc != "" || s.Scheme == "http" || s.Scheme == "https" {
+	if s.Netloc != "" || s.Scheme == schemeHTTP || s.Scheme == schemeHTTPS {
 		host := s.hostport()
 		at := strings.LastIndexByte(s.Netloc, '@')
 		user := ""
@@ -193,11 +198,11 @@ func (s Split) normal() string {
 			user = s.Netloc[:at+1]
 		}
 		lower := strings.ToLower(host)
-		if p, _ := s.Port(); (s.Scheme == "http" && p == 80) || (s.Scheme == "https" && p == 443) {
+		if p, _ := s.Port(); (s.Scheme == schemeHTTP && p == 80) || (s.Scheme == schemeHTTPS && p == 443) {
 			lower = lower[:strings.LastIndexByte(lower, ':')]
 		}
 		out += "//" + user + lower
-		if s.Path == "" && (s.Scheme == "http" || s.Scheme == "https") {
+		if s.Path == "" && (s.Scheme == schemeHTTP || s.Scheme == schemeHTTPS) {
 			out += "/"
 		}
 	}
