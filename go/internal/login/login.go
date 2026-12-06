@@ -1,0 +1,830 @@
+// Package login is what the config makes of a sign-in (login.py): how the form is checked (users, upstream, exchange,
+// verify), who a provider or the app signed in, the credential made and made again, revoke, and a raw token passed on.
+// Passwords and tokens from the form are never logged.
+package login
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/crypto/argon2"
+
+	"github.com/marceltov/sesamcp/go/internal/config"
+	"github.com/marceltov/sesamcp/go/internal/signin"
+)
+
+const (
+	maxClientName = 64 // a client names itself; apps limit what a key may be called
+	// TokenPrefix starts every code and token the service issues.
+	TokenPrefix = "sesamcp_"
+	// Account is who signed in, where each sign-in gets a key of its own. No placeholder's name.
+	Account = "@account"
+	// Renewable marks a grant whose credential login.oidc.credential made with renew on.
+	Renewable = "@renew"
+	expires   = "@expires"
+	refresh   = "@refresh"
+	// WrongUserOrPassword is the one answer to a wrong user name or password.
+	WrongUserOrPassword = "Wrong user name or password."
+)
+
+var initialize = []byte(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18",` +
+	`"capabilities":{},"clientInfo":{"name":"sesamcp","version":"login-check"}}}`)
+
+// -- argon2id, as argon2-cffi writes it -----------------------------------------------------------
+
+const (
+	argonTime, argonMemory, argonThreads, argonLength, argonSalt = 3, 64 * 1024, 4, 32, 16
+)
+
+// a check takes a moment and 64 MiB: few at a time
+var verifiers = make(chan struct{}, 2)
+
+// HashPassword is an argon2id hash in the PHC format argon2-cffi writes.
+func HashPassword(password string) string {
+	salt := make([]byte, argonSalt)
+	_, _ = rand.Read(salt)
+	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonLength)
+	enc := base64.RawStdEncoding
+	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", argonMemory, argonTime, argonThreads, enc.EncodeToString(salt),
+		enc.EncodeToString(key))
+}
+
+// checked for an unknown user name, so it takes as long as a wrong password and doesn't reveal names
+var dummyHash = HashPassword("not a password anyone has")
+
+// VerifyPassword is whether password matches an argon2id hash.
+func VerifyPassword(hash, password string) bool {
+	parts := strings.Split(hash, "$")
+	if len(parts) != 6 || parts[1] != "argon2id" || parts[2] != "v=19" {
+		return false
+	}
+	var m, t uint32
+	var p uint8
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil || m == 0 || t == 0 || p == 0 || m > 4<<20 {
+		return false
+	}
+	enc := base64.RawStdEncoding
+	salt, err1 := enc.DecodeString(parts[4])
+	want, err2 := enc.DecodeString(parts[5])
+	if err1 != nil || err2 != nil || len(want) == 0 || len(want) > 1024 {
+		return false
+	}
+	verifiers <- struct{}{}
+	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want)))
+	<-verifiers
+	return subtle.ConstantTimeCompare(got, want) == 1
+}
+
+// -- requests the config describes ----------------------------------------------------------------
+
+// header is a value as bytes the app can be sent; what no header can hold is no key the app could know.
+func header(value string) (string, error) {
+	var b strings.Builder
+	for _, r := range value {
+		if r == '\t' || (r >= 0x20 && r <= 0x7e) || (r >= 0x80 && r <= 0xff) {
+			b.WriteByte(byte(r))
+			continue
+		}
+		return "", &signin.Rejected{Msg: "This login holds characters that cannot be sent."}
+	}
+	return b.String(), nil
+}
+
+// Kind is a transport error's kind, as the Python service names it.
+type transportError struct{ kind string }
+
+func (e *transportError) Error() string { return e.kind }
+func (e *transportError) Kind() string  { return e.kind }
+
+func kindOf(err error) string {
+	var ne interface{ Timeout() bool }
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "ReadTimeout"
+	}
+	s := err.Error()
+	switch {
+	case strings.Contains(s, "connection refused"), strings.Contains(s, "no such host"), strings.Contains(s, "connect:"):
+		return "ConnectError"
+	case strings.Contains(s, "unsupported protocol"):
+		return "UnsupportedProtocol"
+	}
+	return "HTTPError"
+}
+
+type answer struct {
+	status int
+	body   []byte
+}
+
+func (a *answer) ok() bool { return a.status >= 200 && a.status < 300 }
+
+// data is the answer's JSON, objects as *config.Map; ok false when it is none.
+func (a *answer) data() (any, bool) {
+	d := json.NewDecoder(bytes.NewReader(a.body))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		return nil, false
+	}
+	if d.More() {
+		return nil, false
+	}
+	return v, true
+}
+
+func (s *Service) send(ctx context.Context, req *config.HTTPRequest, vars map[string]string) (*answer, error) {
+	u, err := config.Render(req.URL, vars)
+	if err != nil {
+		return nil, err
+	}
+	var body io.Reader
+	var rendered any
+	if req.JSON != nil {
+		rendered, err = config.RenderJSON(req.JSON, vars)
+		if err != nil {
+			return nil, err
+		}
+		b, _ := marshal(rendered)
+		body = bytes.NewReader(b)
+	}
+	r, err := http.NewRequestWithContext(ctx, req.Method, u, body)
+	if err != nil {
+		return nil, &transportError{"UnsupportedProtocol"}
+	}
+	if req.JSON != nil {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	for _, h := range req.Headers {
+		v, err := config.Render(h.Value, vars)
+		if err != nil {
+			return nil, err
+		}
+		if v, err = header(v); err != nil {
+			return nil, err
+		}
+		r.Header[http.CanonicalHeaderKey(h.Key)] = []string{v}
+	}
+	resp, err := s.Client.Do(r)
+	if err != nil {
+		return nil, &transportError{kindOf(err)}
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, &transportError{"ReadError"}
+	}
+	return &answer{resp.StatusCode, b}, nil
+}
+
+func marshal(v any) ([]byte, error) {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	err := e.Encode(v)
+	return bytes.TrimRight(b.Bytes(), "\n"), err
+}
+
+// -- the service's sign-in ------------------------------------------------------------------------
+
+// Service is the config's sign-in, with the client its requests go out with.
+type Service struct {
+	Config *config.Service
+	Secret string
+	Client *http.Client
+	keep   map[string]bool
+	log    *slog.Logger
+}
+
+// New makes the sign-in of a config.
+func New(c *config.Service, secret string, client *http.Client) *Service {
+	return &Service{Config: c, Secret: secret, Client: client, keep: c.GrantVariables(), log: slog.Default()}
+}
+
+// HeadersFor is the headers every request to the app carries for this grant: upstream_headers with vars derived.
+func (s *Service) HeadersFor(grant signin.Grant) ([][2]string, error) {
+	vars, err := config.ComputeVars(s.Config.Vars, grant)
+	if err != nil {
+		return nil, err
+	}
+	out := make([][2]string, 0, len(s.Config.UpstreamHeaders))
+	for _, h := range s.Config.UpstreamHeaders {
+		v, err := config.Render(h.Value, vars)
+		if err != nil {
+			return nil, err
+		}
+		if v, err = header(v); err != nil {
+			return nil, err
+		}
+		out = append(out, [2]string{strings.ToLower(h.Key), v})
+	}
+	return out, nil
+}
+
+func (s *Service) trimmed(values map[string]string) signin.Grant {
+	out := signin.Grant{}
+	for k, v := range values {
+		if s.keep[k] {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func (s *Service) account(names []string) signin.Grant {
+	any := false
+	for i, n := range names {
+		names[i] = strings.ToLower(strings.TrimSpace(n))
+		any = any || names[i] != ""
+	}
+	if s.Secret == "" || !any {
+		return nil
+	}
+	m := hmac.New(sha256.New, []byte(s.Secret))
+	m.Write([]byte("account\x00" + strings.Join(names, "\x00")))
+	return signin.Grant{Account: hex.EncodeToString(m.Sum(nil))}
+}
+
+// formValues is the form's values by field; text fields are trimmed (a pasted code), passwords never are.
+func (s *Service) formValues(form map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, f := range s.Config.Fields {
+		v := form[f.Name]
+		trim := f.Type != "password"
+		if f.Trim != nil {
+			trim = *f.Trim
+		}
+		if trim {
+			v = strings.TrimSpace(v)
+		}
+		out[f.Name] = v
+	}
+	return out
+}
+
+func clip(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
+}
+
+// said is the app's own words for a refusal.
+func (s *Service) said(a *answer, paths []string) string {
+	data, ok := a.data()
+	if !ok {
+		return ""
+	}
+	for _, path := range paths {
+		v, found := config.Pick(data, path)
+		if !found {
+			continue
+		}
+		text := ""
+		switch t := v.(type) {
+		case string:
+			text = t
+		case []any:
+			parts := make([]string, 0, len(t))
+			all := true
+			for _, x := range t {
+				xs, isText := x.(string)
+				all = all && isText
+				parts = append(parts, xs)
+			}
+			if !all {
+				continue
+			}
+			text = strings.Join(parts, " ")
+		default:
+			continue
+		}
+		if strings.TrimSpace(text) != "" {
+			return s.Config.ServiceName + ": " + clip(strings.TrimSpace(text), 300)
+		}
+	}
+	return ""
+}
+
+func pyStr(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case json.Number:
+		return t.String()
+	case bool:
+		if t {
+			return "True"
+		}
+		return "False"
+	case nil:
+		return "None"
+	}
+	b, _ := marshal(v)
+	return string(b)
+}
+
+func (s *Service) refusal(a *answer, field string, reason []string) string {
+	if field != "" {
+		if data, ok := a.data(); ok {
+			if code, found := config.Pick(data, field); found && code != nil {
+				if m, ok := s.Config.Messages.Get(pyStr(code)); ok {
+					return m
+				}
+			}
+		}
+	}
+	if m, ok := s.Config.Messages.Get(strconv.Itoa(a.status)); ok {
+		return m
+	}
+	if said := s.said(a, reason); said != "" {
+		return said
+	}
+	return fmt.Sprintf("The login was refused (HTTP %d).", a.status)
+}
+
+var unreachable = &signin.Rejected{Msg: "The service is unreachable, try again later."}
+
+func (s *Service) checkUsers() func(context.Context, map[string]string, signin.Client) (signin.Grant, error) {
+	users, _, _ := config.ParseUsers(*s.Config.Login.Users)
+	return func(_ context.Context, form map[string]string, _ signin.Client) (signin.Grant, error) {
+		name, password := strings.TrimSpace(form["user"]), form["password"]
+		hash, known := users[name]
+		if !known {
+			hash = dummyHash
+		}
+		if !VerifyPassword(hash, password) || !known {
+			return nil, &signin.Rejected{Msg: WrongUserOrPassword}
+		}
+		return signin.Grant{"user": name}, nil
+	}
+}
+
+func (s *Service) checkUpstream() func(context.Context, map[string]string, signin.Client) (signin.Grant, error) {
+	return func(ctx context.Context, form map[string]string, _ signin.Client) (signin.Grant, error) {
+		values := s.formValues(form)
+		headers, err := s.HeadersFor(values)
+		if err != nil {
+			return nil, err
+		}
+		r, err := http.NewRequestWithContext(ctx, http.MethodPost, s.Config.Upstream, bytes.NewReader(initialize))
+		if err != nil {
+			return nil, unreachable
+		}
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		for _, h := range headers {
+			r.Header[http.CanonicalHeaderKey(h[0])] = []string{h[1]}
+		}
+		resp, err := s.Client.Do(r)
+		if err != nil {
+			s.log.Warn("login check: the upstream is unreachable: " + kindOf(err))
+			return nil, unreachable
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, &signin.Rejected{Msg: fmt.Sprintf("The service refused these credentials (HTTP %d).", resp.StatusCode)}
+		}
+		return s.trimmed(values), nil
+	}
+}
+
+func (s *Service) ask(ctx context.Context, req *config.HTTPRequest, vars map[string]string, field string, reason []string) (*answer, error) {
+	a, err := s.send(ctx, req, vars)
+	if err != nil {
+		var te *transportError
+		if errors.As(err, &te) {
+			s.log.Warn("login check: the login URL is unreachable: " + te.kind)
+			return nil, unreachable
+		}
+		return nil, err
+	}
+	if !a.ok() {
+		return nil, &signin.Rejected{Msg: s.refusal(a, field, reason)}
+	}
+	return a, nil
+}
+
+func (s *Service) checkForm() func(context.Context, map[string]string, signin.Client) (signin.Grant, error) {
+	login := s.Config.Login
+	switch login.FormKind() {
+	case "users":
+		return s.checkUsers()
+	case "upstream":
+		return s.checkUpstream()
+	}
+	verify, exchange := login.Verify, login.Exchange
+	labels := map[string]string{}
+	for _, f := range s.Config.Fields {
+		labels[f.Name] = f.Label
+	}
+	byKey := func(ctx context.Context, values map[string]string) (signin.Grant, error) {
+		if _, err := s.ask(ctx, &verify.Request, values, verify.Error, verify.Reason); err != nil {
+			return nil, err
+		}
+		return s.trimmed(values), nil
+	}
+	byExchange := func(ctx context.Context, values map[string]string, clientName string) (signin.Grant, error) {
+		vars := map[string]string{}
+		for k, v := range values {
+			vars[k] = v
+		}
+		random := make([]byte, 2)
+		_, _ = rand.Read(random)
+		vars["client_name"] = clip(clientName, maxClientName)
+		vars["date"] = time.Now().Format("2006-01-02")
+		vars["random"] = hex.EncodeToString(random)
+		for _, step := range exchange.Steps {
+			a, err := s.ask(ctx, &step.Request, vars, exchange.Error, exchange.Reason)
+			if err != nil {
+				return nil, err
+			}
+			data, _ := a.data()
+			for _, take := range step.Take {
+				v, found := config.Pick(data, take.Value)
+				text, ok := config.PyStr(v)
+				if !found || !ok || text == "" {
+					return nil, &signin.Rejected{Msg: "The login answer holds no " + pyRepr(take.Value) + "."}
+				}
+				vars[take.Key] = text
+			}
+		}
+		out := s.trimmed(vars)
+		var names []string
+		fields := map[string]bool{}
+		for _, f := range exchange.Fields {
+			fields[f] = true
+		}
+		for _, f := range s.Config.Fields {
+			if fields[f.Name] && f.Type != "password" {
+				names = append(names, values[f.Name])
+			}
+		}
+		for k, v := range s.account(names) {
+			out[k] = v
+		}
+		return out, nil
+	}
+	return func(ctx context.Context, form map[string]string, who signin.Client) (signin.Grant, error) {
+		values := s.formValues(form)
+		if verify == nil || exchange == nil {
+			if verify != nil {
+				return byKey(ctx, values)
+			}
+			return byExchange(ctx, values, who.Name)
+		}
+		filled := func(names []string) bool {
+			for _, n := range names {
+				if strings.TrimSpace(values[n]) != "" {
+					return true
+				}
+			}
+			return false
+		}
+		key, password := filled(verify.Fields), filled(exchange.Fields)
+		if key == password {
+			names := func(ns []string) string {
+				out := make([]string, len(ns))
+				for i, n := range ns {
+					out[i] = labels[n]
+				}
+				return strings.Join(out, ", ")
+			}
+			return nil, &signin.Rejected{Msg: fmt.Sprintf("Fill in either %s, or %s.", names(verify.Fields), names(exchange.Fields))}
+		}
+		missing := func(names []string) error {
+			var empty []string
+			for _, n := range names {
+				if strings.TrimSpace(values[n]) == "" {
+					empty = append(empty, labels[n])
+				}
+			}
+			if len(empty) > 0 {
+				return &signin.Rejected{Msg: "Also fill in: " + strings.Join(empty, ", ") + "."}
+			}
+			return nil
+		}
+		only := func(names []string) map[string]string {
+			out := map[string]string{}
+			for _, n := range names {
+				out[n] = values[n]
+			}
+			return out
+		}
+		if key {
+			if err := missing(verify.Fields); err != nil {
+				return nil, err
+			}
+			// only this way's values: the other way's empty fields are no part of the grant
+			return byKey(ctx, only(verify.Fields))
+		}
+		optional := map[string]bool{}
+		for _, n := range exchange.Optional {
+			optional[n] = true
+		}
+		var needed []string
+		for _, n := range exchange.Fields {
+			if !optional[n] {
+				needed = append(needed, n)
+			}
+		}
+		if err := missing(needed); err != nil {
+			return nil, err
+		}
+		return byExchange(ctx, only(exchange.Fields), who.Name)
+	}
+}
+
+func pyRepr(s string) string {
+	q := "'"
+	if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
+		q = `"`
+	}
+	return q + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), q, `\`+q) + q
+}
+
+func number(v any) (float64, bool) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	f, err := n.Float64()
+	return f, err == nil
+}
+
+// identity is login.oidc: who the provider signed in, and with credential the upstream's credential made for them.
+func (s *Service) identity() (func(context.Context, map[string]any, signin.Client) (signin.Grant, error), func(context.Context, signin.Grant) (signin.Grant, error)) {
+	o := s.Config.Login.Oidc
+	users, groups := map[string]bool{}, map[string]bool{}
+	for _, u := range o.AllowedUsers {
+		users[u] = true
+	}
+	for _, g := range o.AllowedGroups {
+		groups[g] = true
+	}
+	cred := o.Credential
+	mint := func(ctx context.Context, inputs map[string]string) (signin.Grant, error) {
+		a, err := s.send(ctx, &cred.Request, inputs)
+		if err != nil {
+			var te *transportError
+			if errors.As(err, &te) {
+				s.log.Warn("login: the credential URL is unreachable: " + te.kind)
+				return nil, unreachable
+			}
+			return nil, err
+		}
+		if !a.ok() {
+			return nil, &signin.Rejected{Msg: fmt.Sprintf("%s refused to create a login for %s (HTTP %d).", s.Config.ServiceName,
+				inputs["user"], a.status)}
+		}
+		data, _ := a.data()
+		obj, _ := data.(map[string]any)
+		token, ok := obj[cred.Token].(string)
+		if !ok || token == "" {
+			return nil, &signin.Rejected{Msg: "The answer holds no " + pyRepr(cred.Token) + "."}
+		}
+		out := signin.Grant{cred.Variable: token}
+		if e, ok := number(obj["expires_in"]); cred.Renew && ok && e > 0 {
+			out[expires] = strconv.FormatInt(int64(float64(time.Now().Unix())+e), 10)
+		}
+		return out, nil
+	}
+	check := func(ctx context.Context, claims map[string]any, _ signin.Client) (signin.Grant, error) {
+		name, _ := claims[o.UserClaim].(string)
+		name = strings.TrimSpace(name)
+		member := false
+		if gs, ok := claims["groups"].([]any); ok {
+			for _, g := range gs {
+				if gs, ok := g.(string); ok && groups[gs] {
+					member = true
+				}
+			}
+		}
+		if name == "" {
+			return nil, &signin.Rejected{Msg: fmt.Sprintf("%s sent no %s for this account.", o.Name, o.UserClaim)}
+		}
+		if !users[name] && !member {
+			return nil, &signin.Rejected{Msg: fmt.Sprintf("%s may not use %s.", name, s.Config.ServiceName)}
+		}
+		if o.Link {
+			return nil, nil // allowed, and the key comes from the link (or is asked for once)
+		}
+		if cred == nil {
+			return signin.Grant{"user": name}, nil
+		}
+		inputs := map[string]string{"user": name}
+		if o.UsesAccessToken() {
+			access, ok := claims["access_token"].(string)
+			if !ok || access == "" {
+				return nil, &signin.Rejected{Msg: fmt.Sprintf("%s sent no access token to create the %s login.", o.Name, s.Config.ServiceName)}
+			}
+			inputs["access_token"] = access
+		}
+		made, err := mint(ctx, inputs)
+		if err != nil {
+			return nil, err
+		}
+		out := signin.Grant{"user": name}
+		for k, v := range made {
+			out[k] = v
+		}
+		for k, v := range s.account([]string{name}) {
+			out[k] = v
+		}
+		if cred.Renew {
+			out[Renewable] = "1"
+		}
+		return out, nil
+	}
+	var remint func(context.Context, signin.Grant) (signin.Grant, error)
+	if cred != nil && cred.Renew {
+		remint = func(ctx context.Context, grant signin.Grant) (signin.Grant, error) {
+			user := grant["user"]
+			if grant[Renewable] != "1" || user == "" {
+				return nil, nil
+			}
+			made, err := mint(ctx, map[string]string{"user": user})
+			if err != nil {
+				return nil, err
+			}
+			out := signin.Grant{}
+			for k, v := range grant {
+				if k != expires {
+					out[k] = v
+				}
+			}
+			for k, v := range made {
+				out[k] = v
+			}
+			return out, nil
+		}
+	}
+	return check, remint
+}
+
+// app is login.app: the token answer says who it is and holds the credential; both are taken by take.
+func (s *Service) app() (func(context.Context, map[string]any, signin.Client) (signin.Grant, error), func(context.Context, signin.Grant, map[string]any) (signin.Grant, error)) {
+	a := s.Config.Login.App
+	users, groups := map[string]bool{}, map[string]bool{}
+	for _, u := range a.AllowedUsers {
+		users[u] = true
+	}
+	for _, g := range a.AllowedGroups {
+		groups[g] = true
+	}
+	took := func(answer map[string]any, paths []config.Pair, what string) (signin.Grant, error) {
+		out := signin.Grant{}
+		for _, p := range paths {
+			v, found := config.Pick(answer, p.Value)
+			text, ok := "", false
+			if found {
+				switch t := v.(type) {
+				case string:
+					text, ok = t, true
+				case json.Number:
+					if !strings.ContainsAny(t.String(), ".eE") {
+						text, ok = t.String(), true
+					}
+				}
+			}
+			if !ok || strings.TrimSpace(text) == "" {
+				return nil, &signin.Rejected{Msg: fmt.Sprintf("%s gave no %s (%s), so %s cannot call it as this person.", a.Name, what,
+					pyRepr(p.Value), s.Config.ServiceName)}
+			}
+			if p.Key == "user" {
+				text = strings.TrimSpace(text)
+			}
+			out[p.Key] = text
+		}
+		return out, nil
+	}
+	lifetime := func(answer map[string]any, kept string) signin.Grant {
+		out := signin.Grant{}
+		if n, ok := answer["refresh_token"].(string); ok && n != "" {
+			kept = n
+		}
+		if kept != "" {
+			out[refresh] = kept
+		}
+		if e, ok := number(answer["expires_in"]); ok && e > 0 {
+			out[expires] = strconv.FormatInt(int64(float64(time.Now().Unix())+e), 10)
+		}
+		return out
+	}
+	var userPath []config.Pair
+	for _, p := range a.Take {
+		if p.Key == "user" {
+			userPath = append(userPath, p)
+		}
+	}
+	check := func(_ context.Context, answer map[string]any, _ signin.Client) (signin.Grant, error) {
+		who, err := took(answer, userPath, "user name")
+		if err != nil {
+			return nil, err
+		}
+		user := who["user"]
+		member := false
+		if a.Groups != "" {
+			if found, ok := config.Pick(answer, a.Groups); ok {
+				if list, ok := found.([]any); ok {
+					for _, g := range list {
+						if gs, ok := g.(string); ok && groups[gs] {
+							member = true
+						}
+					}
+				}
+			}
+		}
+		if !users[user] && !member {
+			return nil, &signin.Rejected{Msg: fmt.Sprintf("%s may not use %s.", user, s.Config.ServiceName)}
+		}
+		cred, err := took(answer, a.CredentialTake(), "credential")
+		if err != nil {
+			return nil, err
+		}
+		out := signin.Grant{"user": user}
+		for _, g := range []signin.Grant{cred, s.account([]string{user}), lifetime(answer, "")} {
+			for k, v := range g {
+				out[k] = v
+			}
+		}
+		return out, nil
+	}
+	renew := func(_ context.Context, grant signin.Grant, answer map[string]any) (signin.Grant, error) {
+		cred, err := took(answer, a.CredentialTake(), "credential")
+		if err != nil {
+			return nil, err
+		}
+		out := signin.Grant{}
+		for k, v := range grant {
+			if k != refresh && k != expires {
+				out[k] = v
+			}
+		}
+		for _, g := range []signin.Grant{cred, lifetime(answer, grant[refresh])} {
+			for k, v := range g {
+				out[k] = v
+			}
+		}
+		return out, nil
+	}
+	return check, renew
+}
+
+// Hooks is the sign-in of the config.
+func (s *Service) Hooks() signin.Hooks {
+	c := s.Config
+	var h signin.Hooks
+	if c.Login.App != nil {
+		h.CheckIdentity, h.Renew = s.app()
+	} else if c.Login.Oidc != nil {
+		h.CheckIdentity, h.Remint = s.identity()
+		h.Link = c.Login.Oidc.Link
+	}
+	if c.Login.FormKind() != "" {
+		h.CheckLogin = s.checkForm()
+	}
+	if c.Revoke != nil {
+		needed := c.RevokeNeeds()
+		h.OnRevoke = func(ctx context.Context, grant signin.Grant) error {
+			for n := range needed {
+				if _, ok := grant[n]; !ok {
+					return nil // a pasted key has no id to revoke: it stays the person's
+				}
+			}
+			vars, err := config.ComputeVars(c.Vars, grant)
+			if err != nil {
+				return err
+			}
+			_, err = s.send(ctx, c.Revoke, vars)
+			return err
+		}
+	}
+	if c.StaticTokens != "" {
+		variable := c.StaticTokens
+		h.VerifyStatic = func(token string) signin.Grant {
+			token = strings.TrimSpace(strings.TrimPrefix(token, "Bearer "))
+			if token == "" {
+				return nil
+			}
+			return signin.Grant{variable: token} // the upstream decides whether it's valid
+		}
+	}
+	return h
+}

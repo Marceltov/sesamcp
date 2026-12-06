@@ -1,0 +1,864 @@
+package signin
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/marceltov/sesamcp/go/internal/urls"
+)
+
+// WriteJSON answers with compact JSON, as Starlette's JSONResponse and pydantic write it.
+func WriteJSON(w http.ResponseWriter, status int, v any, headers ...string) {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	_ = e.Encode(v)
+	body := bytes.TrimRight(b.Bytes(), "\n")
+	for i := 0; i+1 < len(headers); i += 2 {
+		w.Header().Set(headers[i], headers[i+1])
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+// Empty answers with a status and nothing else.
+func Empty(w http.ResponseWriter, status int) {
+	w.Header().Set("Content-Length", "0")
+	w.WriteHeader(status)
+}
+
+// Redirect answers with a redirect, as Starlette's RedirectResponse does.
+func Redirect(w http.ResponseWriter, to string, status int) {
+	w.Header().Set("Location", quoteURL(to))
+	Empty(w, status)
+}
+
+// quoteURL is Starlette's quote(url, safe=":/%#?=@[]!$&'()*+,;").
+func quoteURL(s string) string {
+	const safe = ":/%#?=@[]!$&'()*+,;" + "_.-~"
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte(safe, c) >= 0 {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+// CORS lets a page on another site read the answer, as the SDK's cors_middleware does.
+func CORS(h http.HandlerFunc, methods string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Methods", methods)
+			w.Header().Set("Access-Control-Max-Age", "600")
+			w.Header().Set("Access-Control-Allow-Headers", "Accept, Accept-Language, Content-Language, Content-Type, mcp-protocol-version")
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("Content-Length", "2")
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte("OK"))
+			return
+		}
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		h(w, r)
+	}
+}
+
+// Metadata is the authorization server's document (RFC 8414), with the RFC 9207 flag.
+func (p *Provider) Metadata() any {
+	type metadata struct {
+		Issuer                        string   `json:"issuer"`
+		AuthorizationEndpoint         string   `json:"authorization_endpoint"`
+		TokenEndpoint                 string   `json:"token_endpoint"`
+		RegistrationEndpoint          string   `json:"registration_endpoint"`
+		ResponseTypes                 []string `json:"response_types_supported"`
+		GrantTypes                    []string `json:"grant_types_supported"`
+		TokenAuthMethods              []string `json:"token_endpoint_auth_methods_supported"`
+		RevocationEndpoint            string   `json:"revocation_endpoint"`
+		RevocationAuthMethods         []string `json:"revocation_endpoint_auth_methods_supported"`
+		CodeChallengeMethods          []string `json:"code_challenge_methods_supported"`
+		AuthorizationResponseIssParam bool     `json:"authorization_response_iss_parameter_supported"`
+	}
+	methods := []string{"none", "client_secret_post", "client_secret_basic"}
+	return metadata{p.issuer, p.base + "/authorize", p.base + "/token", p.base + "/register", []string{"code"},
+		[]string{"authorization_code", "refresh_token"}, methods, p.base + "/revoke", methods, []string{"S256"}, true}
+}
+
+func (p *Provider) metadata(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodOptions {
+		Empty(w, http.StatusMethodNotAllowed)
+		return
+	}
+	WriteJSON(w, 200, p.Metadata(), "Cache-Control", "public, max-age=3600")
+}
+
+// Routes are the authorization server's and the sign-in's.
+func (p *Provider) Routes(mux *http.ServeMux) {
+	mux.HandleFunc(metadataPath, CORS(p.metadata, "GET, OPTIONS"))
+	mux.HandleFunc("/authorize", p.authorize)
+	mux.HandleFunc("/token", CORS(p.token, "POST, OPTIONS"))
+	mux.HandleFunc("/register", CORS(p.register, "POST, OPTIONS"))
+	mux.HandleFunc("/revoke", p.revokeRoute)
+	mux.HandleFunc("/login", p.login)
+	if p.Remote != nil {
+		mux.HandleFunc("/login/callback", method(p.callback, http.MethodGet))
+	}
+	if p.Email != nil {
+		mux.HandleFunc("/login/code", method(p.code, http.MethodPost))
+	}
+	if p.link {
+		mux.HandleFunc("/login/link", method(p.linkRoute, http.MethodPost))
+	}
+}
+
+func method(h http.HandlerFunc, allowed ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		for _, m := range allowed {
+			if r.Method == m || (m == http.MethodGet && r.Method == http.MethodHead) {
+				h(w, r)
+				return
+			}
+		}
+		w.Header().Set("Allow", strings.Join(allowed, ", "))
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Length", "18")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_, _ = w.Write([]byte("Method Not Allowed"))
+	}
+}
+
+// -- registration ----------------------------------------------------------------------------------
+
+const (
+	loopbackHosts = "localhost 127.0.0.1 ::1"
+)
+
+var scripting = map[string]bool{"javascript": true, "data": true, "vbscript": true, "file": true, "blob": true, "about": true}
+
+// safeRedirect is where a code may go: https, this computer, or an installed app's own scheme; never something a browser
+// would run.
+func safeRedirect(uri string) bool {
+	u, _ := urls.Parse(uri)
+	if u.Scheme == "http" {
+		h := u.Hostname()
+		return h != "" && strings.Contains(" "+loopbackHosts+" ", " "+h+" ")
+	}
+	return u.Scheme != "" && !scripting[u.Scheme]
+}
+
+type regError struct{ code, msg string }
+
+func fieldErr(errs *[]string, loc, msg string) { *errs = append(*errs, loc+": "+msg) }
+
+// readRegistration is OAuthClientMetadata.model_validate_json.
+func readRegistration(body []byte) (*ClientInfo, *string, string) {
+	var raw map[string]json.RawMessage
+	d := json.NewDecoder(bytes.NewReader(body))
+	if err := d.Decode(&raw); err != nil || raw == nil {
+		return nil, nil, "Invalid JSON: the body is no JSON object"
+	}
+	var errs []string
+	c := &ClientInfo{ResponseTypes: []string{"code"}, GrantTypes: []string{"authorization_code", "refresh_token"},
+		ApplicationType: "native"}
+	isNull := func(m json.RawMessage) bool { return string(bytes.TrimSpace(m)) == "null" }
+	text := func(name string, optional bool) (*string, bool) {
+		m, ok := raw[name]
+		if !ok || (optional && isNull(m)) {
+			return nil, ok
+		}
+		var s string
+		if json.Unmarshal(m, &s) != nil {
+			fieldErr(&errs, name, "Input should be a valid string")
+			return nil, true
+		}
+		return &s, true
+	}
+	list := func(name string) (*[]string, bool) {
+		m, ok := raw[name]
+		if !ok || isNull(m) {
+			return nil, ok
+		}
+		var items []json.RawMessage
+		if json.Unmarshal(m, &items) != nil {
+			fieldErr(&errs, name, "Input should be a valid list")
+			return nil, true
+		}
+		out := []string{}
+		for i, it := range items {
+			var s string
+			if json.Unmarshal(it, &s) != nil {
+				fieldErr(&errs, fmt.Sprintf("%s.%d", name, i), "Input should be a valid string")
+				continue
+			}
+			out = append(out, s)
+		}
+		return &out, true
+	}
+	if l, ok := list("response_types"); ok && l != nil {
+		c.ResponseTypes = *l
+	} else if ok {
+		fieldErr(&errs, "response_types", "Input should be a valid list")
+	}
+	c.Scope, _ = text("scope", true)
+	c.ClientName, _ = text("client_name", true)
+	for name, at := range map[string]**string{"client_uri": &c.ClientURI, "logo_uri": &c.LogoURI, "tos_uri": &c.TosURI,
+		"policy_uri": &c.PolicyURI, "jwks_uri": &c.JwksURI} {
+		s, _ := text(name, true)
+		if s == nil || *s == "" {
+			continue
+		}
+		n, ok := urls.HTTPURL(*s)
+		if !ok {
+			fieldErr(&errs, name, "Input should be a valid URL")
+			continue
+		}
+		*at = &n
+	}
+	c.Contacts, _ = list("contacts")
+	if m, ok := raw["jwks"]; ok && !isNull(m) {
+		var v any
+		_ = json.Unmarshal(m, &v)
+		c.Jwks = v
+	}
+	c.SoftwareID, _ = text("software_id", true)
+	c.SoftwareVersion, _ = text("software_version", true)
+	if m, ok := raw["redirect_uris"]; !ok {
+		fieldErr(&errs, "redirect_uris", "Field required")
+	} else if !isNull(m) {
+		l, _ := list("redirect_uris")
+		if l != nil {
+			if len(*l) == 0 {
+				fieldErr(&errs, "redirect_uris", "List should have at least 1 item after validation, not 0")
+			}
+			norm := []string{}
+			for i, u := range *l {
+				n, ok := urls.AnyURL(u)
+				if !ok {
+					fieldErr(&errs, fmt.Sprintf("redirect_uris.%d", i), "Input should be a valid URL")
+					continue
+				}
+				norm = append(norm, n)
+			}
+			c.RedirectURIs = &norm
+		}
+	}
+	method, _ := text("token_endpoint_auth_method", true)
+	if method != nil {
+		switch *method {
+		case "none", "client_secret_post", "client_secret_basic", "private_key_jwt":
+			c.TokenEndpointAuthMethod = *method
+		default:
+			fieldErr(&errs, "token_endpoint_auth_method", "Input should be 'none', 'client_secret_post', 'client_secret_basic' or 'private_key_jwt'")
+		}
+	}
+	if l, ok := list("grant_types"); ok && l != nil {
+		c.GrantTypes = *l
+	} else if ok {
+		fieldErr(&errs, "grant_types", "Input should be a valid list")
+	}
+	if a, ok := text("application_type", false); ok && a != nil {
+		if *a != "web" && *a != "native" {
+			fieldErr(&errs, "application_type", "Input should be 'web' or 'native'")
+		}
+		c.ApplicationType = *a
+	}
+	if len(errs) > 0 {
+		return nil, nil, strings.Join(errs, "\n")
+	}
+	return c, method, ""
+}
+
+func (p *Provider) register(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		Empty(w, http.StatusMethodNotAllowed)
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	fail := func(code, msg string) {
+		WriteJSON(w, 400, map[string]string{"error": code, "error_description": msg})
+	}
+	c, _, problem := readRegistration(body)
+	if problem != "" {
+		fail("invalid_client_metadata", problem)
+		return
+	}
+	if c.TokenEndpointAuthMethod == "" {
+		c.TokenEndpointAuthMethod = "client_secret_post"
+	}
+	if c.TokenEndpointAuthMethod == "private_key_jwt" {
+		fail("invalid_client_metadata", "token_endpoint_auth_method 'private_key_jwt' is not supported")
+		return
+	}
+	if !contains(c.GrantTypes, "authorization_code") {
+		fail("invalid_client_metadata", "grant_types must include 'authorization_code'")
+		return
+	}
+	if contains(c.GrantTypes, "urn:ietf:params:oauth:grant-type:jwt-bearer") {
+		fail("invalid_client_metadata", "grant_types must not include 'urn:ietf:params:oauth:grant-type:jwt-bearer'; "+
+			"the identity-assertion grant requires a pre-registered client")
+		return
+	}
+	if !contains(c.ResponseTypes, "code") {
+		fail("invalid_client_metadata", "response_types must include 'code' for authorization_code grant")
+		return
+	}
+	c.ClientID = uuid4()
+	now := time.Now().Unix()
+	c.ClientIDIssuedAt = &now
+	if c.TokenEndpointAuthMethod != "none" {
+		secret := randomHex(32)
+		zero := int64(0)
+		c.ClientSecret, c.ClientSecretExpiresAt = &secret, &zero
+	}
+	// The name is shown on the sign-in page, so no control or format characters (a bidi override could disguise it). A
+	// registration is a row anyone can make, so it stays small.
+	if c.ClientName != nil && *c.ClientName != "" {
+		name := *c.ClientName
+		bad := utf8.RuneCountInString(name) > 100
+		for _, ch := range name {
+			bad = bad || unicode.Is(unicode.Cc, ch) || unicode.Is(unicode.Cf, ch)
+		}
+		if bad {
+			fail("invalid_client_metadata", "client_name: at most 100 printable characters.")
+			return
+		}
+	}
+	var uris []string
+	if c.RedirectURIs != nil {
+		uris = *c.RedirectURIs
+	}
+	size, _ := json.Marshal(c)
+	tooLong := false
+	for _, u := range uris {
+		tooLong = tooLong || len(u) > 512
+	}
+	if len(uris) > 5 || tooLong || len(size) > 16*1024 {
+		fail("invalid_client_metadata", "This registration is too large.")
+		return
+	}
+	for _, u := range uris {
+		if !safeRedirect(u) {
+			fail("invalid_redirect_uri", "A redirect URI is https, http on this computer (localhost), or an app's own scheme.")
+			return
+		}
+	}
+	if err := p.Store.Put("clients", c.ClientID, c, 0); err != nil {
+		p.log.Error("a client could not be stored: " + err.Error())
+		WriteJSON(w, 500, map[string]string{"error": "server_error"})
+		return
+	}
+	WriteJSON(w, 201, c)
+}
+
+func randomHex(n int) string {
+	raw := make([]byte, n)
+	_, _ = rand.Read(raw)
+	return hex.EncodeToString(raw)
+}
+
+// uuid4 is a random UUID, as a client id.
+func uuid4() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// -- /authorize ------------------------------------------------------------------------------------
+
+// lastValues is a form or a query, each name with its last value, as Starlette's multi-dicts give it.
+type lastValues map[string]string
+
+func lastOf(v url.Values) lastValues {
+	out := lastValues{}
+	for k, vs := range v {
+		if len(vs) > 0 {
+			out[k] = vs[len(vs)-1]
+		}
+	}
+	return out
+}
+
+func (v lastValues) get(k string) (string, bool) {
+	s, ok := v[k]
+	return s, ok
+}
+
+// redirectWith is the SDK's construct_redirect_uri: the redirect URI with more query parameters.
+func redirectWith(base string, params ...[2]string) string {
+	u, _ := urls.Parse(base)
+	var pairs [][2]string
+	if u.Query != "" {
+		parsed, _ := url.ParseQuery(u.Query)
+		for _, part := range strings.Split(u.Query, "&") {
+			k, _, _ := strings.Cut(part, "=")
+			key, _ := url.QueryUnescape(k)
+			for _, v := range parsed[key] {
+				if v != "" {
+					pairs = append(pairs, [2]string{key, v})
+				}
+			}
+			delete(parsed, key)
+		}
+	}
+	pairs = append(pairs, params...)
+	out := ""
+	if u.Scheme != "" {
+		out = u.Scheme + ":"
+	}
+	if u.Netloc != "" || u.Scheme == "http" || u.Scheme == "https" {
+		out += "//" + u.Netloc
+	}
+	out += u.Path
+	if q := query(pairs...); q != "" {
+		out += "?" + q
+	}
+	if u.Fragment != "" {
+		out += "#" + u.Fragment
+	}
+	return out
+}
+
+func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
+	var params lastValues
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		params = lastOf(r.URL.Query())
+	case http.MethodPost:
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		_ = r.ParseForm()
+		params = lastOf(r.PostForm)
+	default:
+		Empty(w, http.StatusMethodNotAllowed)
+		return
+	}
+	var client *ClientInfo
+	redirect := ""
+	state, hasState := params.get("state")
+	answer := func(code, msg string, loadClient bool) {
+		if client == nil && loadClient {
+			client = p.client(params["client_id"])
+		}
+		if redirect == "" && client != nil {
+			raw, given := params.get("redirect_uri")
+			var uri *string
+			ok := true
+			if given {
+				n, good := urls.AnyURL(raw)
+				ok, uri = good, &n
+			}
+			if ok {
+				if to, err := validRedirect(client, uri); err == "" {
+					redirect = to
+				}
+			}
+		}
+		body := map[string]string{"error": code, "error_description": msg}
+		pairs := [][2]string{{"error", code}, {"error_description", msg}}
+		if hasState {
+			body["state"] = state
+			pairs = append(pairs, [2]string{"state", state})
+		}
+		if redirect != "" && client != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			Redirect(w, redirectWith(redirect, pairs...), 302)
+			return
+		}
+		WriteJSON(w, 400, orderedError(code, msg, state, hasState), "Cache-Control", "no-store")
+	}
+	// AuthorizationRequest's checks, in its field order
+	var errs []string
+	clientID, ok := params.get("client_id")
+	if !ok {
+		fieldErr(&errs, "client_id", "Field required")
+	}
+	var redirectURI *string
+	if raw, ok := params.get("redirect_uri"); ok {
+		if n, good := urls.AnyURL(raw); good {
+			redirectURI = &n
+		} else {
+			fieldErr(&errs, "redirect_uri", "Input should be a valid URL")
+		}
+	}
+	unsupported := false
+	if rt, ok := params.get("response_type"); !ok {
+		fieldErr(&errs, "response_type", "Field required")
+	} else if rt != "code" {
+		fieldErr(&errs, "response_type", "Input should be 'code'")
+		unsupported = true
+	}
+	challenge, ok := params.get("code_challenge")
+	if !ok {
+		fieldErr(&errs, "code_challenge", "Field required")
+	}
+	if m, ok := params.get("code_challenge_method"); ok && m != "S256" {
+		fieldErr(&errs, "code_challenge_method", "Input should be 'S256'")
+	}
+	if len(errs) > 0 {
+		code := "invalid_request"
+		if unsupported {
+			code = "unsupported_response_type"
+		}
+		answer(code, strings.Join(errs, "\n"), true)
+		return
+	}
+	client = p.client(clientID)
+	if client == nil {
+		answer("invalid_request", fmt.Sprintf("Client ID '%s' not found", clientID), false)
+		return
+	}
+	to, problem := validRedirect(client, redirectURI)
+	if problem != "" {
+		answer("invalid_request", problem, true)
+		return
+	}
+	redirect = to
+	var scopes []string
+	if s, ok := params.get("scope"); ok {
+		allowed := []string{}
+		if client.Scope != nil {
+			allowed = strings.Split(*client.Scope, " ")
+		}
+		for _, sc := range strings.Split(s, " ") {
+			if !contains(allowed, sc) {
+				answer("invalid_scope", "Client was not registered with scope "+sc, true)
+				return
+			}
+		}
+		scopes = strings.Split(s, " ")
+	}
+	var st, resource *string
+	if hasState {
+		st = &state
+	}
+	if res, ok := params.get("resource"); ok {
+		resource = &res
+	}
+	pendingID := tokenURLSafe(32)
+	if err := p.Store.Put("pending", pendingID, pending{ClientID: client.ClientID, Params: Params{State: st, Scopes: scopes,
+		CodeChallenge: challenge, RedirectURI: to, Explicit: redirectURI != nil, Resource: resource}}, pendingTTL); err != nil {
+		answer("server_error", "An unexpected error occurred", true)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	Redirect(w, p.base+"/login?id="+pendingID, 302)
+}
+
+func orderedError(code, msg, state string, hasState bool) any {
+	type withState struct {
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+		State       string `json:"state"`
+	}
+	type without struct {
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+	}
+	if hasState {
+		return withState{code, msg, state}
+	}
+	return without{code, msg}
+}
+
+// validRedirect is the SDK's validate_redirect_uri.
+func validRedirect(c *ClientInfo, uri *string) (string, string) {
+	var registered []string
+	if c.RedirectURIs != nil {
+		registered = *c.RedirectURIs
+	}
+	if uri != nil {
+		if !contains(registered, *uri) {
+			return "", fmt.Sprintf("Redirect URI '%s' not registered for client", *uri)
+		}
+		return *uri, ""
+	}
+	if len(registered) == 1 {
+		return registered[0], ""
+	}
+	return "", "redirect_uri must be specified unless the client has exactly one registered URI"
+}
+
+// -- /token ----------------------------------------------------------------------------------------
+
+func tokenError(w http.ResponseWriter, status int, code, msg string) {
+	WriteJSON(w, status, map[string]string{"error": code, "error_description": msg}, "Cache-Control", "no-store",
+		"Pragma", "no-cache")
+}
+
+// authenticate is the SDK's ClientAuthenticator.
+func (p *Provider) authenticate(r *http.Request, form lastValues) (*ClientInfo, string) {
+	clientID := form["client_id"]
+	if clientID == "" {
+		return nil, "Missing client_id"
+	}
+	c := p.client(clientID)
+	if c == nil {
+		return nil, "Invalid client_id"
+	}
+	var secret *string
+	switch c.TokenEndpointAuthMethod {
+	case "client_secret_basic":
+		h := r.Header.Get("Authorization")
+		if !strings.HasPrefix(h, "Basic ") {
+			return nil, "Missing or invalid Basic authentication in Authorization header"
+		}
+		raw, err := base64.StdEncoding.DecodeString(h[6:])
+		if err != nil || !utf8.Valid(raw) || !bytes.Contains(raw, []byte(":")) {
+			return nil, "Invalid Basic authentication header"
+		}
+		id, s, _ := strings.Cut(string(raw), ":")
+		id, _ = url.PathUnescape(id)
+		s, _ = url.PathUnescape(s)
+		if id != clientID {
+			return nil, "Client ID mismatch in Basic auth"
+		}
+		secret = &s
+	case "client_secret_post":
+		if s := form["client_secret"]; s != "" {
+			secret = &s
+		}
+	case "none":
+	default:
+		return nil, "Unsupported auth method: " + c.TokenEndpointAuthMethod
+	}
+	if c.ClientSecret != nil && *c.ClientSecret != "" {
+		if secret == nil || *secret == "" {
+			return nil, "Client secret is required"
+		}
+		if subtle.ConstantTimeCompare([]byte(*c.ClientSecret), []byte(*secret)) != 1 {
+			return nil, "Invalid client_secret"
+		}
+		if c.ClientSecretExpiresAt != nil && *c.ClientSecretExpiresAt != 0 && *c.ClientSecretExpiresAt < time.Now().Unix() {
+			return nil, "Client secret has expired"
+		}
+	}
+	return c, ""
+}
+
+func pyList(l []string) string {
+	q := make([]string, len(l))
+	for i, s := range l {
+		q[i] = "'" + s + "'"
+	}
+	return "[" + strings.Join(q, ", ") + "]"
+}
+
+func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		Empty(w, http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	_ = r.ParseForm()
+	form := lastOf(r.PostForm)
+	c, problem := p.authenticate(r, form)
+	if problem != "" {
+		tokenError(w, 401, "invalid_client", problem)
+		return
+	}
+	grantType, ok := form.get("grant_type")
+	var errs []string
+	need := func(names ...string) {
+		for _, n := range names {
+			if _, ok := form.get(n); !ok {
+				fieldErr(&errs, n, "Field required")
+			}
+		}
+	}
+	switch {
+	case !ok:
+		errs = append(errs, ": Unable to extract tag using discriminator 'grant_type'")
+	case grantType == "authorization_code":
+		need("code", "client_id", "code_verifier")
+		if raw, ok := form.get("redirect_uri"); ok {
+			if _, good := urls.AnyURL(raw); !good {
+				fieldErr(&errs, "authorization_code.redirect_uri", "Input should be a valid URL")
+			}
+		}
+	case grantType == "refresh_token":
+		need("refresh_token", "client_id")
+	case grantType == "urn:ietf:params:oauth:grant-type:jwt-bearer":
+		need("assertion", "client_id")
+	default:
+		errs = append(errs, fmt.Sprintf(": Input tag '%s' found using 'grant_type' does not match any of the expected tags: "+
+			"'authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'", grantType))
+	}
+	if len(errs) > 0 {
+		tokenError(w, 400, "invalid_request", strings.Join(errs, "\n"))
+		return
+	}
+	if !contains(c.GrantTypes, grantType) {
+		tokenError(w, 400, "unsupported_grant_type", fmt.Sprintf("Unsupported grant type (supported grant types are %s)", pyList(c.GrantTypes)))
+		return
+	}
+	var out map[string]any
+	switch grantType {
+	case "authorization_code":
+		var entry codeEntry
+		if !p.Store.Get("codes", form["code"], &entry) || entry.Code.ClientID != c.ClientID || entry.Code.ClientID != form["client_id"] {
+			tokenError(w, 400, "invalid_grant", "authorization code does not exist")
+			return
+		}
+		if entry.Code.ExpiresAt < float64(time.Now().Unix()) {
+			tokenError(w, 400, "invalid_grant", "authorization code has expired")
+			return
+		}
+		given, hasGiven := form.get("redirect_uri")
+		if hasGiven {
+			given, _ = urls.AnyURL(given)
+		}
+		if entry.Code.Explicit != hasGiven || (hasGiven && given != entry.Code.Redirect) {
+			tokenError(w, 400, "invalid_request", "redirect_uri did not match the one used when creating auth code")
+			return
+		}
+		sum := sha256.Sum256([]byte(form["code_verifier"]))
+		if base64.RawURLEncoding.EncodeToString(sum[:]) != entry.Code.Challenge {
+			tokenError(w, 400, "invalid_grant", "incorrect code_verifier")
+			return
+		}
+		p.counting.Lock() // of two that come at once, one gets tokens
+		var again codeEntry
+		found := p.Store.Get("codes", entry.Code.Code, &again)
+		if found {
+			p.Store.Delete("codes", entry.Code.Code)
+		}
+		p.counting.Unlock()
+		if !found {
+			tokenError(w, 400, "invalid_grant", "Authorization code not found or already used.")
+			return
+		}
+		out = p.issue(c.ClientID, entry.Code.Scopes, again.Grant, entry.Code.Resource)
+	case "refresh_token":
+		token := form["refresh_token"]
+		var data tokenEntry
+		if !p.Store.Get("refresh", token, &data) || data.ClientID != c.ClientID || data.ClientID != form["client_id"] {
+			tokenError(w, 400, "invalid_grant", "refresh token does not exist")
+			return
+		}
+		if data.ExpiresAt != 0 && data.ExpiresAt < time.Now().Unix() {
+			tokenError(w, 400, "invalid_grant", "refresh token has expired")
+			return
+		}
+		scopes := data.Scopes
+		if s := form["scope"]; s != "" {
+			scopes = strings.Split(s, " ")
+		}
+		for _, s := range scopes {
+			if !contains(data.Scopes, s) {
+				tokenError(w, 400, "invalid_scope", fmt.Sprintf("cannot request scope `%s` not provided by refresh token", s))
+				return
+			}
+		}
+		if !p.forUs(data.Resource) {
+			// Bound to another server, or to our old URL (base URL changed): the client signs in again.
+			tokenError(w, 400, "invalid_grant", "Refresh token was issued for another resource.")
+			return
+		}
+		p.counting.Lock() // of two that come at once, one gets the new pair
+		var again tokenEntry
+		if !p.Store.Get("refresh", token, &again) {
+			p.counting.Unlock()
+			tokenError(w, 400, "invalid_grant", "Refresh token not found or already used.")
+			return
+		}
+		p.drop(data.Access, token) // rotate: the old pair dies, the grant lives on
+		p.counting.Unlock()
+		if form["scope"] == "" {
+			scopes = data.Scopes
+		}
+		out = p.issue(c.ClientID, scopes, data.Grant, data.Resource)
+	default:
+		tokenError(w, 400, "unsupported_grant_type", "The JWT bearer grant is not supported by this authorization server")
+		return
+	}
+	type success struct {
+		AccessToken  string `json:"access_token"`
+		TokenType    string `json:"token_type"`
+		ExpiresIn    int    `json:"expires_in"`
+		Scope        string `json:"scope,omitempty"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	scope, _ := out["scope"].(string)
+	WriteJSON(w, 200, success{out["access_token"].(string), "Bearer", out["expires_in"].(int), scope, out["refresh_token"].(string)},
+		"Cache-Control", "no-store", "Pragma", "no-cache")
+}
+
+// -- /revoke ---------------------------------------------------------------------------------------
+
+// revokeRoute is RFC 7009 for public and confidential clients. A token that isn't the caller's is left alone, and the
+// answer is 200 either way, so the endpoint reveals nothing about other clients' tokens.
+func (p *Provider) revokeRoute(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		Empty(w, http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	_ = r.ParseForm()
+	form := lastOf(r.PostForm)
+	clientID, hasID := form.get("client_id")
+	secret, hasSecret := form.get("client_secret")
+	if basic := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(basic), "basic ") {
+		raw, err := base64.StdEncoding.DecodeString(basic[6:])
+		if err != nil || !utf8.Valid(raw) {
+			WriteJSON(w, 401, map[string]string{"error": "invalid_client"})
+			return
+		}
+		clientID, secret, _ = strings.Cut(string(raw), ":")
+		hasID, hasSecret = true, true
+	}
+	var c *ClientInfo
+	if hasID && clientID != "" {
+		c = p.client(clientID)
+	}
+	if c == nil {
+		WriteJSON(w, 401, map[string]string{"error": "invalid_client"})
+		return
+	}
+	if c.TokenEndpointAuthMethod != "none" {
+		if !hasSecret || c.ClientSecret == nil || *c.ClientSecret == "" ||
+			subtle.ConstantTimeCompare([]byte(secret), []byte(*c.ClientSecret)) != 1 {
+			WriteJSON(w, 401, map[string]string{"error": "invalid_client"})
+			return
+		}
+	}
+	if token := form["token"]; token != "" {
+		var data tokenEntry
+		if p.Store.Get("refresh", token, &data) && data.ClientID == c.ClientID {
+			p.revoke(context.WithoutCancel(r.Context()), data, data.Access, token)
+		} else if p.Store.Get("access", token, &data) && data.ClientID == c.ClientID {
+			p.revoke(context.WithoutCancel(r.Context()), data, token, data.Refresh)
+		}
+	}
+	Empty(w, 200)
+}
