@@ -90,26 +90,26 @@ func (p *parser) step() ([]step, error) {
 			if err != nil {
 				return nil, err
 			}
-			return append([]step{{kind: "deep"}}, sub...), nil
+			return append([]step{{kind: stepDeep}}, sub...), nil
 		}
 		if p.eat("*") {
-			return []step{{kind: "deep"}, {kind: "wild"}}, nil
+			return []step{{kind: stepDeep}, {kind: stepWild}}, nil
 		}
 		name := p.ident()
 		if name == "" {
 			return nil, perr("a name after .. at %d", p.i)
 		}
-		return []step{{kind: "deep"}, {kind: "name", names: []string{name}}}, nil
+		return []step{{kind: stepDeep}, {kind: stepName, names: []string{name}}}, nil
 	case strings.HasPrefix(p.s[p.i:], "."):
 		p.i++
 		if p.eat("*") {
-			return []step{{kind: "wild"}}, nil
+			return []step{{kind: stepWild}}, nil
 		}
 		name := p.ident()
 		if name == "" {
 			return nil, perr("a name after . at %d", p.i)
 		}
-		return []step{{kind: "name", names: []string{name}}}, nil
+		return []step{{kind: stepName, names: []string{name}}}, nil
 	case strings.HasPrefix(p.s[p.i:], "["):
 		p.i++
 		p.space()
@@ -117,7 +117,7 @@ func (p *parser) step() ([]step, error) {
 			if !p.eat("]") {
 				return nil, perr("] expected at %d", p.i)
 			}
-			return []step{{kind: "wild"}}, nil
+			return []step{{kind: stepWild}}, nil
 		}
 		if p.eat("?") {
 			paren := p.eat("(")
@@ -144,7 +144,7 @@ func (p *parser) step() ([]step, error) {
 				if err != nil {
 					return nil, err
 				}
-				st.kind = "name"
+				st.kind = stepName
 				st.names = append(st.names, text)
 			} else {
 				start := p.i
@@ -346,11 +346,11 @@ func (p *parser) operand() (expr, error) {
 	}
 	word := p.ident()
 	switch word {
-	case "true":
+	case textTrue:
 		return func(any) any { return true }, nil
-	case "false":
+	case textFalse:
 		return func(any) any { return false }, nil
-	case "null":
+	case textNull:
 		return func(any) any { return nil }, nil
 	}
 	if _, err := strconv.ParseFloat(word, 64); err == nil {
@@ -367,7 +367,7 @@ func find(steps []step, root any) []match {
 	for i := 0; i < len(steps); i++ {
 		st := steps[i]
 		var next []match
-		if st.kind == "deep" {
+		if st.kind == stepDeep {
 			for _, m := range current {
 				next = append(next, descend(m)...)
 			}
@@ -384,8 +384,10 @@ func find(steps []step, root any) []match {
 
 // descend is the node and everything under it.
 func descend(m match) []match {
-	out := []match{m}
-	for _, c := range children(m.value) {
+	kids := children(m.value)
+	out := make([]match, 0, 1+len(kids))
+	out = append(out, m)
+	for _, c := range kids {
 		out = append(out, descend(c)...)
 	}
 	return out
@@ -409,9 +411,9 @@ func children(v any) []match {
 func apply(st step, v any) []match {
 	var out []match
 	switch st.kind {
-	case "wild":
+	case stepWild:
 		return children(v)
-	case "name":
+	case stepName:
 		if o, ok := v.(*jsonv.Object); ok {
 			for _, k := range st.names {
 				if o.Has(k) {

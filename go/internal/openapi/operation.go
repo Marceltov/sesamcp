@@ -150,7 +150,7 @@ var (
 	maps    = map[string]bool{"properties": true, "$defs": true, "patternProperties": true, "dependentSchemas": true}
 	single  = map[string]bool{"items": true, "additionalProperties": true, "not": true, "if": true, "then": true, "else": true, "contains": true,
 		"propertyNames": true, "unevaluatedProperties": true}
-	lists = map[string]bool{"allOf": true, "anyOf": true, "oneOf": true, "prefixItems": true}
+	lists = map[string]bool{keyAllOf: true, keyAnyOf: true, keyOneOf: true, "prefixItems": true}
 )
 
 // scopes is the schemas that describe the same value as this one: what its $ref reaches and its allOf members, each once.
@@ -167,7 +167,7 @@ func scopes(schema *jsonv.Object, defs *jsonv.Object, seen map[string]bool) []*j
 			}
 		}
 	}
-	for _, m := range schema.List("allOf") {
+	for _, m := range schema.List(keyAllOf) {
 		if mo, ok := m.(*jsonv.Object); ok {
 			out = append(out, scopes(mo, defs, seen)...)
 		}
@@ -238,7 +238,7 @@ func droppedNames(schema *jsonv.Object, names map[string]bool) *jsonv.Object {
 			out.Set("required", kept)
 		}
 	}
-	for _, k := range []string{"allOf", "anyOf", "oneOf"} {
+	for _, k := range []string{keyAllOf, keyAnyOf, keyOneOf} {
 		if members, ok := out.Get(k).([]any); ok {
 			ms := make([]any, len(members))
 			for i, m := range members {
@@ -254,7 +254,7 @@ func droppedNames(schema *jsonv.Object, names map[string]bool) *jsonv.Object {
 	return out
 }
 
-var nullType = func() *jsonv.Object { return jsonv.Of("type", "null") }
+var nullType = func() *jsonv.Object { return jsonv.Of("type", typeNull) }
 
 func truthyJS(v any) bool {
 	switch t := v.(type) {
@@ -286,28 +286,28 @@ func from30(schema *jsonv.Object) *jsonv.Object {
 	if truthyJS(schema.Get("nullable")) {
 		switch t := out.Get("type").(type) {
 		case string:
-			out.Set("type", []any{t, "null"})
+			out.Set("type", []any{t, typeNull})
 		case []any:
-			if !contains(t, "null") {
-				out.Set("type", append(append([]any{}, t...), "null"))
+			if !contains(t, typeNull) {
+				out.Set("type", append(append([]any{}, t...), typeNull))
 			}
 		default:
-			if one, ok := out.Get("oneOf").([]any); ok {
-				out.Set("anyOf", append(append([]any{}, one...), nullType()))
-				out.Delete("oneOf")
-			} else if anyOf, ok := out.Get("anyOf").([]any); ok {
+			if one, ok := out.Get(keyOneOf).([]any); ok {
+				out.Set(keyAnyOf, append(append([]any{}, one...), nullType()))
+				out.Delete(keyOneOf)
+			} else if anyOf, ok := out.Get(keyAnyOf).([]any); ok {
 				has := false
 				for _, m := range anyOf {
-					if mo, ok := m.(*jsonv.Object); ok && mo.Get("type") == "null" {
+					if mo, ok := m.(*jsonv.Object); ok && mo.Get("type") == typeNull {
 						has = true
 					}
 				}
 				if !has {
-					out.Set("anyOf", append(append([]any{}, anyOf...), nullType()))
+					out.Set(keyAnyOf, append(append([]any{}, anyOf...), nullType()))
 				}
-			} else if all, ok := out.Get("allOf").([]any); ok {
-				out.Set("anyOf", []any{jsonv.Of("allOf", all), nullType()})
-				out.Delete("allOf")
+			} else if all, ok := out.Get(keyAllOf).([]any); ok {
+				out.Set(keyAnyOf, []any{jsonv.Of(keyAllOf, all), nullType()})
+				out.Delete(keyAllOf)
 			}
 		}
 		if enum, ok := out.Get("enum").([]any); ok && !contains(enum, nil) {
@@ -350,7 +350,7 @@ func tagged(schema *jsonv.Object) *jsonv.Object {
 		c.Set("required", append(append([]any{}, req...), tag))
 		return c
 	}
-	for _, k := range []string{"anyOf", "oneOf"} {
+	for _, k := range []string{keyAnyOf, keyOneOf} {
 		if members, ok := out.Get(k).([]any); ok {
 			ms := make([]any, len(members))
 			for i, m := range members {
@@ -371,9 +371,9 @@ func convert(input any, v30 bool, defs *jsonv.Object) any {
 	if v30 {
 		schema = from30(schema)
 	}
-	if schema.Has("oneOf") {
-		rest := schema.Without("oneOf")
-		rest.Set("anyOf", schema.Get("oneOf"))
+	if schema.Has(keyOneOf) {
+		rest := schema.Without(keyOneOf)
+		rest.Set(keyAnyOf, schema.Get(keyOneOf))
 		schema = rest
 	}
 	schema = tagged(schema)
@@ -541,7 +541,7 @@ func members(schema, defs *jsonv.Object, open []string) []*jsonv.Object {
 			out = append(out, m)
 		}
 	}
-	own := schema.Without("$ref", "allOf")
+	own := schema.Without("$ref", keyAllOf)
 	name := refTo(schema.Get("$ref"))
 	var target *jsonv.Object
 	if name != "" {
@@ -561,7 +561,7 @@ func members(schema, defs *jsonv.Object, open []string) []*jsonv.Object {
 		if beside.Len() > 0 {
 			add(members(beside, defs, open))
 		}
-	} else if all, ok := schema.Get("allOf").([]any); ok {
+	} else if all, ok := schema.Get(keyAllOf).([]any); ok {
 		for _, m := range all {
 			if mo, ok := m.(*jsonv.Object); ok {
 				add(members(mo, defs, open))
@@ -643,7 +643,7 @@ func variants(schema, defs *jsonv.Object) *jsonv.Object {
 		if len(list) == 1 {
 			properties.Set(p, list[0])
 		} else {
-			properties.Set(p, jsonv.Of("anyOf", list))
+			properties.Set(p, jsonv.Of(keyAnyOf, list))
 		}
 	}
 	note := "Selects the variant. Accepted values: " + strings.Join(values, ", ") + "."
@@ -672,7 +672,7 @@ func withVariants(defs *jsonv.Object) *jsonv.Object {
 	bases := map[string]string{}
 	for _, name := range defs.Names() {
 		schema, ok := defs.Values[name].(*jsonv.Object)
-		if !ok || schema.Has("oneOf") || schema.Has("anyOf") {
+		if !ok || schema.Has(keyOneOf) || schema.Has(keyAnyOf) {
 			continue
 		}
 		properties := variants(schema, defs)
@@ -698,7 +698,7 @@ func withVariants(defs *jsonv.Object) *jsonv.Object {
 		if !ok {
 			continue
 		}
-		all, ok := schema.Get("allOf").([]any)
+		all, ok := schema.Get(keyAllOf).([]any)
 		if !ok {
 			continue
 		}
@@ -714,7 +714,7 @@ func withVariants(defs *jsonv.Object) *jsonv.Object {
 			}
 		}
 		c := schema.Copy()
-		c.Set("allOf", ms)
+		c.Set(keyAllOf, ms)
 		out.Set(name, c)
 	}
 	return out
@@ -723,7 +723,7 @@ func withVariants(defs *jsonv.Object) *jsonv.Object {
 // mergedBody is a body's schema with its allOf merged: of two definitions of a field the later counts.
 func mergedBody(schema, defs *jsonv.Object) *jsonv.Object {
 	out := schema
-	if _, ok := schema.Get("allOf").([]any); ok {
+	if _, ok := schema.Get(keyAllOf).([]any); ok {
 		properties := jsonv.New()
 		var required []any
 		seen := map[string]bool{}
@@ -739,7 +739,7 @@ func mergedBody(schema, defs *jsonv.Object) *jsonv.Object {
 				}
 			}
 		}
-		rest := schema.Without("allOf")
+		rest := schema.Without(keyAllOf)
 		rest.Set("properties", properties)
 		if len(required) > 0 {
 			rest.Set("required", required)
@@ -798,9 +798,9 @@ func parameters(spec Spec, op, item *jsonv.Object) ([]param, error) {
 		}
 		where, _ := p.Get("in").(string)
 		switch where {
-		case "path", "query", "header", "cookie":
+		case InPath, InQuery, InHeader, InCookie:
 		default:
-			where = "query"
+			where = InQuery
 		}
 		place := Place{In: where, Name: name, Schema: schema}
 		if s, ok := p.Get("style").(string); ok {
@@ -911,7 +911,7 @@ func NewOperation(spec Spec, name, method, path string, op, item *jsonv.Object) 
 	if body != nil && !body.Properties {
 		title, ok := body.Schema.Get("title").(string)
 		if !ok {
-			title = "body"
+			title = InBody
 		}
 		whole = notIdent.ReplaceAllString(strings.ToLower(title), "_")
 		if whole == "" || (whole[0] >= '0' && whole[0] <= '9') {
@@ -955,18 +955,18 @@ func NewOperation(spec Spec, name, method, path string, op, item *jsonv.Object) 
 		if p.required {
 			required = append(required, arg)
 		}
-		if p.In == "path" {
+		if p.In == InPath {
 			pathArgs[p.Name] = arg
 		}
 	}
 	for _, f := range fields.Names() {
 		s, _ := fields.Values[f].(*jsonv.Object)
 		properties.Set(f, fields.Values[f])
-		places[f] = &Place{In: "body", Name: f, Schema: s}
+		places[f] = &Place{In: InBody, Name: f, Schema: s}
 	}
 	if whole != "" {
 		properties.Set(whole, body.Schema)
-		places[whole] = &Place{In: "body", Name: whole, Schema: body.Schema}
+		places[whole] = &Place{In: InBody, Name: whole, Schema: body.Schema}
 	}
 	if body != nil && body.Required {
 		if whole != "" {

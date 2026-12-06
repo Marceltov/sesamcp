@@ -89,7 +89,7 @@ func FormOf(op *Operation) *Form {
 }
 
 func (f *Form) hides(p *Place) bool {
-	return p != nil && p.In == "body" && (p.Name == f.Field || f.Constants.Has(p.Name))
+	return p != nil && p.In == InBody && (p.Name == f.Field || f.Constants.Has(p.Name))
 }
 
 // UploadTool is the operation as an upload tool, or the names of its own arguments that are in the way. withID adds upload_id,
@@ -150,9 +150,9 @@ func pyFormText(v any) string {
 	switch t := v.(type) {
 	case bool:
 		if t {
-			return "true"
+			return textTrue
 		}
-		return "false"
+		return textFalse
 	case *jsonv.Object, []any:
 		return string(jsonv.Dumps(t, jsonv.Style{Spaced: true, ASCII: true}))
 	case nil:
@@ -165,7 +165,7 @@ func pyFormText(v any) string {
 func BuildUpload(op *Operation, form *Form, base string, args *jsonv.Object, files []File) (*Outgoing, error) {
 	elsewhere := jsonv.New()
 	for _, k := range args.Names() {
-		if p := op.Places[k]; p == nil || p.In != "body" {
+		if p := op.Places[k]; p == nil || p.In != InBody {
 			elsewhere.Set(k, args.Values[k])
 		}
 	}
@@ -190,7 +190,7 @@ func BuildUpload(op *Operation, form *Form, base string, args *jsonv.Object, fil
 	for _, k := range args.Names() {
 		p := op.Places[k]
 		v := args.Values[k]
-		if p == nil || p.In != "body" || v == nil {
+		if p == nil || p.In != InBody || v == nil {
 			continue
 		}
 		values := []any{v}

@@ -214,7 +214,7 @@ func New(c *config.Config, dataDir string, env map[string]string, log *slog.Logg
 			// passes; one with another origin than ours, null included, is refused before any token is read.
 			if values, ok := r.Header["Origin"]; ok && len(values) > 0 && strings.ToLower(values[0]) != origin {
 				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(403)
+				w.WriteHeader(http.StatusForbidden)
 				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","error":{"code":-32600,"message":"forbidden origin"}}`))
 				return
 			}
@@ -227,7 +227,7 @@ func New(c *config.Config, dataDir string, env map[string]string, log *slog.Logg
 		if pattern == "" {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.Header().Set("Content-Length", "9")
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte("Not Found"))
 			return
 		}
@@ -265,14 +265,14 @@ func methodNotAllowed(w http.ResponseWriter, allow string) {
 	w.Header().Set("Allow", allow)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Length", "18")
-	w.WriteHeader(405)
+	w.WriteHeader(http.StatusMethodNotAllowed)
 	_, _ = w.Write([]byte("Method Not Allowed"))
 }
 
 func okText(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Length", "2")
-	w.WriteHeader(200)
+	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok"))
 }
 
@@ -343,7 +343,7 @@ func toolsHandler(server *tools.Server, env map[string]string) func(http.Respons
 	return func(w http.ResponseWriter, r *http.Request, _ *signin.Access) {
 		if !allowedHost(hosts, r.Host) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(421)
+			w.WriteHeader(http.StatusMisdirectedRequest)
 			_, _ = w.Write([]byte("Invalid Host header"))
 			return
 		}

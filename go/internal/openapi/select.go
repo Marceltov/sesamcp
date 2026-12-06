@@ -10,7 +10,7 @@ import (
 )
 
 // Methods are the operations of a path item, in the order tools are made of them.
-var Methods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+var Methods = []string{"get", methodPut, "post", "delete", "options", "head", "patch", "trace"}
 
 // ToolsetOf is an operation's toolset: `/pets/{petId}` is in `pets`; with prefix `/api/`, `/api/documents/1/` in `documents`.
 func ToolsetOf(path, prefix string) string {
@@ -77,9 +77,9 @@ func strs(v any) []string {
 // needs. The API validates the body itself. Anything else (a $ref, a variant that isn't an inline object) is left as it is.
 func FlattenUnion(schema *jsonv.Object) *jsonv.Object {
 	var parts []any
-	if all := schema.List("allOf"); len(all) > 0 {
+	if all := schema.List(keyAllOf); len(all) > 0 {
 		parts = all
-	} else if schema.Has("oneOf") {
+	} else if schema.Has(keyOneOf) {
 		parts = []any{schema}
 	}
 	if len(parts) == 0 {
@@ -101,7 +101,7 @@ func FlattenUnion(schema *jsonv.Object) *jsonv.Object {
 	var needs []need
 	for _, p := range parts {
 		part := p.(*jsonv.Object)
-		variants := part.List("oneOf")
+		variants := part.List(keyOneOf)
 		if len(variants) == 0 {
 			if props := part.Obj("properties"); props != nil {
 				for _, k := range props.Names() {
@@ -216,13 +216,13 @@ func FlattenUnion(schema *jsonv.Object) *jsonv.Object {
 func jsonBody(op *jsonv.Object) *jsonv.Object {
 	body := op.Obj("requestBody")
 	content := body.Obj("content")
-	if content == nil || !content.Has("application/json") {
+	if content == nil || !content.Has(mimeJSON) {
 		return op
 	}
-	json, _ := content.Get("application/json").(*jsonv.Object)
+	json, _ := content.Get(mimeJSON).(*jsonv.Object)
 	newContent := content
 	if content.Len() > 1 {
-		newContent = jsonv.Of("application/json", content.Get("application/json"))
+		newContent = jsonv.Of(mimeJSON, content.Get(mimeJSON))
 	}
 	if json != nil {
 		if schema := json.Obj("schema"); schema != nil {
@@ -232,7 +232,7 @@ func jsonBody(op *jsonv.Object) *jsonv.Object {
 				if newContent == content {
 					newContent = content.Copy()
 				}
-				newContent.Set("application/json", j)
+				newContent.Set(mimeJSON, j)
 			}
 		}
 	}
@@ -275,19 +275,19 @@ func Select(spec Spec, toolsets map[string]bool, neverExposed []string, prefix s
 		if skip || (toolsets != nil && !toolsets[ToolsetOf(path, prefix)]) {
 			continue
 		}
-		any := false
+		hasOperation := false
 		for _, k := range item.Names() {
-			if k == "put" && item.Has("patch") {
+			if k == methodPut && item.Has("patch") {
 				continue
 			}
-			any = any || isOperation(item.Values[k])
+			hasOperation = hasOperation || isOperation(item.Values[k])
 		}
-		if !any {
+		if !hasOperation {
 			continue
 		}
 		for _, m := range Methods {
 			op, ok := item.Get(m).(*jsonv.Object)
-			if !ok || (m == "put" && item.Has("patch")) {
+			if !ok || (m == methodPut && item.Has("patch")) {
 				continue
 			}
 			if isOperation(op) {
@@ -315,7 +315,7 @@ func WithoutHeaders(spec Spec, names []string) Spec {
 				param = s
 			}
 		}
-		return param.Get("in") != "header" || !drop[strings.ToLower(jsonv.PyStr(param.Get("name")))]
+		return param.Get("in") != InHeader || !drop[strings.ToLower(jsonv.PyStr(param.Get("name")))]
 	}
 	trimmed := func(node any) any {
 		o, ok := node.(*jsonv.Object)

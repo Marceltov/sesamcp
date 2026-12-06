@@ -118,14 +118,14 @@ func newDiscovery(all []*generated, prefix string, s *Server) (*discovery, error
 	d.tools = append(d.tools, ownTool{&mcp.Tool{Name: search, Title: Title(search), Description: searchText, InputSchema: searchSchema(),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: &f, IdempotentHint: true, OpenWorldHint: &f}}, d.search})
 	for _, call := range []string{read, write, destroy} {
-		any, open := false, false
+		offered, open := false, false
 		for _, e := range d.entries {
 			if e.call == call {
-				any = true
+				offered = true
 				open = open || *e.g.tool.Annotations.OpenWorldHint
 			}
 		}
-		if !any {
+		if !offered {
 			continue
 		}
 		hints := &mcp.ToolAnnotations{ReadOnlyHint: call == read, DestructiveHint: ptr(call == destroy), IdempotentHint: call == read,

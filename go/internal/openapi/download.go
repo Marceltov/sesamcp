@@ -129,7 +129,7 @@ func (d *Downloader) Get(ctx context.Context, raw string) (string, []byte, error
 		return "", nil, &ToolError{"The download failed: " + kindOf(err) + "."}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		moved := "."
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.Header.Get("Location") != "" {
 			moved = " (redirects are not followed)."

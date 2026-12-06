@@ -54,7 +54,17 @@ type upload struct {
 	cancel                     func() // cuts its body short
 }
 
+// An upload's states, in order.
+const (
+	stateWaiting   = "waiting"
+	stateReceiving = "receiving"
+	stateSent      = "sent"
+	stateUsed      = "used"
+)
+
 // New is a new upload's upload_id, upload_url, expires_at and max_bytes.
+//
+//nolint:tagliatelle // the names Python's sesamcp answers with: clients see the same tool results from both
 type New struct {
 	ID        string `json:"upload_id"`
 	URL       string `json:"upload_url"`
@@ -85,7 +95,7 @@ func (t *Taken) Done(used bool) {
 			if used {
 				t.u.drop(x)
 			} else {
-				x.state = "sent"
+				x.state = stateSent
 			}
 		}
 	})
@@ -180,7 +190,7 @@ func (u *Uploads) sweep() {
 	now := u.Now()
 	// One being received ends by itself when its time is up, and one in use when its user is done.
 	for _, x := range append([]*upload{}, u.order...) {
-		if !x.expires.After(now) && (x.state == "waiting" || x.state == "sent") {
+		if !x.expires.After(now) && (x.state == stateWaiting || x.state == stateSent) {
 			u.drop(x)
 		}
 	}
@@ -231,7 +241,7 @@ func (u *Uploads) Create(owner, filename string, size int64) (*New, error) {
 	}
 	secret := base64.RawURLEncoding.EncodeToString(token(32))
 	x := &upload{id: hex.EncodeToString(token(16)), token: hash(secret), owner: owner, filename: filename, expected: size,
-		expires: u.Now().Add(u.ttl), state: "waiting"}
+		expires: u.Now().Add(u.ttl), state: stateWaiting}
 	u.byID[x.id], u.byToken[x.token] = x, x
 	u.order = append(u.order, x)
 	return &New{ID: x.id, URL: u.base + Path + "/" + secret, ExpiresAt: x.expires.UTC().Format("2006-01-02T15:04:05.000Z"),
@@ -267,7 +277,7 @@ func (u *Uploads) Receive(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPut {
 		w.Header().Set("Allow", "PUT")
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(405)
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		_, _ = w.Write([]byte("Method Not Allowed"))
 		return
 	}
@@ -280,7 +290,7 @@ func (u *Uploads) Receive(w http.ResponseWriter, r *http.Request) {
 		no(w, 404, "no such upload, or it has expired")
 		return
 	}
-	if x.state != "waiting" {
+	if x.state != stateWaiting {
 		u.mu.Unlock()
 		no(w, 409, "this upload has its file already")
 		return
@@ -292,7 +302,7 @@ func (u *Uploads) Receive(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	x.state = "receiving"
+	x.state = stateReceiving
 	// A body that never ends must not hold its place longer than the upload stands.
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(x.expires)
@@ -311,7 +321,8 @@ func (u *Uploads) Receive(w http.ResponseWriter, r *http.Request) {
 		no(w, 503, crowded)
 		return
 	case err == nil && status == 0:
-		x.state = "sent"
+		x.state = stateSent
+		//nolint:tagliatelle // the names Python's sesamcp answers with
 		answer(w, 201, struct {
 			ID   string `json:"upload_id"`
 			Size int64  `json:"size"`
@@ -319,7 +330,7 @@ func (u *Uploads) Receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u.bytes -= x.size
-	x.size, x.state = 0, "waiting"
+	x.size, x.state = 0, stateWaiting
 	_ = os.Remove(u.path(x))
 	if !x.expires.After(u.Now()) {
 		u.drop(x)
@@ -329,7 +340,7 @@ func (u *Uploads) Receive(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &disk) {
 			// this server's fault, not the sender's
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(500)
+			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte("Internal Server Error"))
 			return
 		}
@@ -405,7 +416,7 @@ func (u *Uploads) roomFor(x *upload) bool {
 		var most *upload
 		held := mine
 		for _, o := range u.order {
-			if o.size > 0 && (o.state == "sent" || o.state == "receiving") && u.taken(o.owner) > held {
+			if o.size > 0 && (o.state == stateSent || o.state == stateReceiving) && u.taken(o.owner) > held {
 				most, held = o, u.taken(o.owner)
 			}
 		}
@@ -439,17 +450,17 @@ func (u *Uploads) Take(owner string, ids []string) (*Taken, error) {
 		if x == nil || x.owner != owner || !x.expires.After(u.Now()) {
 			return nil, &Error{fmt.Sprintf("no upload %s: it was used, has expired, or was never made", id)}
 		}
-		if x.state == "waiting" || x.state == "receiving" {
+		if x.state == stateWaiting || x.state == stateReceiving {
 			return nil, &Error{fmt.Sprintf("upload %s has no file yet: send it to its upload_url first", id)}
 		}
-		if x.state == "used" {
+		if x.state == stateUsed {
 			return nil, &Error{fmt.Sprintf("upload %s is in use", id)}
 		}
 		found = append(found, x)
 	}
 	t := &Taken{u: u, found: found}
 	for _, x := range found {
-		x.state = "used"
+		x.state = stateUsed
 		t.Files = append(t.Files, SentFile{x.id, x.filename, u.path(x), x.size})
 	}
 	return t, nil

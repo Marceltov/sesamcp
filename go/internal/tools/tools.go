@@ -107,13 +107,13 @@ func description(op *openapi.Operation, o *config.OpenAPI) string {
 			parts = append(parts, t)
 		}
 		for _, p := range op.Places {
-			if p.In != "body" && p.Name == "cursor" {
+			if p.In != openapi.InBody && p.Name == "cursor" {
 				parts = append(parts, cursorNote)
 				break
 			}
 		}
 	}
-	if op.Method == "DELETE" && !lists(o.NotDestructive, op) && !strings.Contains(strings.ToLower(parts[len(parts)-1]), "cannot be undone") {
+	if op.Method == http.MethodDelete && !lists(o.NotDestructive, op) && !strings.Contains(strings.ToLower(parts[len(parts)-1]), "cannot be undone") {
 		parts = append(parts, deleteNote)
 	}
 	return strings.Join(parts, "\n\n")
@@ -540,7 +540,7 @@ func (s *Server) send(ctx context.Context, out *openapi.Outgoing, a *signin.Acce
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode == 401 && s.o.Reissue != nil && a != nil && a.ClientID != staticID {
+	if resp.StatusCode == http.StatusUnauthorized && s.o.Reissue != nil && a != nil && a.ClientID != staticID {
 		if fresh := s.o.Reissue(ctx, token, grant); fresh != nil {
 			resp.Body.Close()
 			if resp, err = once(fresh); err != nil {

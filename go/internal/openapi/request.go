@@ -48,9 +48,9 @@ func scalar(v any) string {
 		return "None"
 	case bool:
 		if t {
-			return "true"
+			return textTrue
 		}
-		return "false"
+		return textFalse
 	case jsonv.Number:
 		return string(t)
 	case *jsonv.Object, []any:
@@ -138,7 +138,7 @@ func pathValue(p *Place, value any) (string, error) {
 		var out string
 		switch t := value.(type) {
 		case []any:
-			var parts []string
+			parts := make([]string, 0, len(t))
 			for _, v := range t {
 				parts = append(parts, enc(v))
 			}
@@ -155,7 +155,7 @@ func pathValue(p *Place, value any) (string, error) {
 					out += ";" + enc(k) + "=" + enc(t.Values[k])
 				}
 			} else {
-				var flat []string
+				flat := make([]string, 0, 2*len(t.Names()))
 				for _, k := range t.Names() {
 					flat = append(flat, enc(k), enc(t.Values[k]))
 				}
@@ -310,15 +310,15 @@ func cookies(p *Place, value any) []string {
 	}
 	switch t := value.(type) {
 	case []any:
+		if len(t) == 0 {
+			return nil
+		}
 		if explode {
-			var out []string
+			out := make([]string, 0, len(t))
 			for _, v := range t {
 				out = append(out, p.Name+"="+cookieText(v))
 			}
 			return out
-		}
-		if len(t) == 0 {
-			return nil
 		}
 		parts := make([]string, len(t))
 		for i, v := range t {
@@ -355,7 +355,7 @@ func MediaType(t string) string {
 
 func isJSON(t string) bool {
 	m := MediaType(t)
-	return m == "application/json" || strings.HasSuffix(m, "+json")
+	return m == mimeJSON || strings.HasSuffix(m, "+json")
 }
 
 func follow(schema any, schemas *jsonv.Object, open []string) (*jsonv.Object, []string) {
@@ -393,7 +393,7 @@ func anySchema(schema any, schemas *jsonv.Object, test func(*jsonv.Object) bool,
 		}
 		return out
 	}
-	all := within(s.Get("allOf"))
+	all := within(s.Get(keyAllOf))
 	allOK := false
 	if every {
 		allOK = len(all) > 0
@@ -408,12 +408,12 @@ func anySchema(schema any, schemas *jsonv.Object, test func(*jsonv.Object) bool,
 	if allOK {
 		return true
 	}
-	for _, x := range within(s.Get("anyOf")) {
+	for _, x := range within(s.Get(keyAnyOf)) {
 		if x {
 			return true
 		}
 	}
-	for _, x := range within(s.Get("oneOf")) {
+	for _, x := range within(s.Get(keyOneOf)) {
 		if x {
 			return true
 		}
@@ -430,7 +430,7 @@ func typeIs(s *jsonv.Object, t string) bool {
 }
 
 func isFree(s *jsonv.Object) bool {
-	for _, k := range []string{"type", "$ref", "anyOf", "oneOf", "allOf", "enum", "const", "not", "if"} {
+	for _, k := range []string{"type", "$ref", keyAnyOf, keyOneOf, keyAllOf, "enum", "const", "not", "if"} {
 		if s.Has(k) {
 			return false
 		}
@@ -440,7 +440,7 @@ func isFree(s *jsonv.Object) bool {
 
 func takesNull(schema any, schemas *jsonv.Object) bool {
 	return anySchema(schema, schemas, func(s *jsonv.Object) bool {
-		if s.Get("nullable") == true || typeIs(s, "null") || (s.Has("const") && s.Get("const") == nil) {
+		if s.Get("nullable") == true || typeIs(s, typeNull) || (s.Has("const") && s.Get("const") == nil) {
 			return true
 		}
 		if enum, ok := s.Get("enum").([]any); ok && !s.Has("type") && contains(enum, nil) {
@@ -516,7 +516,7 @@ func urlencoded(op *Operation, body *jsonv.Object) string {
 		switch v := value.(type) {
 		case nil:
 			if json {
-				out = append(out, [2]string{name, "null"})
+				out = append(out, [2]string{name, textNull})
 			} else {
 				out = append(out, [2]string{name, ""})
 			}
@@ -575,7 +575,7 @@ func (o *Outgoing) encode(op *Operation, body any) {
 		if strings.Contains(media, "json") {
 			o.setHeader("content-type", t)
 		} else {
-			o.setHeader("content-type", "application/json")
+			o.setHeader("content-type", mimeJSON)
 		}
 		o.Body, o.HasBody = jsonv.Marshal(body), true
 		return
@@ -606,7 +606,7 @@ func quoteField(s string) string { return fieldEscaper.Replace(s) }
 
 // TakesMore says whether the operation's body is a JSON object, the only place an undeclared argument can go.
 func TakesMore(op *Operation) bool {
-	if op.Body == nil || MediaType(op.Body.Type) != "application/json" {
+	if op.Body == nil || MediaType(op.Body.Type) != mimeJSON {
 		return false
 	}
 	return op.Body.Schema.Get("type") == "object" || op.Body.Schema.Has("properties")
@@ -639,7 +639,7 @@ func Build(op *Operation, base string, args, extra *jsonv.Object) (*Outgoing, er
 		if p == nil {
 			continue
 		}
-		if p.In == "body" {
+		if p.In == InBody {
 			// null says "clear this field", where the API has that; elsewhere it is an argument left out
 			if value == nil && !(isJSON(op.Body.Type) && takesNull(p.Schema, op.Schemas)) {
 				continue
@@ -655,7 +655,7 @@ func Build(op *Operation, base string, args, extra *jsonv.Object) (*Outgoing, er
 			continue
 		}
 		switch p.In {
-		case "path":
+		case InPath:
 			if empty(value) {
 				return nil, toolErr("Path parameter '%s' cannot be empty", arg)
 			}
@@ -664,9 +664,9 @@ func Build(op *Operation, base string, args, extra *jsonv.Object) (*Outgoing, er
 				return nil, err
 			}
 			path[p.Name] = v
-		case "query":
+		case InQuery:
 			search = append(search, query(p, value)...)
-		case "header":
+		case InHeader:
 			out.setHeader(p.Name, simple(value, p.Explode != nil && *p.Explode))
 		default:
 			jar = append(jar, cookies(p, value)...)
@@ -674,10 +674,10 @@ func Build(op *Operation, base string, args, extra *jsonv.Object) (*Outgoing, er
 	}
 	if len(jar) > 0 {
 		all := jar
-		if c := out.Header["cookie"]; c != "" {
+		if c := out.Header[InCookie]; c != "" {
 			all = append([]string{c}, jar...)
 		}
-		out.setHeader("cookie", strings.Join(all, "; "))
+		out.setHeader(InCookie, strings.Join(all, "; "))
 	}
 	u := base + pathTemplate.ReplaceAllStringFunc(op.Path, func(m string) string {
 		if v, ok := path[m[1:len(m)-1]]; ok {
@@ -715,7 +715,7 @@ func Build(op *Operation, base string, args, extra *jsonv.Object) (*Outgoing, er
 func pathParamOrder(op *Operation) []string {
 	var names []string
 	for _, k := range op.Input.Obj("properties").Names() {
-		if p := op.Places[k]; p != nil && p.In == "path" {
+		if p := op.Places[k]; p != nil && p.In == InPath {
 			names = append(names, p.Name)
 		}
 	}

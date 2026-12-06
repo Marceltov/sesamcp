@@ -1,6 +1,7 @@
 package uploads
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -8,7 +9,7 @@ import (
 
 func put(u *Uploads, url, body string) int {
 	w := httptest.NewRecorder()
-	u.Receive(w, httptest.NewRequest("PUT", url[strings.Index(url, Path):], strings.NewReader(body)))
+	u.Receive(w, httptest.NewRequest(http.MethodPut, url[strings.Index(url, Path):], strings.NewReader(body)))
 	return w.Code
 }
 

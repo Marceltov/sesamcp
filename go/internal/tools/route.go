@@ -62,7 +62,7 @@ func (s *Server) Upload(w http.ResponseWriter, r *http.Request, a *signin.Access
 			continue
 		}
 		args.Set(k, query.Get(k))
-		if p := g.op.Places[k]; p == nil || p.In == "body" {
+		if p := g.op.Places[k]; p == nil || p.In == openapi.InBody {
 			wrong = append(wrong, k)
 		}
 	}
@@ -129,7 +129,7 @@ func (s *Server) Upload(w http.ResponseWriter, r *http.Request, a *signin.Access
 	}
 	var bad []string
 	for _, k := range fields.Names() {
-		if p := g.op.Places[k]; p == nil || p.In != "body" {
+		if p := g.op.Places[k]; p == nil || p.In != openapi.InBody {
 			bad = append(bad, k)
 		}
 	}

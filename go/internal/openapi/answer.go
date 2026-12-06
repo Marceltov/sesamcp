@@ -20,9 +20,9 @@ import (
 // 401 and 403 become errors that say what to do.
 
 // Images are what clients show.
-var Images = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true}
+var Images = map[string]bool{"image/png": true, mimeJPEG: true, "image/gif": true, "image/webp": true}
 
-var textTypes = map[string]bool{"application/json": true, "application/xml": true, "application/javascript": true, "application/yaml": true,
+var textTypes = map[string]bool{mimeJSON: true, "application/xml": true, "application/javascript": true, "application/yaml": true,
 	"application/x-yaml": true, "application/x-ndjson": true, "application/x-www-form-urlencoded": true}
 
 // IsText says whether a media type is text.
@@ -164,7 +164,7 @@ func ReadAnswer(resp *http.Response, limit int, redact *Redaction, inRoute bool)
 		}
 	}
 	if over != "" || len(data) > limit {
-		if r.success() || (inRoute && resp.StatusCode != 401 && resp.StatusCode != 403) {
+		if r.success() || (inRoute && resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden) {
 			return nil, &ToolError{fmt.Sprintf("The %s is %sover this server's limit of %d bytes.", what, over, limit)}
 		}
 		data = nil // an error this long says nothing; its status does
@@ -308,24 +308,24 @@ var extensions = map[string]string{"application/gzip": ".gz", "application/mswor
 	"application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
 	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         ".xlsx",
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   ".docx", "application/zip": ".zip", "audio/mpeg": ".mp3",
-	"audio/ogg": ".ogg", "image/avif": ".avif", "image/gif": ".gif", "image/heic": ".heic", "image/jpeg": ".jpg", "image/png": ".png",
+	"audio/ogg": ".ogg", "image/avif": ".avif", "image/gif": ".gif", "image/heic": ".heic", mimeJPEG: ".jpg", "image/png": ".png",
 	"image/tiff": ".tiff", "image/webp": ".webp", "video/mp4": ".mp4", "video/webm": ".webm", "text/plain": ".txt", "text/csv": ".csv",
-	"text/html": ".html", "application/json": ".json", "application/xml": ".xml", "audio/wav": ".wav", "audio/x-wav": ".wav", "image/bmp": ".bmp",
-	"image/svg+xml": ".svg", "application/octet-stream": ".bin", "application/x-tar": ".tar", "application/vnd.ms-powerpoint": ".ppt",
+	"text/html": ".html", mimeJSON: ".json", "application/xml": ".xml", "audio/wav": ".wav", "audio/x-wav": ".wav", "image/bmp": ".bmp",
+	"image/svg+xml": ".svg", mimeOctetStream: ".bin", "application/x-tar": ".tar", "application/vnd.ms-powerpoint": ".ppt",
 	"text/calendar": ".ics", "message/rfc822": ".eml", "video/quicktime": ".mov", "audio/flac": ".flac", "font/woff2": ".woff2"}
 
 // TypeOf is the media type a file name says.
 func TypeOf(name string) string {
 	lower := strings.ToLower(name)
 	if strings.HasSuffix(lower, ".jpeg") {
-		return "image/jpeg"
+		return mimeJPEG
 	}
 	for mime, ext := range extensions {
-		if strings.HasSuffix(lower, ext) && mime != "application/octet-stream" {
+		if strings.HasSuffix(lower, ext) && mime != mimeOctetStream {
 			return mime
 		}
 	}
-	return "application/octet-stream"
+	return mimeOctetStream
 }
 
 func quotePath(s string) string {
