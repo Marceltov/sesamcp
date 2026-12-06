@@ -63,8 +63,6 @@ const (
 )
 
 // New is a new upload's upload_id, upload_url, expires_at and max_bytes.
-//
-//nolint:tagliatelle // the names Python's sesamcp answers with: clients see the same tool results from both
 type New struct {
 	ID        string `json:"upload_id"`
 	URL       string `json:"upload_url"`
@@ -322,7 +320,6 @@ func (u *Uploads) Receive(w http.ResponseWriter, r *http.Request) {
 		return
 	case err == nil && status == 0:
 		x.state = stateSent
-		//nolint:tagliatelle // the names Python's sesamcp answers with
 		answer(w, 201, struct {
 			ID   string `json:"upload_id"`
 			Size int64  `json:"size"`
