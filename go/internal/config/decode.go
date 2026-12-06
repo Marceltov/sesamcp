@@ -1,7 +1,6 @@
 package config
 
 import (
-
 	"fmt"
 	"math"
 	"path/filepath"
@@ -902,5 +901,3 @@ func (d *decoder) redact(v any, path []string) {
 		d.valueError(path, fmt.Errorf("%s is both to remove and to mask", strings.Join(both.sorted(), ", ")))
 	}
 }
-
-

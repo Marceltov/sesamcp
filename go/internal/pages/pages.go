@@ -158,8 +158,8 @@ var FieldIcons = map[string]bool{"key": true, "lock": true, "user": true, "mail"
 
 // Field is one input of the sign-in form (LoginField).
 type Field struct {
-	Name, Label, Type      string
-	Required               bool
+	Name, Label, Type       string
+	Required                bool
 	Autocomplete, Inputmode string
 	Hint, Group, Icon       string
 	LinkText, LinkURL       string
