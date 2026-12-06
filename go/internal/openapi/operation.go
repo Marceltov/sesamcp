@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/marceltov/sesamcp/go/internal/jsonv"
 )
@@ -858,13 +859,29 @@ func described(schema *jsonv.Object, text string) *jsonv.Object {
 
 var notIdent = regexp.MustCompile(`[^a-z0-9_]`)
 
+// lastDefs is the spec's schemas with their references into $defs, made once for all of a spec's operations: each operation
+// keeps a shallow copy, and they share the schemas themselves (InvoiceNinja's spec: 380 copies were 380 MB).
+var lastDefs struct {
+	sync.Mutex
+	of, defs *jsonv.Object
+}
+
+func defsOf(components *jsonv.Object) *jsonv.Object {
+	lastDefs.Lock()
+	defer lastDefs.Unlock()
+	if lastDefs.of != components {
+		lastDefs.of, lastDefs.defs = components, toDefs(components).(*jsonv.Object)
+	}
+	return lastDefs.defs
+}
+
 // NewOperation is one operation as a tool.
 func NewOperation(spec Spec, name, method, path string, op, item *jsonv.Object) (*Operation, error) {
 	components := spec.Obj("components").Obj("schemas")
 	if components == nil {
 		components = jsonv.New()
 	}
-	schemas := toDefs(components).(*jsonv.Object)
+	schemas := defsOf(components)
 	params, err := parameters(spec, op, item)
 	if err != nil {
 		return nil, err
@@ -873,9 +890,10 @@ func NewOperation(spec Spec, name, method, path string, op, item *jsonv.Object) 
 	if err != nil {
 		return nil, err
 	}
-	own := schemas.Copy()
+	own := schemas
 	if body != nil {
 		if d := body.Schema.Obj("$defs"); d != nil {
+			own = schemas.Copy()
 			for _, k := range d.Names() {
 				own.Set(k, d.Values[k])
 			}

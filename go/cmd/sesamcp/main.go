@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -176,6 +177,7 @@ func serve() int {
 	if err != nil {
 		return fail(fmt.Errorf("the store in %s can't be used: %w", data, errors.Unwrap(err)))
 	}
+	debug.FreeOSMemory() // what generating the tools needed and no longer does goes back now, not minutes later
 	stop := make(chan struct{})
 	if s.Store != nil {
 		go s.Store.Sweeping(10*time.Minute, stop)
