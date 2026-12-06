@@ -101,7 +101,7 @@ def _release_url(source: SpecSource, get) -> str:
 
 def resolve_spec(source: SpecSource, *, transport=None, sleep: Callable[[float], None] = time.sleep) -> tuple[dict, str]:
     """The spec and where it came from."""
-    get = lambda url, wait, **kw: fetch(url, wait, transport=transport, headers=source.headers, sleep=sleep, **kw)  # noqa: E731
+    get = lambda url, wait, **kw: fetch(url, wait, transport=transport, headers=source.headers, sleep=sleep, **kw)
     if source.file:
         return load_spec(Path(source.file)), str(source.file)
     if source.url or (source.version_url and source.template):
