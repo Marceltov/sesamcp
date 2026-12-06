@@ -39,7 +39,7 @@ Not taken: an OAuth server framework (ADR 0011), a JWT/JOSE library (RS256, PS25
 ## CI and image
 
 - `go/Dockerfile`: a static binary (`CGO_ENABLED=0`, `-trimpath -ldflags=-s -w`) `FROM scratch` with the CA certificates, UID 10001, `/data`, `HEALTHCHECK CMD ["sesamcp", "healthcheck"]` (the binary in `/usr/local/bin`, so `docker run … sesamcp hash` works as with the Python image). Built on the build machine's platform and cross-compiled, so arm64 needs no emulation.
-- `go.yml`: a workflow with one job `go` (gofmt, go vet, staticcheck, `go test`, conformance with `--target go`), not required. A workflow of its own, so that `publish.yml`'s Python image, which needs `ci.yml` whole, never waits for Go.
+- `go.yml`: a workflow with one job `go` (gofmt, go vet, `go test`, conformance with `--target go`), not required. A workflow of its own, so that `publish.yml`'s Python image, which needs `ci.yml` whole, never waits for Go.
 - `publish.yml`: a push to `main` whose `go` job (`go.yml` called again) is green publishes `ghcr.io/marceltov/sesamcp:go` (amd64 and arm64).
 - Dependabot: `gomod` in `/go` and `docker` in `/go`.
 

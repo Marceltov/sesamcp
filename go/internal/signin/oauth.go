@@ -85,7 +85,6 @@ func CORS(h http.HandlerFunc, methods string) http.HandlerFunc {
 
 // Metadata is the authorization server's document (RFC 8414), with the RFC 9207 flag.
 func (p *Provider) Metadata() any {
-	//nolint:tagliatelle // RFC 8414 names these fields
 	type metadata struct {
 		Issuer                        string   `json:"issuer"`
 		AuthorizationEndpoint         string   `json:"authorization_endpoint"`
@@ -646,13 +645,11 @@ func (a *authorizeAnswer) givenRedirect() string {
 }
 
 func orderedError(code, msg, state string, hasState bool) any {
-	//nolint:tagliatelle // RFC 6749 (4.1.2.1) names these fields
 	type withState struct {
 		Error       string `json:"error"`
 		Description string `json:"error_description"`
 		State       string `json:"state"`
 	}
-	//nolint:tagliatelle // RFC 6749 (4.1.2.1) names these fields
 	type without struct {
 		Error       string `json:"error"`
 		Description string `json:"error_description"`
@@ -782,7 +779,6 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, 400, refused.code, refused.msg)
 		return
 	}
-	//nolint:tagliatelle // RFC 6749 (5.1) names these fields
 	type success struct {
 		AccessToken  string `json:"access_token"`
 		TokenType    string `json:"token_type"`

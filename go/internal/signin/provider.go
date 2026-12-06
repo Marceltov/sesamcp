@@ -139,8 +139,6 @@ func digest(value string) string {
 // -- what the store keeps ----------------------------------------------------------------------
 
 // ClientInfo is a registered client, in the order the SDK writes it.
-//
-//nolint:tagliatelle // RFC 7591 names these fields: /register answers with it
 type ClientInfo struct {
 	ResponseTypes           []string  `json:"response_types"`
 	Scope                   *string   `json:"scope,omitempty"`

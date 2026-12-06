@@ -122,7 +122,6 @@ func New(c *config.Config, dataDir string, log *slog.Logger) (*Service, error) {
 	resource := base + MCPPath
 	metadataURL := base + "/.well-known/oauth-protected-resource" + MCPPath
 	mux.HandleFunc("/.well-known/oauth-protected-resource"+MCPPath, signin.CORS(func(w http.ResponseWriter, r *http.Request) {
-		//nolint:tagliatelle // RFC 9728 names these fields
 		type prm struct {
 			Resource             string   `json:"resource"`
 			AuthorizationServers []string `json:"authorization_servers"`

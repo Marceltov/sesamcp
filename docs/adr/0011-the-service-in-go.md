@@ -36,7 +36,7 @@ These would make it a failure even if it works:
 - **A moving target.** Python's service keeps getting features while Go is built (the roadmap: credential renewal #29, refusals #28, a pick from a list #26, …). Each lands with conformance tests; Go catches up before it takes over the image. After the switch, a service feature needs Go and Python (as long as Python's CLI exists) in the same pull request, and the TypeScript service as today.
 - **Values** (`docs/values.md`) hold unchanged. In particular V3: closed unless the config opens it; revoked is gone at once.
 - **Licence**: AGPL-3.0 plus the commercial licence, CLA for outside contributions, as for the rest of the repository. No code copied from a source whose licence doesn't allow it (ADR 0006).
-- **The maintainer's conventions** (Marceltov/engineering-conventions): formatting and linting in CI (`gofmt`, `go vet`, `staticcheck`), Dependabot for `gomod` and the Dockerfile, the image built and published by the same workflow that tests it. There is no Go page in the conventions yet; one is added (via its `add-convention` process) once phase 1 shows what the setup is.
+- **The maintainer's conventions** (Marceltov/engineering-conventions): formatting and compiler checks in CI (`gofmt`, `go vet`); the code rules are Teamscale's alone, Dependabot for `gomod` and the Dockerfile, the image built and published by the same workflow that tests it. There is no Go page in the conventions yet; one is added (via its `add-convention` process) once phase 1 shows what the setup is.
 
 ## Approaches considered
 
