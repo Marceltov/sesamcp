@@ -5,6 +5,7 @@ Sesamcp: per-person sign-in (form, OIDC, link once) in front of an OpenAPI-descr
 ```bash
 cd python && uv sync && uv run --python 3.12 pytest -q   # unit tests (3.12 is the image's; 3.14 hides a missing import in an annotation)
 cd python && ./run-tests.sh -q                           # against a running image
+cd python && uv run ruff format .. && uv run ruff check --fix ..   # format and lint all Python (ruff.toml at the root; CI: Python Checks)
 uvx --with mkdocs-material==9.7.7 --with 'mkdocs<2' mkdocs build --strict   # docs
 cd typescript && npm ci && npm run format:check && npm run lint && npm run typecheck && npm test   # Node 26
 cd typescript && npm run build; cd conformance && uv run pytest -q --target python|typescript      # both must pass
