@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
 	"github.com/marceltov/sesamcp/go/internal/config"
 	"github.com/marceltov/sesamcp/go/internal/login"
@@ -164,13 +165,9 @@ func New(c *config.Config, dataDir string, env map[string]string, log *slog.Logg
 	resource := base + MCPPath
 	metadataURL := base + "/.well-known/oauth-protected-resource" + MCPPath
 	mux.HandleFunc("/.well-known/oauth-protected-resource"+MCPPath, signin.CORS(func(w http.ResponseWriter, r *http.Request) {
-		type prm struct {
-			Resource             string   `json:"resource"`
-			AuthorizationServers []string `json:"authorization_servers"`
-			ScopesSupported      []string `json:"scopes_supported"`
-			BearerMethods        []string `json:"bearer_methods_supported"`
-		}
-		signin.WriteJSON(w, 200, prm{resource, []string{provider.Issuer()}, []string{}, []string{"header"}},
+		metadata := &oauthex.ProtectedResourceMetadata{Resource: resource, AuthorizationServers: []string{provider.Issuer()},
+			ScopesSupported: []string{}, BearerMethodsSupported: []string{"header"}}
+		signin.WriteJSON(w, 200, metadata,
 			"Cache-Control", "public, max-age=3600")
 	}, "GET, OPTIONS"))
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -209,8 +206,7 @@ func New(c *config.Config, dataDir string, env map[string]string, log *slog.Logg
 		}
 		signin.Redirect(w, s.Favicon, 302)
 	})
-	gate := &gate{provider: provider, serve: mcpHandler, metadataURL: metadataURL}
-	mux.Handle(MCPPath, gate)
+	mux.Handle(MCPPath, gate(provider, metadataURL, mcpHandler))
 	origin := strings.ToLower(urls.Origin(c.BaseURL))
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == MCPPath || strings.HasPrefix(r.URL.Path, MCPPath+"/") {
@@ -240,58 +236,29 @@ func New(c *config.Config, dataDir string, env map[string]string, log *slog.Logg
 	return &Service{Handler: handler, Store: st, Provider: provider}, nil
 }
 
-const invalidToken = "Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. " +
-	"To resolve: clear authentication tokens in your MCP client and reconnect. Your client should automatically re-register " +
-	"and obtain new tokens."
-
-type gate struct {
-	provider    *signin.Provider
-	serve       func(http.ResponseWriter, *http.Request, *signin.Access)
-	metadataURL string
-}
-
-// ServeHTTP lets a request with a valid token through to the upstream, as the SDK's RequireAuthMiddleware does.
-func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodPost && r.Method != http.MethodDelete && r.Method != http.MethodHead {
-		methodNotAllowed(w, "GET, POST, DELETE")
-		return
+// gate lets a request with a valid token through to the MCP server: the SDK's bearer middleware, with the provider as its
+// verifier (opaque tokens, looked up in the store and checked against their connection at each call).
+func gate(provider *signin.Provider, metadataURL string, serve func(http.ResponseWriter, *http.Request, *signin.Access)) http.Handler {
+	verify := func(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+		access := provider.VerifyToken(ctx, token)
+		if access == nil {
+			return nil, auth.ErrInvalidToken
+		}
+		return &auth.TokenInfo{UserID: access.ClientID, Extra: map[string]any{"access": access}}, nil
 	}
-	header := r.Header.Get("Authorization")
-	var access *signin.Access
-	bearer := len(header) >= 7 && strings.EqualFold(header[:7], "bearer ")
-	if bearer {
-		access = g.provider.VerifyToken(r.Context(), header[7:])
-	}
-	if access == nil {
-		if !bearer {
-			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+g.metadataURL+`"`)
-			signin.Empty(w, 401)
+	bearer := auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{ResourceMetadataURL: metadataURL,
+		AllowMissingExpiration: true}) // the provider checks a token's age itself
+	inner := bearer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		access, _ := auth.TokenInfoFromContext(r.Context()).Extra["access"].(*signin.Access)
+		serve(w, r, access)
+	}))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodPost && r.Method != http.MethodDelete && r.Method != http.MethodHead {
+			methodNotAllowed(w, "GET, POST, DELETE")
 			return
 		}
-		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token", error_description="`+invalidToken+
-			`", resource_metadata="`+g.metadataURL+`"`)
-		body := `{"error": "invalid_token", "error_description": "` + invalidToken + `"}`
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Content-Length", itoa(len(body)))
-		w.WriteHeader(401)
-		_, _ = w.Write([]byte(body))
-		return
-	}
-	g.serve(w, r, access)
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
+		inner.ServeHTTP(w, r)
+	})
 }
 
 func methodNotAllowed(w http.ResponseWriter, allow string) {
@@ -367,21 +334,20 @@ func allowedHosts(env map[string]string) []string {
 	return out
 }
 
-// toolsHandler is OpenAPI mode's MCP endpoint: the SDK's, stateless, behind its bearer middleware, which hands the access the gate
-// found to the tools.
+// toolsHandler is OpenAPI mode's MCP endpoint: the SDK's, stateless, behind the gate, whose TokenInfo carries the caller's access
+// to the tools.
 func toolsHandler(server *tools.Server, env map[string]string) func(http.ResponseWriter, *http.Request, *signin.Access) {
 	hosts := allowedHosts(env)
 	sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server.MCP },
 		&mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true})
-	bearer := auth.RequireBearerToken(tools.Verifier, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(sdk)
-	return func(w http.ResponseWriter, r *http.Request, access *signin.Access) {
+	return func(w http.ResponseWriter, r *http.Request, _ *signin.Access) {
 		if !allowedHost(hosts, r.Host) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(421)
 			_, _ = w.Write([]byte("Invalid Host header"))
 			return
 		}
-		bearer.ServeHTTP(w, r.WithContext(tools.WithAccess(r.Context(), access)))
+		sdk.ServeHTTP(w, r)
 	}
 }
 

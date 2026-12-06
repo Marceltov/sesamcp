@@ -15,7 +15,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/marceltov/sesamcp/go/internal/config"
@@ -344,24 +343,6 @@ func pyQuote(s string) string {
 
 func failed(text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: true}
-}
-
-// AccessKey is where the gate leaves the caller's access in a request's context.
-type accessKey struct{}
-
-// WithAccess is the context with the caller's access, for Verifier.
-func WithAccess(ctx context.Context, a *signin.Access) context.Context {
-	return context.WithValue(ctx, accessKey{}, a)
-}
-
-// Verifier is the SDK's token verifier for a request the gate let through: the token was checked there, against its connection,
-// and its access is in the context.
-func Verifier(ctx context.Context, _ string, _ *http.Request) (*auth.TokenInfo, error) {
-	a, _ := ctx.Value(accessKey{}).(*signin.Access)
-	if a == nil {
-		return nil, auth.ErrInvalidToken
-	}
-	return &auth.TokenInfo{UserID: a.ClientID, Extra: map[string]any{"access": a}}, nil
 }
 
 func accessOf(req *mcp.CallToolRequest) *signin.Access {

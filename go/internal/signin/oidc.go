@@ -2,24 +2,20 @@ package signin
 
 import (
 	"context"
-	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
 )
 
 // Sign-in through an OpenID Connect provider (oidc.py), or at an app that is its own authorization server (app.py). The
@@ -76,15 +72,14 @@ func errName(err error) string {
 	return "HTTPError"
 }
 
-// OidcClient is discovery, the redirect, the code exchange and the ID token check for one provider.
+// OidcClient is discovery, the redirect, the code exchange and the ID token check for one provider: the redirect and the
+// exchange with golang.org/x/oauth2, the ID token and the user info with github.com/coreos/go-oidc.
 type OidcClient struct {
-	login *OidcLogin
-	http  *http.Client
-	mu    sync.Mutex
-	meta  map[string]any
-	keys  map[string]crypto.PublicKey
-	algs  map[string]string
-	order []string
+	login    *OidcLogin
+	http     *http.Client
+	mu       sync.Mutex
+	meta     map[string]any
+	provider *oidc.Provider
 }
 
 // NewOidcClient makes the client of one provider.
@@ -153,8 +148,12 @@ func (c *OidcClient) metadata(ctx context.Context) (map[string]any, error) {
 			return nil, oidcErr("%s's discovery document has no %s.", c.login.Label, key)
 		}
 	}
+	info, _ := data["userinfo_endpoint"].(string)
+	provider := (&oidc.ProviderConfig{IssuerURL: data["issuer"].(string), AuthURL: data["authorization_endpoint"].(string),
+		TokenURL: data["token_endpoint"].(string), UserInfoURL: info, JWKSURL: data["jwks_uri"].(string)}).
+		NewProvider(oidc.ClientContext(context.Background(), c.http))
 	c.mu.Lock()
-	c.meta = data
+	c.meta, c.provider = data, provider
 	c.mu.Unlock()
 	return data, nil
 }
@@ -178,15 +177,24 @@ func withQuery(base, q string) string {
 	return base + "?" + q
 }
 
+// oauth is the provider as x/oauth2 sees it: a public client sends its id in the form, one with a secret in the header.
+func (c *OidcClient) oauth(meta map[string]any, redirect string) *oauth2.Config {
+	style := oauth2.AuthStyleInParams
+	if c.login.ClientSecret != "" {
+		style = oauth2.AuthStyleInHeader
+	}
+	return &oauth2.Config{ClientID: c.login.ClientID, ClientSecret: c.login.ClientSecret, RedirectURL: redirect, Scopes: c.login.Scopes,
+		Endpoint: oauth2.Endpoint{AuthURL: meta["authorization_endpoint"].(string), TokenURL: meta["token_endpoint"].(string),
+			AuthStyle: style}}
+}
+
 func (c *OidcClient) AuthorizeURL(ctx context.Context, state, nonce, challenge, redirect string) (string, error) {
 	meta, err := c.metadata(ctx)
 	if err != nil {
 		return "", err
 	}
-	q := query([2]string{"response_type", paramCode}, [2]string{paramClientID, c.login.ClientID}, [2]string{paramRedirectURI, redirect},
-		[2]string{"scope", strings.Join(c.login.Scopes, " ")}, [2]string{paramState, state}, [2]string{"nonce", nonce},
-		[2]string{"code_challenge", challenge}, [2]string{"code_challenge_method", pkceS256})
-	return withQuery(meta["authorization_endpoint"].(string), q), nil
+	return c.oauth(meta, redirect).AuthCodeURL(state, oidc.Nonce(nonce), oauth2.SetAuthURLParam("code_challenge", challenge),
+		oauth2.SetAuthURLParam("code_challenge_method", "S256")), nil
 }
 
 func postForm(ctx context.Context, h *http.Client, u string, form [][2]string, user, password string) (*http.Response, []byte, error) {
@@ -224,30 +232,27 @@ func (c *OidcClient) Exchange(ctx context.Context, code, verifier, redirect stri
 	if err != nil {
 		return nil, err
 	}
-	user, password := "", ""
-	if c.login.ClientSecret != "" {
-		user, password = c.login.ClientID, c.login.ClientSecret
-	}
-	r, body, err := postForm(ctx, c.http, meta["token_endpoint"].(string), [][2]string{{paramGrantType, grantAuthorizationCode},
-		{paramCode, code}, {paramRedirectURI, redirect}, {"code_verifier", verifier}, {paramClientID, c.login.ClientID}}, user, password)
-	if err != nil {
+	token, err := c.oauth(meta, redirect).Exchange(oidc.ClientContext(ctx, c.http), code, oauth2.VerifierOption(verifier))
+	var refused *oauth2.RetrieveError
+	switch {
+	case errors.As(err, &refused):
+		why := refused.ErrorCode
+		if why == "" {
+			why = fmt.Sprint(refused.Response.StatusCode)
+		}
+		return nil, oidcErr("%s refused the sign-in (%s).", c.login.Label, why)
+	case err != nil && strings.Contains(err.Error(), "server response missing access_token"):
+		return nil, oidcErr("%s sent no ID token.", c.login.Label)
+	case err != nil:
 		return nil, oidcErr("%s could not be reached (%s).", c.login.Label, errName(err))
 	}
-	answer, isObject := decodeObject(body)
-	if r.StatusCode >= 300 {
-		code := fmt.Sprint(r.StatusCode)
-		if isObject {
-			if e, ok := answer[paramError]; ok {
-				code = pyStr(e)
-			}
-		}
-		return nil, oidcErr("%s refused the sign-in (%s).", c.login.Label, code)
-	}
-	if !isObject {
+	id, ok := token.Extra("id_token").(string)
+	if !ok {
 		return nil, oidcErr("%s sent no ID token.", c.login.Label)
 	}
-	if _, ok := answer["id_token"].(string); !ok {
-		return nil, oidcErr("%s sent no ID token.", c.login.Label)
+	answer := map[string]any{"access_token": token.AccessToken, "token_type": token.TokenType, "id_token": id}
+	if token.RefreshToken != "" {
+		answer["refresh_token"] = token.RefreshToken
 	}
 	return answer, nil
 }
@@ -278,20 +283,23 @@ func (c *OidcClient) Claims(ctx context.Context, tokens map[string]any, nonce st
 	}
 	meta, _ := c.metadata(ctx)
 	access, ok := tokens["access_token"].(string)
-	endpoint, hasInfo := meta["userinfo_endpoint"].(string)
-	if !ok || !hasInfo {
+	if _, hasInfo := meta["userinfo_endpoint"].(string); !ok || access == "" || !hasInfo {
 		return claims, nil
 	}
-	v, _, err := getJSON(ctx, c.http, endpoint, http.Header{"Authorization": {"Bearer " + access}, "Accept": {"application/json"}})
+	info, err := c.provider.UserInfo(oidc.ClientContext(ctx, c.http), oauth2.StaticTokenSource(&oauth2.Token{AccessToken: access}))
 	if err != nil {
-		return nil, oidcErr("%s's user info could not be read (%s).", c.login.Label, kind(err))
+		return nil, oidcErr("%s's user info could not be read (%s).", c.login.Label, infoKind(err))
 	}
-	info, isObject := v.(map[string]any)
-	if !isObject || !sameJSON(info["sub"], claims["sub"]) {
+	var raw json.RawMessage
+	if info.Claims(&raw) != nil {
+		return nil, oidcErr("%s's user info could not be read (JSONDecodeError).", c.login.Label)
+	}
+	fields, isObject := decodeObject(raw)
+	if !isObject || !sameJSON(fields["sub"], claims["sub"]) {
 		return nil, oidcErr("%s's user info is for another account.", c.login.Label)
 	}
 	out := map[string]any{}
-	for k, v := range info {
+	for k, v := range fields {
 		out[k] = v
 	}
 	for k, v := range claims {
@@ -300,133 +308,24 @@ func (c *OidcClient) Claims(ctx context.Context, tokens map[string]any, nonce st
 	return out, nil
 }
 
+func infoKind(err error) string {
+	if strings.HasPrefix(err.Error(), "oidc: failed to decode") {
+		return "JSONDecodeError"
+	}
+	if _, isStatus := strings.CutPrefix(err.Error(), "4"); isStatus || strings.HasPrefix(err.Error(), "5") {
+		return "HTTPStatusError"
+	}
+	return errName(err)
+}
+
 func sameJSON(a, b any) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
 	return string(x) == string(y)
 }
 
-func (c *OidcClient) loadKeys(ctx context.Context) error {
-	meta, err := c.metadata(ctx)
-	if err != nil {
-		return err
-	}
-	v, _, err := getJSON(ctx, c.http, meta["jwks_uri"].(string), nil)
-	if err != nil {
-		return oidcErr("%s's signing keys could not be read (%s).", c.login.Label, kind(err))
-	}
-	keys, algs, order, err := parseJWKS(v)
-	if err != nil {
-		return oidcErr("%s's signing keys could not be read (PyJWKSetError).", c.login.Label)
-	}
-	c.mu.Lock()
-	c.keys, c.algs, c.order = keys, algs, order
-	c.mu.Unlock()
-	return nil
-}
-
-func (c *OidcClient) key(ctx context.Context, kid *string) (crypto.PublicKey, error) {
-	find := func() (crypto.PublicKey, bool) {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if kid == nil {
-			k, ok := c.keys["\x00none"]
-			return k, ok
-		}
-		k, ok := c.keys[*kid]
-		return k, ok
-	}
-	if k, ok := find(); ok {
-		return k, nil
-	}
-	// once more for an unknown kid: the provider may have rotated its keys
-	if err := c.loadKeys(ctx); err != nil {
-		return nil, err
-	}
-	if k, ok := find(); ok {
-		return k, nil
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if kid == nil && len(c.order) == 1 {
-		return c.keys[c.order[0]], nil
-	}
-	return nil, oidcErr("%s signed the sign-in with an unknown key.", c.login.Label)
-}
-
-func b64(s string) ([]byte, error) {
-	return base64.RawURLEncoding.DecodeString(strings.TrimRight(s, "="))
-}
-
-// parseJWKS reads the keys a JWKS holds that can check RS256, PS256 or ES256; a key without kid is filed under "\x00none".
-func parseJWKS(v any) (map[string]crypto.PublicKey, map[string]string, []string, error) {
-	set, ok := v.(map[string]any)
-	if !ok {
-		return nil, nil, nil, errors.New("no set")
-	}
-	list, ok := set["keys"].([]any)
-	if !ok {
-		return nil, nil, nil, errors.New("no keys")
-	}
-	keys, algs := map[string]crypto.PublicKey{}, map[string]string{}
-	var order []string
-	for _, x := range list {
-		k, ok := x.(map[string]any)
-		if !ok {
-			continue
-		}
-		if use, ok := k["use"].(string); ok && use != "sig" {
-			continue
-		}
-		var pub crypto.PublicKey
-		switch k["kty"] {
-		case "RSA":
-			n, e1 := b64(str(k["n"]))
-			e, e2 := b64(str(k["e"]))
-			if e1 != nil || e2 != nil || len(n) == 0 || len(e) == 0 || len(e) > 4 {
-				continue
-			}
-			pub = &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: int(new(big.Int).SetBytes(e).Int64())}
-		case "EC":
-			if k["crv"] != "P-256" {
-				continue
-			}
-			xb, e1 := b64(str(k["x"]))
-			yb, e2 := b64(str(k["y"]))
-			if e1 != nil || e2 != nil || len(xb) != 32 || len(yb) != 32 {
-				continue
-			}
-			raw := append(append([]byte{4}, xb...), yb...)
-			ec, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), raw)
-			if err != nil {
-				continue
-			}
-			pub = ec
-		default:
-			continue
-		}
-		kid := "\x00none"
-		if s, ok := k["kid"].(string); ok {
-			kid = s
-		}
-		if _, seen := keys[kid]; !seen {
-			order = append(order, kid)
-		}
-		keys[kid] = pub
-		algs[kid], _ = k["alg"].(string)
-	}
-	if len(keys) == 0 {
-		return nil, nil, nil, errors.New("no usable keys")
-	}
-	return keys, algs, order, nil
-}
-
-func str(v any) string {
-	s, _ := v.(string)
-	return s
-}
-
-// verify is the ID token's claims, after checking signature, issuer, audience, expiry and nonce.
+// verify checks the ID token with go-oidc (signature, issuer, audience, expiry), then what the Python service also asks of it:
+// every registered claim, an iat and nbf that aren't ahead, and the nonce of this sign-in.
 func (c *OidcClient) verify(ctx context.Context, token, nonce string) (map[string]any, error) {
 	meta, err := c.metadata(ctx)
 	if err != nil {
@@ -436,45 +335,36 @@ func (c *OidcClient) verify(ctx context.Context, token, nonce string) (map[strin
 	failed := func(kind string) error {
 		return oidcErr("The sign-in at %s could not be verified (%s).", name, kind)
 	}
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return nil, oidcErr("%s sent an unreadable ID token.", name)
-	}
-	rawHeader, err := b64(parts[0])
+	verifier := c.provider.Verifier(&oidc.Config{ClientID: c.login.ClientID, SupportedSigningAlgs: []string{"RS256", "ES256", "PS256"},
+		Now: func() time.Time { return time.Now().Add(-leeway * time.Second) }})
+	id, err := verifier.Verify(oidc.ClientContext(ctx, c.http), token)
 	if err != nil {
-		return nil, oidcErr("%s sent an unreadable ID token.", name)
-	}
-	var header map[string]any
-	if json.Unmarshal(rawHeader, &header) != nil || header == nil {
-		return nil, oidcErr("%s sent an unreadable ID token.", name)
-	}
-	alg, _ := header["alg"].(string)
-	if alg != "RS256" && alg != "ES256" && alg != "PS256" {
-		return nil, oidcErr("%s signed the sign-in with an unsupported algorithm.", name)
-	}
-	var kid *string
-	if s, ok := header["kid"].(string); ok {
-		kid = &s
-	}
-	key, err := c.key(ctx, kid)
-	if err != nil {
-		return nil, err
-	}
-	sig, err := b64(parts[2])
-	if err != nil {
+		var expired *oidc.TokenExpiredError
+		text := err.Error()
+		switch {
+		case errors.As(err, &expired):
+			return nil, failed("ExpiredSignatureError")
+		case strings.Contains(text, "malformed jwt"):
+			return nil, oidcErr("%s sent an unreadable ID token.", name)
+		case strings.Contains(text, "unsupported algorithm") || strings.Contains(text, "signed with unexpected"):
+			return nil, oidcErr("%s signed the sign-in with an unsupported algorithm.", name)
+		case strings.Contains(text, "fetching keys"):
+			return nil, oidcErr("%s's signing keys could not be read (%s).", name, errName(err))
+		case strings.Contains(text, "verify signature"):
+			return nil, failed("InvalidSignatureError")
+		case strings.Contains(text, "audience"):
+			return nil, failed("InvalidAudienceError")
+		case strings.Contains(text, "issued by a different provider"):
+			return nil, failed("InvalidIssuerError")
+		}
 		return nil, failed("DecodeError")
 	}
-	if !signed(key, alg, parts[0]+"."+parts[1], sig) {
-		return nil, failed("InvalidSignatureError")
-	}
-	rawClaims, err := b64(parts[1])
-	if err != nil {
+	var raw json.RawMessage
+	if id.Claims(&raw) != nil {
 		return nil, failed("DecodeError")
 	}
-	var claims map[string]any
-	d := json.NewDecoder(strings.NewReader(string(rawClaims)))
-	d.UseNumber()
-	if d.Decode(&claims) != nil || claims == nil {
+	claims, isObject := decodeObject(raw)
+	if !isObject {
 		return nil, failed("DecodeError")
 	}
 	for _, need := range []string{"exp", "iat", "iss", "aud", "sub"} {
@@ -482,11 +372,22 @@ func (c *OidcClient) verify(ctx context.Context, token, nonce string) (map[strin
 			return nil, failed("MissingRequiredClaimError")
 		}
 	}
-	if kind := timesWrong(claims); kind != "" {
-		return nil, failed(kind)
+	now := float64(time.Now().Unix())
+	iat, ok := number(claims["iat"])
+	if !ok {
+		return nil, failed("InvalidIssuedAtError")
 	}
-	if !forAudience(claims["aud"], c.login.ClientID) {
-		return nil, failed("InvalidAudienceError")
+	if iat > now+leeway {
+		return nil, failed("ImmatureSignatureError")
+	}
+	if nbf, present := claims["nbf"]; present {
+		n, ok := number(nbf)
+		if !ok {
+			return nil, failed("DecodeError")
+		}
+		if n > now+leeway {
+			return nil, failed("ImmatureSignatureError")
+		}
 	}
 	if iss, _ := claims["iss"].(string); iss != meta["issuer"] {
 		return nil, failed("InvalidIssuerError")
@@ -496,69 +397,6 @@ func (c *OidcClient) verify(ctx context.Context, token, nonce string) (map[strin
 		return nil, failed("nonce")
 	}
 	return claims, nil
-}
-
-// signed is whether sig is key's signature of the signing input, with alg.
-func signed(key any, alg, input string, sig []byte) bool {
-	digest := sha256.Sum256([]byte(input))
-	switch k := key.(type) {
-	case *rsa.PublicKey:
-		switch alg {
-		case "RS256":
-			return rsa.VerifyPKCS1v15(k, crypto.SHA256, digest[:], sig) == nil
-		case "PS256":
-			return rsa.VerifyPSS(k, crypto.SHA256, digest[:], sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthAuto}) == nil
-		}
-	case *ecdsa.PublicKey:
-		if alg == "ES256" && len(sig) == 64 {
-			return ecdsa.Verify(k, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
-		}
-	}
-	return false
-}
-
-// timesWrong is what is wrong with the token's exp, iat and nbf, as PyJWT names it; "" if nothing.
-func timesWrong(claims map[string]any) string {
-	now := float64(time.Now().Unix())
-	exp, ok := number(claims["exp"])
-	if !ok {
-		return "DecodeError"
-	}
-	if exp <= now-leeway {
-		return "ExpiredSignatureError"
-	}
-	iat, ok := number(claims["iat"])
-	if !ok {
-		return "InvalidIssuedAtError"
-	}
-	if iat > now+leeway {
-		return "ImmatureSignatureError"
-	}
-	if nbf, present := claims["nbf"]; present {
-		n, ok := number(nbf)
-		if !ok {
-			return "DecodeError"
-		}
-		if n > now+leeway {
-			return "ImmatureSignatureError"
-		}
-	}
-	return ""
-}
-
-// forAudience is whether aud, a text or a list, names the client.
-func forAudience(aud any, clientID string) bool {
-	switch aud := aud.(type) {
-	case string:
-		return aud == clientID
-	case []any:
-		for _, a := range aud {
-			if a == clientID {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func number(v any) (float64, bool) {
@@ -591,8 +429,8 @@ func (c *AppClient) PassAccessToken() bool { return false }
 
 // AuthorizeURL is the app's page; the nonce belongs to OpenID Connect and is not sent.
 func (c *AppClient) AuthorizeURL(_ context.Context, state, _, challenge, redirect string) (string, error) {
-	pairs := [][2]string{{"response_type", paramCode}, {paramClientID, c.login.ClientID}, {paramRedirectURI, redirect},
-		{paramState, state}, {"code_challenge", challenge}, {"code_challenge_method", pkceS256}}
+	pairs := [][2]string{{"response_type", "code"}, {"client_id", c.login.ClientID}, {"redirect_uri", redirect},
+		{"state", state}, {"code_challenge", challenge}, {"code_challenge_method", "S256"}}
 	if len(c.login.Scopes) > 0 {
 		pairs = append(pairs, [2]string{"scope", strings.Join(c.login.Scopes, " ")})
 	}
@@ -600,13 +438,13 @@ func (c *AppClient) AuthorizeURL(_ context.Context, state, _, challenge, redirec
 }
 
 func (c *AppClient) Exchange(ctx context.Context, code, verifier, redirect string) (map[string]any, error) {
-	return c.token(ctx, [][2]string{{paramGrantType, grantAuthorizationCode}, {paramCode, code}, {paramRedirectURI, redirect},
+	return c.token(ctx, [][2]string{{"grant_type", "authorization_code"}, {"code", code}, {"redirect_uri", redirect},
 		{"code_verifier", verifier}}, "refused the sign-in")
 }
 
 // Refresh trades the app's refresh token for a new answer.
 func (c *AppClient) Refresh(ctx context.Context, refresh string) (map[string]any, error) {
-	return c.token(ctx, [][2]string{{paramGrantType, grantRefreshToken}, {grantRefreshToken, refresh}}, "refused the refresh")
+	return c.token(ctx, [][2]string{{"grant_type", "refresh_token"}, {"refresh_token", refresh}}, "refused the refresh")
 }
 
 // Claims is the token answer: all the app says.
@@ -616,7 +454,7 @@ func (c *AppClient) Claims(_ context.Context, tokens map[string]any, _ string) (
 
 func (c *AppClient) token(ctx context.Context, data [][2]string, refused string) (map[string]any, error) {
 	name := c.login.Label
-	data = append(data, [2]string{paramClientID, c.login.ClientID})
+	data = append(data, [2]string{"client_id", c.login.ClientID})
 	if c.login.ClientSecret != "" {
 		data = append(data, [2]string{"client_secret", c.login.ClientSecret})
 	}
@@ -648,7 +486,7 @@ func (c *AppClient) token(ctx context.Context, data [][2]string, refused string)
 	if r.StatusCode >= 300 {
 		code := fmt.Sprint(r.StatusCode)
 		if isObject {
-			if e, ok := answer[paramError].(string); ok {
+			if e, ok := answer["error"].(string); ok {
 				code = e
 			}
 		}
