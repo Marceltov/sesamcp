@@ -62,8 +62,8 @@ const words = (text: string) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 export function search(entries: Entry[], query: string, toolset: string | null, limit: number) {
   const wanted = words(query);
   const scored = entries
-    .filter((e) => toolset === null || e.toolset === toolset.toLowerCase())
-    .map((e) => {
+    .filter(e => toolset === null || e.toolset === toolset.toLowerCase())
+    .map(e => {
       const name = e.name.toLowerCase();
       const text = (e.tool.description ?? "").toLowerCase();
       return { e, score: wanted.reduce((n, w) => n + (name.includes(w) ? 2 : 0) + (text.includes(w) ? 1 : 0), 0) };
@@ -83,16 +83,18 @@ export type Discovery = {
 /** The discovery tools over `entries`; throws when an operation listed as a tool of its own has one of their names. */
 export function discovery(entries: Entry[]): Discovery {
   const clash = entries.filter((e) => e.direct && NAMES.includes(e.name)).map((e) => e.name).sort(); // prettier-ignore
-  if (clash.length) throw new Error(`openapi.direct: the operation ${clash.join(", ")} has the name of a discovery tool`);
-  const byName = new Map(entries.map((e) => [e.name, e]));
-  const toolsets = [...new Set(entries.map((e) => e.toolset))].sort();
+  if (clash.length) {
+    throw new Error(`openapi.direct: the operation ${clash.join(", ")} has the name of a discovery tool`);
+  }
+  const byName = new Map(entries.map(e => [e.name, e]));
+  const toolsets = [...new Set(entries.map(e => e.toolset))].sort();
   const hints = (call: Call) => ({
     readOnlyHint: call === READ,
     destructiveHint: call === DESTROY,
     idempotentHint: call === READ,
-    openWorldHint: entries.some((e) => e.call === call && e.tool.annotations?.openWorldHint === true),
+    openWorldHint: entries.some(e => e.call === call && e.tool.annotations?.openWorldHint === true),
   });
-  const calls = ([READ, WRITE, DESTROY] as const).filter((c) => entries.some((e) => e.call === c));
+  const calls = ([READ, WRITE, DESTROY] as const).filter(c => entries.some(e => e.call === c));
   const tools: Tool[] = [
     {
       name: SEARCH,
@@ -108,31 +110,49 @@ export function discovery(entries: Entry[]): Discovery {
       },
       annotations: FINDS,
     },
-    ...calls.map((c) => ({ name: c, description: callText(c), inputSchema: CALL_INPUT, annotations: hints(c) })),
+    ...calls.map(c => ({ name: c, description: callText(c), inputSchema: CALL_INPUT, annotations: hints(c) })),
   ];
-  const listed = new Set(tools.map((t) => t.name));
+  const listed = new Set(tools.map(t => t.name));
 
-  const unknownOf = (args: Args, known: string[]) => Object.keys(args).find((k) => !known.includes(k));
+  const unknownOf = (args: Args, known: string[]) => Object.keys(args).find(k => !known.includes(k));
   const call: Discovery["call"] = (name, args, run) => {
-    if (!listed.has(name)) return undefined;
+    if (!listed.has(name)) {
+      return undefined;
+    }
     if (name === SEARCH) {
       const unknown = unknownOf(args, ["query", "toolset", "limit"]);
-      if (unknown !== undefined) throw new ToolError(`${SEARCH} takes no ${unknown}.`);
+      if (unknown !== undefined) {
+        throw new ToolError(`${SEARCH} takes no ${unknown}.`);
+      }
       const { query = "", toolset = null, limit = 10 } = args;
-      if (typeof query !== "string" || !(toolset === null || typeof toolset === "string")) throw new ToolError("query and toolset are texts.");
-      if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > 50) throw new ToolError("limit is a whole number from 1 to 50.");
-      if (toolset !== null && !toolsets.includes(toolset.toLowerCase())) throw new ToolError(`No toolset '${toolset}': there are ${toolsets.join(", ")}.`);
+      if (typeof query !== "string" || !(toolset === null || typeof toolset === "string")) {
+        throw new ToolError("query and toolset are texts.");
+      }
+      if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > 50) {
+        throw new ToolError("limit is a whole number from 1 to 50.");
+      }
+      if (toolset !== null && !toolsets.includes(toolset.toLowerCase())) {
+        throw new ToolError(`No toolset '${toolset}': there are ${toolsets.join(", ")}.`);
+      }
       if (!words(query).length && toolset === null)
-        return Promise.resolve(answer({ toolsets: toolsets.map((t) => ({ name: t, tools: entries.filter((e) => e.toolset === t).map((e) => e.name).sort() })) })); // prettier-ignore
+        {return Promise.resolve(answer({ toolsets: toolsets.map((t) => ({ name: t, tools: entries.filter((e) => e.toolset === t).map((e) => e.name).sort() })) }));} // prettier-ignore
       return Promise.resolve(answer(search(entries, query, toolset, limit as number)));
     }
     const unknown = unknownOf(args, ["name", "arguments"]);
-    if (unknown !== undefined) throw new ToolError(`${name} takes no ${unknown}.`);
+    if (unknown !== undefined) {
+      throw new ToolError(`${name} takes no ${unknown}.`);
+    }
     const { name: wanted, arguments: given = null } = args;
-    if (typeof wanted !== "string" || !(given === null || isObject(given))) throw new ToolError("name is a text, arguments an object.");
+    if (typeof wanted !== "string" || !(given === null || isObject(given))) {
+      throw new ToolError("name is a text, arguments an object.");
+    }
     const entry = byName.get(wanted);
-    if (!entry) throw new ToolError(`No tool '${wanted}': search_tools finds them.`);
-    if (entry.call !== name) throw new ToolError(`${wanted} is a tool ${WHAT[entry.call]}: call it with ${entry.call}.`);
+    if (!entry) {
+      throw new ToolError(`No tool '${wanted}': search_tools finds them.`);
+    }
+    if (entry.call !== name) {
+      throw new ToolError(`${wanted} is a tool ${WHAT[entry.call]}: call it with ${entry.call}.`);
+    }
     return run(wanted, { ...(given ?? {}) });
   };
   return { tools, call };

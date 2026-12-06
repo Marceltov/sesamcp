@@ -44,7 +44,7 @@ export type FreshAuthOptions<F extends UserFields = NoUserFields> = {
 };
 
 const TEXTS: Record<string, MailTexts> = {
-  en: { subject: (code) => `${code} is your sign-in code`, body: (code, link) => `Your code is ${code}${link ? `, or open ${link}` : ""}.` },
+  en: { subject: code => `${code} is your sign-in code`, body: (code, link) => `Your code is ${code}${link ? `, or open ${link}` : ""}.` },
 };
 
 /**
@@ -63,13 +63,13 @@ export async function freshAuth<const F extends UserFields = NoUserFields>(prefi
     baseUrl,
     file: join(dir, "auth.sqlite"),
     jwksUrl: `${baseUrl}/api/auth/jwks`,
-    allowed: (o.allowed ?? ["@example.com"]).map((a) => a.trim().toLowerCase()),
+    allowed: (o.allowed ?? ["@example.com"]).map(a => a.trim().toLowerCase()),
     providers: [],
     smtp: null,
-    mailer: async (m) => void mail.set(m.to, m),
+    mailer: async m => void mail.set(m.to, m),
     devUser: null,
     passkey: { rpName: "Test App" },
-    log: (line) => void logs.push(line),
+    log: line => void logs.push(line),
   };
   const auth = await openAuth<F>(signIn, { apiTokenPrefix: o.apiTokenPrefix ?? "test_", texts: o.texts ?? TEXTS, userFields: o.userFields });
   return { auth, signIn, mail, logs };
@@ -93,7 +93,9 @@ async function sessionCookie(auth: Auth, email: string): Promise<Cookie> {
   const found = await ctx.internalAdapter.findUserByEmail(address);
   const user = found?.user ?? (await ctx.internalAdapter.createUser({ email: address, name: address, emailVerified: true }, { method: "email-otp" }));
   const session = user ? await ctx.internalAdapter.createSession(user.id) : null;
-  if (!session) throw new SignInRefused(address);
+  if (!session) {
+    throw new SignInRefused(address);
+  }
   const { name, attributes } = ctx.authCookies.sessionToken;
   return { name, value: encodeURIComponent(`${session.token}.${await makeSignature(session.token, ctx.secret)}`), attributes };
 }
@@ -128,12 +130,18 @@ const setCookie = (c: Cookie) =>
  *     export const GET = testSignInRoute("MYAPP", auth);
  */
 export function testSignInRoute(prefix: string, getAuth: () => Auth | Promise<Auth>): ((req: Request) => Promise<Response>) | undefined {
-  if (process.env.NODE_ENV === "production") return undefined;
-  if (process.env[`${prefix}_E2E`] !== "1") return undefined;
-  return async (req) => {
+  if (process.env.NODE_ENV === "production") {
+    return undefined;
+  }
+  if (process.env[`${prefix}_E2E`] !== "1") {
+    return undefined;
+  }
+  return async req => {
     const query = new URL(req.url).searchParams;
     const email = query.get("email")?.trim();
-    if (!email) return Response.json({ error: "?email= is needed" }, { status: 400 });
+    if (!email) {
+      return Response.json({ error: "?email= is needed" }, { status: 400 });
+    }
     let cookie: Cookie;
     try {
       cookie = await sessionCookie(await getAuth(), email);
@@ -174,6 +182,8 @@ export async function callTool(ctx: McpContext, who: Who, name: string, input: R
     }),
   });
   const body = (await (await mcpAs(req, ctx, who)).json()) as { result?: CallToolResult; error?: { message: string } };
-  if (!body.result) throw new Error(`${name}: ${body.error?.message ?? "no result"}`);
+  if (!body.result) {
+    throw new Error(`${name}: ${body.error?.message ?? "no result"}`);
+  }
   return body.result;
 }

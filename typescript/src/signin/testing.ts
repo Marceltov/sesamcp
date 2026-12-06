@@ -13,8 +13,8 @@ import type { MailTexts, SignInMail } from "./mail.js";
 import { authServerMetadataRoute } from "./routes.js";
 
 export const TEXTS: Record<string, MailTexts> = {
-  en: { subject: (code) => `${code} is your sign-in code`, body: (code, link) => `Code ${code}${link ? `, or open ${link}` : ""}` },
-  de: { subject: (code) => `${code} ist dein Anmeldecode`, body: (code, link) => `Code ${code}${link ? `, oder öffne ${link}` : ""}` },
+  en: { subject: code => `${code} is your sign-in code`, body: (code, link) => `Code ${code}${link ? `, or open ${link}` : ""}` },
+  de: { subject: code => `${code} ist dein Anmeldecode`, body: (code, link) => `Code ${code}${link ? `, oder öffne ${link}` : ""}` },
 };
 
 export const API_TOKEN_PREFIX = "tst_";
@@ -35,7 +35,7 @@ export type Harness = {
 
 function provider(base: string, name: string, path: string): Response | null {
   const root = `/${name}-oidc`;
-  if (path === `${root}/.well-known/openid-configuration`)
+  if (path === `${root}/.well-known/openid-configuration`) {
     return Response.json({
       issuer: `${base}${root}`,
       authorization_endpoint: `${base}${root}/authorize`,
@@ -46,6 +46,7 @@ function provider(base: string, name: string, path: string): Response | null {
       subject_types_supported: ["public"],
       id_token_signing_alg_values_supported: ["RS256"],
     });
+  }
   return null;
 }
 
@@ -61,7 +62,9 @@ export async function startHarness(allowed: string[]): Promise<Harness> {
     const path = new URL(req.url).pathname;
     for (const name of ["fake", "other"]) {
       const found = provider(base, name, path);
-      if (found) return found;
+      if (found) {
+        return found;
+      }
       if (path === `/${name}-oidc/token`) {
         const code = new URLSearchParams(await req.text()).get("code") ?? "";
         return Response.json({ access_token: `${name}:${code}`, token_type: "Bearer", expires_in: 3600 });
@@ -71,27 +74,37 @@ export async function startHarness(allowed: string[]): Promise<Harness> {
         return claims.has(token) ? Response.json(claims.get(token)) : new Response("no", { status: 401 });
       }
     }
-    if (path.startsWith("/.well-known/oauth-authorization-server")) return authServerMetadataRoute(req, started.auth!);
+    if (path.startsWith("/.well-known/oauth-authorization-server")) {
+      return authServerMetadataRoute(req, started.auth!);
+    }
     return started.auth!.handler(req);
   }
 
   const server: Server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(c as Buffer);
+    for await (const c of req) {
+      chunks.push(c as Buffer);
+    }
     const body = chunks.length ? Buffer.concat(chunks) : undefined;
     const headers = new Headers(
-      Object.entries(req.headers).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x) => [k, x]) : v === undefined ? [] : [[k, v]])) as [string, string][],
+      Object.entries(req.headers).flatMap(([k, v]) => (Array.isArray(v) ? v.map(x => [k, x]) : v === undefined ? [] : [[k, v]])) as [string, string][],
     );
     const reply = await route(
       new Request(new URL(req.url!, base), { method: req.method, headers, body: req.method === "GET" || req.method === "HEAD" ? undefined : body }),
-    ).catch((e) => (console.error(e), new Response("thrown", { status: 599 })));
-    for (const [k, v] of reply.headers) if (k !== "set-cookie") res.setHeader(k, v);
+    ).catch(e => (console.error(e), new Response("thrown", { status: 599 })));
+    for (const [k, v] of reply.headers) {
+      if (k !== "set-cookie") {
+        res.setHeader(k, v);
+      }
+    }
     const cookies = reply.headers.getSetCookie();
-    if (cookies.length) res.setHeader("set-cookie", cookies);
+    if (cookies.length) {
+      res.setHeader("set-cookie", cookies);
+    }
     res.writeHead(reply.status);
     res.end(Buffer.from(await reply.arrayBuffer()));
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
   base = `http://localhost:${(server.address() as AddressInfo).port}`;
   const settings: SignInSettings = {
     prefix: "TEST",
@@ -106,10 +119,10 @@ export async function startHarness(allowed: string[]): Promise<Harness> {
       { id: "other", label: "Other", clientId: "kit", clientSecret: "x", issuer: `${base}/other-oidc` },
     ],
     smtp: null,
-    mailer: async (m) => void mail.set(m.to, m),
+    mailer: async m => void mail.set(m.to, m),
     devUser: null,
     passkey: { rpName: "Test App" },
-    log: (line) => void logs.push(line),
+    log: line => void logs.push(line),
   };
   const auth = (started.auth = await openAuth(settings, { apiTokenPrefix: API_TOKEN_PREFIX, texts: TEXTS }));
   return {
@@ -121,7 +134,7 @@ export async function startHarness(allowed: string[]): Promise<Harness> {
     claims,
     close: async () => {
       server.closeAllConnections();
-      await new Promise((r) => server.close(r));
+      await new Promise(r => server.close(r));
     },
   };
 }
@@ -135,7 +148,7 @@ export const json = (h: Harness, body: unknown, extra: Record<string, string> = 
 export const cookieOf = (r: Response) =>
   r.headers
     .getSetCookie()
-    .map((c) => c.split(";")[0])
+    .map(c => c.split(";")[0])
     .join("; ");
 
 /** Asks for a code for `email`; the mail that arrived, if any. */
@@ -213,8 +226,9 @@ export async function oauthFor(h: Harness, resource: string, email: string, extr
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
     resource,
-  }))
+  })) {
     authorize.searchParams.set(k, v);
+  }
   const toLogin = await fetch(authorize, { redirect: "manual", headers: { accept: "text/html" } });
   const login = new URL(toLogin.status === 302 ? toLogin.headers.get("location")! : ((await toLogin.json()) as { url: string }).url, h.base);
   expect(login.pathname).toBe("/login");

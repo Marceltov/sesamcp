@@ -50,7 +50,7 @@ test("signedInCookie refuses a person already made once the address is taken off
   const { auth, signIn } = await freshAuth("TEST", { allowed: ["ada@example.com", "bob@example.com"] });
   await signedInCookie(auth, "ada@example.com");
   // The list shrinks at a restart: the same auth.sqlite opened again with Ada no longer on it.
-  const after = await openAuth({ ...signIn, allowed: ["bob@example.com"] }, { apiTokenPrefix: "test_", texts: { en: { subject: (c) => c, body: (c) => c } } });
+  const after = await openAuth({ ...signIn, allowed: ["bob@example.com"] }, { apiTokenPrefix: "test_", texts: { en: { subject: c => c, body: c => c } } });
   await expect(signedInCookie(after, "ada@example.com")).rejects.toThrow(SignInRefused);
   expect(await personOf(new Headers({ cookie: await signedInCookie(after, "bob@example.com") }), after)).toMatchObject({ email: "bob@example.com" });
 });

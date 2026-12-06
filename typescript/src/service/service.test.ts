@@ -66,7 +66,7 @@ test("what is stored is sealed, and no row stands in for another", () => {
       db
         .prepare('select * from "sesamcp"')
         .all()
-        .map((r) => Object.values(r as object).map(String)),
+        .map(r => Object.values(r as object).map(String)),
     ),
   ).not.toMatch(/ada|key-/);
   db.exec(`update "sesamcp" set value = (select value from "sesamcp" where collection = 'links') where collection = 'grants'`);
@@ -79,7 +79,9 @@ test("what is stored is sealed, and no row stands in for another", () => {
 test("instructions go into an initialize answer and nothing else", () => {
   const answer = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "x", instructions: " " } });
   expect(JSON.parse(injectInstructions(answer, "application/json", "Rules.")).result.instructions).toBe("Rules.");
-  for (const other of ['{"result":{"ok":true}}', "not json", "[]"]) expect(injectInstructions(other, "application/json", "Rules.")).toBe(other);
+  for (const other of ['{"result":{"ok":true}}', "not json", "[]"]) {
+    expect(injectInstructions(other, "application/json", "Rules.")).toBe(other);
+  }
   const event = `event: message\r\ndata: ${answer}\r\n\r\n`;
   expect(injectInstructions(event, "text/event-stream; charset=utf-8", "Rules.")).toMatch(/^event: message\r\ndata: \{.*Rules\..*\}\r\n\r\n$/);
 });

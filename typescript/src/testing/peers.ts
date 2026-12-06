@@ -17,8 +17,12 @@ type Manifest = {
 function installed(dir: string, name: string): Manifest | null {
   for (let at = dir; ; at = dirname(at)) {
     const file = join(at, "node_modules", name, "package.json");
-    if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8")) as Manifest;
-    if (dirname(at) === at) return null;
+    if (existsSync(file)) {
+      return JSON.parse(readFileSync(file, "utf8")) as Manifest;
+    }
+    if (dirname(at) === at) {
+      return null;
+    }
   }
 }
 
@@ -29,20 +33,31 @@ function installed(dir: string, name: string): Manifest | null {
  */
 export function checkPeers(appDir: string = process.cwd(), library = "sesamcp"): void {
   const kit = installed(appDir, library);
-  if (!kit) throw new Error(`${library} is not installed in ${appDir}`);
+  if (!kit) {
+    throw new Error(`${library} is not installed in ${appDir}`);
+  }
   const wrong: string[] = [];
   for (const [name, needed] of Object.entries(kit.peerDependencies ?? {})) {
     const got = installed(appDir, name);
     if (!got) {
-      if (!kit.peerDependenciesMeta?.[name]?.optional) wrong.push(`${name} is not installed, ${library} needs ${needed}`);
-    } else if (got.version !== needed) wrong.push(`${name} ${got.version ?? "(no version)"} is installed, ${library} needs ${needed}`);
+      if (!kit.peerDependenciesMeta?.[name]?.optional) {
+        wrong.push(`${name} is not installed, ${library} needs ${needed}`);
+      }
+    } else if (got.version !== needed) {
+      wrong.push(`${name} ${got.version ?? "(no version)"} is installed, ${library} needs ${needed}`);
+    }
   }
   // Better Auth's plugins are dependencies, not peers: npm installs them by itself. An app's own copy must still be the same version.
   for (const [name, needed] of Object.entries(kit.dependencies ?? {})) {
-    if (!name.startsWith("@better-auth/")) continue;
+    if (!name.startsWith("@better-auth/")) {
+      continue;
+    }
     const got = installed(appDir, name);
-    if (got && got.version !== needed) wrong.push(`${name} ${got.version ?? "(no version)"} is installed, ${library} needs ${needed}`);
+    if (got && got.version !== needed) {
+      wrong.push(`${name} ${got.version ?? "(no version)"} is installed, ${library} needs ${needed}`);
+    }
   }
-  if (wrong.length > 0)
+  if (wrong.length > 0) {
     throw new Error(`${library}'s peers don't match: ${wrong.join("; ")}. Install the versions ${library} names, together, and don't set legacy-peer-deps.`);
+  }
 }

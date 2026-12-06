@@ -31,7 +31,7 @@ export async function clientName(auth: AnyAuth, clientId: string): Promise<strin
 export async function connections(auth: AnyAuth, person: string): Promise<Connection[]> {
   const rows = await (await adapterOf(auth)).findMany({ model: "oauthConsent", where: [{ field: "userId", value: person }] });
   const list = await Promise.all(
-    rows.map(async (r) => ({
+    rows.map(async r => ({
       id: String(r.id),
       client_id: String(r.clientId),
       client_name: await clientName(auth, String(r.clientId)),
@@ -46,7 +46,9 @@ export async function connections(auth: AnyAuth, person: string): Promise<Connec
  * revoked and made again, the tokens of the old one stay dead. A token without `iat` stands on no connection.
  */
 export async function connected(auth: AnyAuth, person: string, clientId: string, issuedAt: number | undefined): Promise<boolean> {
-  if (typeof issuedAt !== "number") return false;
+  if (typeof issuedAt !== "number") {
+    return false;
+  }
   const rows = await (
     await adapterOf(auth)
   ).findMany({
@@ -56,7 +58,7 @@ export async function connected(auth: AnyAuth, person: string, clientId: string,
       { field: "clientId", value: clientId },
     ],
   });
-  return rows.some((r) => Math.floor(new Date(r.createdAt as string | Date).getTime() / 1000) <= issuedAt);
+  return rows.some(r => Math.floor(new Date(r.createdAt as string | Date).getTime() / 1000) <= issuedAt);
 }
 
 /**
@@ -72,7 +74,9 @@ export async function revokeConnection(auth: AnyAuth, person: string, id: string
       { field: "userId", value: person },
     ],
   });
-  if (!c) return { ok: false, error: "no such connection" };
+  if (!c) {
+    return { ok: false, error: "no such connection" };
+  }
   const mine = [
     { field: "clientId", value: String(c.clientId) },
     { field: "userId", value: person },
@@ -86,7 +90,9 @@ export async function revokeConnection(auth: AnyAuth, person: string, id: string
 /** Every connection that was last allowed before `before` ends, whoever's it is: for an app whose connections last only so long. */
 export async function endConnectionsBefore(auth: AnyAuth, before: Date): Promise<void> {
   const rows = (await (await adapterOf(auth)).findMany({ model: "oauthConsent", where: [] })).filter(
-    (r) => new Date((r.updatedAt ?? r.createdAt) as string | Date) < before,
+    r => new Date((r.updatedAt ?? r.createdAt) as string | Date) < before,
   );
-  for (const r of rows) await revokeConnection(auth, String(r.userId), String(r.id));
+  for (const r of rows) {
+    await revokeConnection(auth, String(r.userId), String(r.id));
+  }
 }

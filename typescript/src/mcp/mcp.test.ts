@@ -52,7 +52,7 @@ beforeAll(async () => {
     tools: [whoami, echo],
     serverInfo: { name: "test-app", version: "0.0.1" },
     instructions: "A test app.",
-    log: (line) => void logged.push(line),
+    log: line => void logged.push(line),
   };
 });
 
@@ -100,7 +100,7 @@ const personId = async (email: string) => (await personOf(new Headers({ cookie: 
 
 test("toolsActAsPersonViaClient", async () => {
   const ada = await client();
-  expect((await ada.list()).map((t) => t.name).sort()).toEqual(["echo", "whoami"]);
+  expect((await ada.list()).map(t => t.name).sort()).toEqual(["echo", "whoami"]);
   const me = await ada.call("whoami");
   expect(me.status).toBe(200);
   expect(me.result!.structuredContent).toEqual({
@@ -141,7 +141,9 @@ test("noTokenGetsTheWayToSignIn", async () => {
 
 test("apiTokenRefusedOnMcp", async () => {
   const key = await createApiToken(h.auth, await personId("ada@example.com"), { name: "script", scope: "read+write" });
-  if ("error" in key) throw new Error(key.error);
+  if ("error" in key) {
+    throw new Error(key.error);
+  }
   expect((await rpc("tools/list", {}, { authorization: `Bearer ${key.token}` })).status).toBe(401);
   expect((await rpc("tools/list", {}, { "x-api-key": key.token })).status).toBe(401);
   // An OAuth token issued for /api/v1 is no /mcp token either.
@@ -163,7 +165,7 @@ test("revokedConnectionRefused", async () => {
   const me = await personId("ada@example.com");
   const annaId = await personId("anna@example.com");
   const mine = await connections(h.auth, me);
-  const c = mine.find((x) => x.client_id === ada.clientId)!;
+  const c = mine.find(x => x.client_id === ada.clientId)!;
   expect(c).toMatchObject({ client_name: "Claude" });
   // Only the person who allowed a client revokes it.
   expect(await revokeConnection(h.auth, annaId, c.id)).toEqual({ ok: false, error: "no such connection" });
@@ -173,7 +175,7 @@ test("revokedConnectionRefused", async () => {
   const refused = await rpc("tools/list", {}, ada.auth);
   expect(refused.status).toBe(401);
   expect(await refused.text()).toContain("this connection was revoked");
-  expect((await connections(h.auth, me)).map((x) => x.id)).not.toContain(c.id);
+  expect((await connections(h.auth, me)).map(x => x.id)).not.toContain(c.id);
   expect((await other.call("whoami")).status).toBe(200);
   expect((await anna.call("whoami")).status).toBe(200);
   expect(await revokeConnection(h.auth, me, c.id)).toEqual({ ok: false, error: "no such connection" });
@@ -210,7 +212,7 @@ test("outputSchemaHasGuidance", async () => {
     expect(t.outputSchema.required, t.name).toContain("guidance");
     expect(t.outputSchema.properties.next, t.name).toBeUndefined();
   }
-  expect(tools.find((t) => t.name === "whoami")!.annotations).toMatchObject({ readOnlyHint: true });
+  expect(tools.find(t => t.name === "whoami")!.annotations).toMatchObject({ readOnlyHint: true });
   // Sesamcp adds guidance; a tool that declares it itself is a mistake caught when it is defined.
   expect(() =>
     defineTool({
@@ -318,5 +320,7 @@ test("refusalCarriesGuidance: a refusal's guidance reaches the client in the too
 
 test("refusalOfAnythingElseIsNull", () => {
   expect(refusalOf(refuse("no"))).toBe("no");
-  for (const r of [null, undefined, "no", 1, { guidance: [] }]) expect(refusalOf(r)).toBeNull();
+  for (const r of [null, undefined, "no", 1, { guidance: [] }]) {
+    expect(refusalOf(r)).toBeNull();
+  }
 });

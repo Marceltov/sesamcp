@@ -94,7 +94,11 @@ export class Uploads {
   /** Forgets an upload and what it took on disk. Its file goes when nothing writes it any more. */
   private async drop(u: Upload): Promise<void> {
     this.byId.delete(u.id);
-    for (const [k, v] of this.byToken) if (v === u) this.byToken.delete(k);
+    for (const [k, v] of this.byToken) {
+      if (v === u) {
+        this.byToken.delete(k);
+      }
+    }
     this.bytes -= u.size;
     u.size = 0;
     await rm(this.path(u), { force: true });
@@ -103,20 +107,33 @@ export class Uploads {
   private async sweep(): Promise<void> {
     const now = this.now();
     // One being received ends by itself when its time is up, and one in use when its user is done.
-    for (const u of [...this.byId.values()]) if (u.expires <= now && (u.state === "waiting" || u.state === "sent")) await this.drop(u);
+    for (const u of [...this.byId.values()]) {
+      if (u.expires <= now && (u.state === "waiting" || u.state === "sent")) {
+        await this.drop(u);
+      }
+    }
   }
 
   /** Makes an upload for `owner`, or says why not. */
   async create(owner: string, file: { filename: string; size?: number }): Promise<NewUpload | { error: string }> {
     await this.sweep();
     const filename = plainName(file.filename);
-    if (!filename || filename.length > 200) return { error: "filename: the file's own name, 1 to 200 characters" };
+    if (!filename || filename.length > 200) {
+      return { error: "filename: the file's own name, 1 to 200 characters" };
+    }
     const { size } = file;
-    if (size !== undefined && (!Number.isSafeInteger(size) || size < 1)) return { error: "size: the file's size in bytes" };
-    if (size !== undefined && size > this.o.maxBytes) return { error: `the file is over this server's limit of ${this.o.maxBytes} bytes` };
-    if ([...this.byId.values()].filter((u) => personOf(u.owner) === personOf(owner)).length >= this.perOwner)
+    if (size !== undefined && (!Number.isSafeInteger(size) || size < 1)) {
+      return { error: "size: the file's size in bytes" };
+    }
+    if (size !== undefined && size > this.o.maxBytes) {
+      return { error: `the file is over this server's limit of ${this.o.maxBytes} bytes` };
+    }
+    if ([...this.byId.values()].filter(u => personOf(u.owner) === personOf(owner)).length >= this.perOwner) {
       return { error: `${this.perOwner} uploads are open already: use them, or wait until they expire` };
-    if (this.byId.size >= MAX_UPLOADS) return { error: "too many uploads are open: try again in a few minutes" };
+    }
+    if (this.byId.size >= MAX_UPLOADS) {
+      return { error: "too many uploads are open: try again in a few minutes" };
+    }
     const token = randomBytes(32).toString("base64url");
     const expires = this.now() + this.ttl;
     const u: Upload = { id: randomBytes(16).toString("hex"), owner, filename, expected: size, expires, size: 0, state: "waiting" };
@@ -127,13 +144,21 @@ export class Uploads {
 
   /** PUT of an upload's file, its raw bytes. A file that is refused may be sent again; a second one after one was taken may not. */
   async receive(req: Request, token: string): Promise<Response> {
-    if (req.method !== "PUT") return new Response(null, { status: 405, headers: { allow: "PUT" } });
+    if (req.method !== "PUT") {
+      return new Response(null, { status: 405, headers: { allow: "PUT" } });
+    }
     await this.sweep();
     const u = this.byToken.get(hash(token));
-    if (!u || u.expires <= this.now()) return answer(404, { error: "no such upload, or it has expired" });
-    if (u.state !== "waiting") return answer(409, { error: "this upload has its file already" });
+    if (!u || u.expires <= this.now()) {
+      return answer(404, { error: "no such upload, or it has expired" });
+    }
+    if (u.state !== "waiting") {
+      return answer(409, { error: "this upload has its file already" });
+    }
     const limit = this.o.maxBytes;
-    if (Number(req.headers.get("content-length") ?? 0) > limit) return answer(413, { error: `over this server's limit of ${limit} bytes` });
+    if (Number(req.headers.get("content-length") ?? 0) > limit) {
+      return answer(413, { error: `over this server's limit of ${limit} bytes` });
+    }
     u.state = "receiving";
     let refused: Response;
     let failed: DiskError | null = null;
@@ -149,7 +174,9 @@ export class Uploads {
       }
       refused = status;
     } catch (e) {
-      if (e instanceof DiskError) failed = e;
+      if (e instanceof DiskError) {
+        failed = e;
+      }
       refused = answer(400, { error: "the file did not arrive whole" });
     }
     if (u.evicted) {
@@ -163,8 +190,12 @@ export class Uploads {
     } finally {
       u.state = "waiting";
     }
-    if (u.expires <= this.now()) await this.drop(u);
-    if (failed) throw failed.cause; // this server's fault, not the sender's: the app's own 500 and log
+    if (u.expires <= this.now()) {
+      await this.drop(u);
+    }
+    if (failed) {
+      throw failed.cause;
+    } // this server's fault, not the sender's: the app's own 500 and log
     return refused;
   }
 
@@ -174,9 +205,14 @@ export class Uploads {
       const mine = this.taken(u.owner);
       let most: Upload | undefined;
       let held = mine;
-      for (const o of this.byId.values())
-        if (o.size && (o.state === "sent" || o.state === "receiving") && this.taken(o.owner) > held) [most, held] = [o, this.taken(o.owner)];
-      if (!most) return false;
+      for (const o of this.byId.values()) {
+        if (o.size && (o.state === "sent" || o.state === "receiving") && this.taken(o.owner) > held) {
+          [most, held] = [o, this.taken(o.owner)];
+        }
+      }
+      if (!most) {
+        return false;
+      }
       most.evicted = true;
       most.cancel?.();
       await this.drop(most);
@@ -201,20 +237,37 @@ export class Uploads {
     try {
       for (;;) {
         const { done, value } = reader ? await reader.read() : { done: true, value: undefined };
-        if (done || !value) break;
-        if (u.evicted) return answer(503, { error: CROWDED });
+        if (done || !value) {
+          break;
+        }
+        if (u.evicted) {
+          return answer(503, { error: CROWDED });
+        }
         u.size += value.byteLength;
         this.bytes += value.byteLength;
-        if (u.size > this.o.maxBytes) return answer(413, { error: `over this server's limit of ${this.o.maxBytes} bytes` });
-        if (this.taken(u.owner) > this.share) return answer(503, { error: "your files take up too much room: use them, or try again in a few minutes" });
-        if (!(await this.roomFor(u))) return answer(503, { error: "too many files are waiting: try again in a few minutes" });
+        if (u.size > this.o.maxBytes) {
+          return answer(413, { error: `over this server's limit of ${this.o.maxBytes} bytes` });
+        }
+        if (this.taken(u.owner) > this.share) {
+          return answer(503, { error: "your files take up too much room: use them, or try again in a few minutes" });
+        }
+        if (!(await this.roomFor(u))) {
+          return answer(503, { error: "too many files are waiting: try again in a few minutes" });
+        }
         await file.writeFile(value).catch(disk);
       }
-      if (u.evicted) return answer(503, { error: CROWDED });
-      if (cut || u.expires <= this.now()) return answer(404, { error: "no such upload, or it has expired" });
-      if (!u.size) return answer(400, { error: "the file is empty" });
-      if (u.expected !== undefined && u.size !== u.expected)
+      if (u.evicted) {
+        return answer(503, { error: CROWDED });
+      }
+      if (cut || u.expires <= this.now()) {
+        return answer(404, { error: "no such upload, or it has expired" });
+      }
+      if (!u.size) {
+        return answer(400, { error: "the file is empty" });
+      }
+      if (u.expected !== undefined && u.size !== u.expected) {
         return answer(400, { error: `${u.size} bytes arrived, but the upload was made for ${u.expected}` });
+      }
       return null;
     } finally {
       clearTimeout(late);
@@ -227,25 +280,41 @@ export class Uploads {
   /** The owner's uploads, for use now: nobody else takes them until `done`. An error leaves all of them as they were. */
   async take(owner: string, ids: string[]): Promise<Taken | { error: string }> {
     await this.sweep();
-    if (new Set(ids).size !== ids.length) return { error: "the same upload_id is given twice" };
+    if (new Set(ids).size !== ids.length) {
+      return { error: "the same upload_id is given twice" };
+    }
     const found: Upload[] = [];
     for (const id of ids) {
       const u = this.byId.get(id);
-      if (!u || u.owner !== owner || u.expires <= this.now()) return { error: `no upload ${id}: it was used, has expired, or was never made` };
-      if (u.state === "waiting" || u.state === "receiving") return { error: `upload ${id} has no file yet: send it to its upload_url first` };
-      if (u.state === "used") return { error: `upload ${id} is in use` };
+      if (!u || u.owner !== owner || u.expires <= this.now()) {
+        return { error: `no upload ${id}: it was used, has expired, or was never made` };
+      }
+      if (u.state === "waiting" || u.state === "receiving") {
+        return { error: `upload ${id} has no file yet: send it to its upload_url first` };
+      }
+      if (u.state === "used") {
+        return { error: `upload ${id} is in use` };
+      }
       found.push(u);
     }
-    for (const u of found) u.state = "used";
+    for (const u of found) {
+      u.state = "used";
+    }
     let open = true;
     const done = async (used: boolean) => {
-      if (!open) return;
+      if (!open) {
+        return;
+      }
       open = false;
-      for (const u of found)
-        if (used) await this.drop(u);
-        else u.state = "sent";
+      for (const u of found) {
+        if (used) {
+          await this.drop(u);
+        } else {
+          u.state = "sent";
+        }
+      }
     };
-    return { files: found.map((u) => ({ id: u.id, filename: u.filename, path: this.path(u), size: u.size })), done };
+    return { files: found.map(u => ({ id: u.id, filename: u.filename, path: this.path(u), size: u.size })), done };
   }
 
   /** How many uploads stand; for tests. */
@@ -281,7 +350,9 @@ export const createUploadTool = (uploads: Uploads, opts: { description?: string;
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     handle: async (file, who) => {
       const no = opts.allow?.(who);
-      if (no) return refuse(no);
+      if (no) {
+        return refuse(no);
+      }
       const made = await uploads.create(uploadOwner(who), file);
       return "error" in made ? refuse(made.error) : { ...made, guidance: uploadGuidance(made) };
     },

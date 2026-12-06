@@ -8,7 +8,7 @@ import { isObject } from "./credentials.js";
 export class ToolError extends Error {}
 
 const IMAGES = ["image/png", "image/jpeg", "image/gif", "image/webp"]; // what clients show
-const TEXT = ["json", "xml", "javascript", "yaml", "x-yaml", "x-ndjson", "x-www-form-urlencoded"].map((t) => `application/${t}`);
+const TEXT = ["json", "xml", "javascript", "yaml", "x-yaml", "x-ndjson", "x-www-form-urlencoded"].map(t => `application/${t}`);
 export const isText = (mime: string) => !mime || mime.startsWith("text/") || TEXT.includes(mime) || /\+(json|xml)$/.test(mime);
 
 const EXTENSIONS: Record<string, string> = {
@@ -53,8 +53,11 @@ export function filenameOf(disposition: string): string | null {
     } catch {
       name = Buffer.from(bytes, "latin1").toString();
     }
-  } else if (plain) name = plain[1] || plain[2] || "";
-  else return null;
+  } else if (plain) {
+    name = plain[1] || plain[2] || "";
+  } else {
+    return null;
+  }
   // eslint-disable-next-line no-control-regex
   name = name.split(/[/\\]/).at(-1)!.replace(/[\x00-\x1f]/g, "").trim(); // prettier-ignore
   return ["", ".", ".."].includes(name) ? null : name;
@@ -66,7 +69,9 @@ export async function readUpTo(body: ReadableStream<Uint8Array> | null, limit: n
   let size = 0;
   for await (const chunk of body ?? []) {
     size += chunk.length;
-    if (size > limit) return null;
+    if (size > limit) {
+      return null;
+    }
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -79,7 +84,9 @@ const errorText = async (r: Response, limit: number): Promise<string> => new Tex
 function message(text: string, status: number): string {
   try {
     const body: unknown = JSON.parse(text);
-    if (!isObject(body)) return typeof body === "string" ? body : JSON.stringify(body);
+    if (!isObject(body)) {
+      return typeof body === "string" ? body : JSON.stringify(body);
+    }
     const found = body.message || body.detail || body.error;
     return found ? (typeof found === "string" ? found : JSON.stringify(found)) : JSON.stringify(body);
   } catch {
@@ -91,13 +98,16 @@ export type App = { service: string; prefix: string; hint: string | undefined; l
 
 /** 401 means the credential is gone (sign in again), 403 that it lacks a permission. */
 export async function refuse(r: Response, method: string, url: string, app: App): Promise<void> {
-  if (r.status !== 401 && r.status !== 403) return;
+  if (r.status !== 401 && r.status !== 403) {
+    return;
+  }
   const path = new URL(url).pathname;
   const what = `${method} ${app.prefix && path.startsWith(app.prefix) ? path.slice(app.prefix.length) : path}`;
-  if (r.status === 401)
+  if (r.status === 401) {
     throw new ToolError(
       `${app.service} no longer accepts this login (${what}): it was revoked or expired. The person has to sign in again (reconnect the connector).`,
     );
+  }
   const where = app.hint ? `${app.service} (${app.hint})` : app.service;
   throw new ToolError(
     `${app.service} refused ${what} (HTTP 403): ${message(await errorText(r, app.limit), 403)}. The person's login lacks the permission for this; they can widen it in ${where} or sign in again with one that has it.`,
@@ -109,19 +119,25 @@ const text = (t: string): CallToolResult => ({ content: [{ type: "text", text: t
 async function failure(r: Response, limit: number): Promise<never> {
   let what = `HTTP error ${r.status}: ${r.statusText || STATUS_CODES[r.status] || ""}`;
   const location = r.headers.get("location");
-  if (r.status >= 300 && r.status < 400 && location) what += ` - Location: ${location}`;
+  if (r.status >= 300 && r.status < 400 && location) {
+    what += ` - Location: ${location}`;
+  }
   const body = await errorText(r, limit);
   let shown = body;
   try {
     shown = JSON.stringify(JSON.parse(body));
   } catch {
-    if (/html/i.test(r.headers.get("content-type") ?? "")) shown = "";
+    if (/html/i.test(r.headers.get("content-type") ?? "")) {
+      shown = "";
+    }
   }
   throw new ToolError(shown ? `${what} - ${shown.slice(0, 1000)}` : what);
 }
 
 export async function result(r: Response, tool: string, limit: number): Promise<CallToolResult> {
-  if (!r.ok) return failure(r, limit);
+  if (!r.ok) {
+    return failure(r, limit);
+  }
   const mime = (r.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (!isText(mime)) {
     const declared = r.headers.get("content-length") ?? "";
@@ -130,16 +146,24 @@ export async function result(r: Response, tool: string, limit: number): Promise<
       throw new ToolError(`The file is ${declared} bytes, over this server's limit of ${limit} bytes.`);
     }
     const data = await readUpTo(r.body, limit);
-    if (!data) throw new ToolError(`The file is over this server's limit of ${limit} bytes.`);
-    if (!data.length) return text("");
+    if (!data) {
+      throw new ToolError(`The file is over this server's limit of ${limit} bytes.`);
+    }
+    if (!data.length) {
+      return text("");
+    }
     const blob = data.toString("base64");
-    if (IMAGES.includes(mime)) return { content: [{ type: "image", data: blob, mimeType: mime }] };
+    if (IMAGES.includes(mime)) {
+      return { content: [{ type: "image", data: blob, mimeType: mime }] };
+    }
     const name = filenameOf(r.headers.get("content-disposition") ?? "") ?? tool + (EXTENSIONS[mime] ?? ".bin");
     const uri = `file:///${encodeURIComponent(name)}`;
     return { content: [{ type: "resource", resource: { uri, mimeType: mime, blob } }] };
   }
   const read = await readUpTo(r.body, limit);
-  if (!read) throw new ToolError(`The answer is over this server's limit of ${limit} bytes.`);
+  if (!read) {
+    throw new ToolError(`The answer is over this server's limit of ${limit} bytes.`);
+  }
   const body = new TextDecoder().decode(read);
   let json: unknown;
   try {

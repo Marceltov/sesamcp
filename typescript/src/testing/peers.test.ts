@@ -19,7 +19,11 @@ function install(dir: string, name: string, pkg: Record<string, unknown>) {
 /** An app directory with Sesamcp and every peer at Sesamcp's version, then `changes` (a version, or null for not installed). */
 function app(changes: Record<string, string | null> = {}, dir = mkdtempSync(join(process.env.DATA_DIR!, "app-"))): string {
   install(dir, "sesamcp", kit);
-  for (const [name, version] of Object.entries({ ...kit.peerDependencies, ...changes })) if (version !== null) install(dir, name, { version });
+  for (const [name, version] of Object.entries({ ...kit.peerDependencies, ...changes })) {
+    if (version !== null) {
+      install(dir, name, { version });
+    }
+  }
   return dir;
 }
 

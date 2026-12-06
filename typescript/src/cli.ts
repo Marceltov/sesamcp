@@ -48,7 +48,7 @@ async function token(rest: string[]): Promise<number> {
   // The sign-in mail's words are not needed to make a token; openAuth wants some.
   const auth = await openAuth(settings, {
     apiTokenPrefix: a["token-prefix"],
-    texts: { en: { subject: (code) => code, body: (code) => code } },
+    texts: { en: { subject: code => code, body: code => code } },
   });
   const made = await tokenForAddress(auth, settings, { email: a.email, name: a.name, scope: a.scope, expiresInDays: days });
   if ("error" in made) {
@@ -62,7 +62,7 @@ async function token(rest: string[]): Promise<number> {
 
 function check(path: string): number {
   const service = loadServiceConfig(path, process.env);
-  const ways = [...FORM_KINDS, "oidc" as const, "app" as const, "email" as const].filter((k) => service.login[k] !== undefined);
+  const ways = [...FORM_KINDS, "oidc" as const, "app" as const, "email" as const].filter(k => service.login[k] !== undefined);
   console.log(`${path}: ok (${service.openapi ? "openapi" : "proxy"} mode, ${service.service_name}, sign-in: ${ways.join(" + ")})`);
   return 0;
 }
@@ -72,8 +72,8 @@ function secret(prompt: string): Promise<string> {
   const { stdin, stderr } = process;
   stderr.write(prompt);
   const lines = createInterface({ input: stdin, output: stdin.isTTY ? new Writable({ write: (_c, _e, done) => done() }) : undefined, terminal: stdin.isTTY });
-  return new Promise((done) => {
-    lines.once("line", (line) => {
+  return new Promise(done => {
+    lines.once("line", line => {
       lines.close();
       stderr.write("\n");
       done(line);
@@ -98,12 +98,18 @@ async function main([command, ...rest]: string[]): Promise<number | null> {
   try {
     if (command === undefined) {
       const { serve } = await import("./service/index.js");
-      await serve(loadConfig(process.env), process.env, (line) => console.error(line));
+      await serve(loadConfig(process.env), process.env, line => console.error(line));
       return null;
     }
-    if (command === "check" && rest.length === 1) return check(rest[0]!);
-    if (command === "hash" && !rest.length) return await hash();
-    if (command === "token") return await token(rest);
+    if (command === "check" && rest.length === 1) {
+      return check(rest[0]!);
+    }
+    if (command === "hash" && !rest.length) {
+      return await hash();
+    }
+    if (command === "token") {
+      return await token(rest);
+    }
     console.error(USAGE);
     return 2;
   } catch (e) {
@@ -115,4 +121,6 @@ async function main([command, ...rest]: string[]): Promise<number | null> {
 
 // The database stays open in openAuth: leave once the token is out.
 const code = await main(process.argv.slice(2));
-if (code !== null) process.exit(code);
+if (code !== null) {
+  process.exit(code);
+}

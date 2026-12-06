@@ -66,11 +66,16 @@ export async function createApiToken(
   input: { name: string; scope: Scope; expiresInDays?: number | null },
 ): Promise<(ApiToken & { token: string }) | { error: string }> {
   const name = input.name.trim();
-  if (!name || name.length > 60) return { error: "a token needs a name of up to 60 characters" };
-  if (input.scope !== "read" && input.scope !== "read+write") return { error: 'the scope is "read" or "read+write"' };
+  if (!name || name.length > 60) {
+    return { error: "a token needs a name of up to 60 characters" };
+  }
+  if (input.scope !== "read" && input.scope !== "read+write") {
+    return { error: 'the scope is "read" or "read+write"' };
+  }
   const days = input.expiresInDays === undefined ? API_TOKEN_DAYS.default : input.expiresInDays;
-  if (days !== null && (!Number.isInteger(days) || days < 1 || days > API_TOKEN_DAYS.max))
+  if (days !== null && (!Number.isInteger(days) || days < 1 || days > API_TOKEN_DAYS.max)) {
     return { error: `a token lives 1 to ${API_TOKEN_DAYS.max} days, or has no expiry when chosen explicitly` };
+  }
   const made = (await auth.api.createApiKey({
     body: {
       userId: person,
@@ -86,7 +91,7 @@ export async function createApiToken(
 export async function listApiTokens(auth: Auth, person: string): Promise<ApiToken[]> {
   const rows = await (await adapterOf(auth)).findMany({ model: "apikey", where: [{ field: "referenceId", value: person }] });
   const prefix = apiTokenPrefixOf(auth);
-  return rows.map((r) => view(r, prefix)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return rows.map(r => view(r, prefix)).sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
 /** Revokes one of the person's own tokens: the next request with it is refused. */
@@ -96,7 +101,9 @@ export async function revokeApiToken(auth: Auth, person: string, id: string): Pr
     { field: "id", value: id },
     { field: "referenceId", value: person },
   ];
-  if (!(await a.findOne({ model: "apikey", where: mine }))) return { ok: false, error: "no such token" };
+  if (!(await a.findOne({ model: "apikey", where: mine }))) {
+    return { ok: false, error: "no such token" };
+  }
   await a.delete({ model: "apikey", where: mine });
   return { ok: true };
 }
@@ -111,26 +118,40 @@ const bearerOf = (h: Headers): string => h.get("authorization")?.match(/^Bearer\
  */
 export async function restCaller(req: Request, auth: Auth, signIn: SignInSettings): Promise<RestCaller | null> {
   const token = bearerOf(req.headers);
-  if (!token) return null;
+  if (!token) {
+    return null;
+  }
   let person: string | null;
   let client: string | null = null;
   let issuedAt: number | undefined;
   let scope: Scope = "read+write";
   if (token.startsWith(apiTokenPrefixOf(auth))) {
     const r = (await auth.api.verifyApiKey({ body: { key: token } }).catch(() => null)) as { valid: boolean; key: Row | null } | null;
-    if (!r?.valid || !r.key) return null;
+    if (!r?.valid || !r.key) {
+      return null;
+    }
     person = String(r.key.referenceId);
     scope = scopeOf(r.key.permissions);
   } else {
     const t = await apiTokenClaims(req, auth, signIn);
-    if (!t) return null;
+    if (!t) {
+      return null;
+    }
     ({ person, clientId: client, issuedAt } = t);
   }
-  if (!person) return null;
+  if (!person) {
+    return null;
+  }
   const who = await allowedPerson(signIn, auth, person);
-  if (!who) return null;
-  if (client === null) return { person: who.id, actor: who.email, scope, kind: "token" };
-  if (!(await connected(auth, person, client, issuedAt))) return null;
+  if (!who) {
+    return null;
+  }
+  if (client === null) {
+    return { person: who.id, actor: who.email, scope, kind: "token" };
+  }
+  if (!(await connected(auth, person, client, issuedAt))) {
+    return null;
+  }
   return { person: who.id, actor: `${who.email} via ${await clientName(auth, client)}`, scope, kind: "oauth" };
 }
 export { tokenForAddress } from "./address.js";

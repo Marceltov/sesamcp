@@ -26,7 +26,7 @@ test("settingsFromEnv", () => {
   const logs: string[] = [];
   const s = signInFromEnv(
     { ...env, PORT: "4000", TEST_SMTP_URL: "smtp://mail.example", TEST_SMTP_FROM: "app@example.org", OTHERAPP_OIDC_X_CLIENT_ID: "other app's" },
-    { ...opts(), log: (l) => void logs.push(l) },
+    { ...opts(), log: l => void logs.push(l) },
   );
   expect(s).toMatchObject({
     prefix: "TEST",
@@ -43,7 +43,7 @@ test("settingsFromEnv", () => {
   expect(logs).toEqual([]);
   expect(signInMethods(s)).toEqual({ email: true, passkey: true, providers: [] });
 
-  const defaults = signInFromEnv({ ...env, TEST_SMTP_URL: "smtp://m", TEST_ALLOWED_EMAILS: "" }, { ...opts(), log: (l) => void logs.push(l) });
+  const defaults = signInFromEnv({ ...env, TEST_SMTP_URL: "smtp://m", TEST_ALLOWED_EMAILS: "" }, { ...opts(), log: l => void logs.push(l) });
   expect(defaults.smtp!.from).toBe("Test App <noreply@localhost>");
   expect(logs).toEqual(["warning: TEST_ALLOWED_EMAILS is empty, so nobody can sign in"]);
 });
@@ -71,7 +71,7 @@ test("providersFromEnv", () => {
     { id: "github", label: "GitHub", clientId: "gh", clientSecret: "ghs", issuer: null },
     { id: "my-idp", label: "My_idp", clientId: "m", clientSecret: "", issuer: "https://idp.example" },
   ]);
-  expect(signInMethods(s).providers.map((p) => [p.id, p.builtIn])).toEqual([
+  expect(signInMethods(s).providers.map(p => [p.id, p.builtIn])).toEqual([
     ["apple", true],
     ["authentik", false],
     ["github", true],
@@ -81,7 +81,7 @@ test("providersFromEnv", () => {
 
 test("devUserForDevelopment", () => {
   const logs: string[] = [];
-  const s = signInFromEnv({ TEST_DEV_USER: "dev@example.com" }, { ...opts(), log: (l) => void logs.push(l) });
+  const s = signInFromEnv({ TEST_DEV_USER: "dev@example.com" }, { ...opts(), log: l => void logs.push(l) });
   expect(s.baseUrl).toBe("http://localhost:3000");
   expect(s.devUser).toBe("dev@example.com");
   // Without a secret, a new one at every start.

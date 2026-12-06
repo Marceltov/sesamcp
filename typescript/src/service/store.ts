@@ -32,7 +32,9 @@ export class Store {
     const id = this.id(key);
     const row = this.db.prepare('select value, expires from "sesamcp" where collection = ? and key = ?').get(collection, id) as
       { value: Buffer; expires: number | null } | undefined;
-    if (!row || (row.expires !== null && row.expires < Date.now())) return null;
+    if (!row || (row.expires !== null && row.expires < Date.now())) {
+      return null;
+    }
     try {
       const open = createDecipheriv("aes-256-gcm", this.key, row.value.subarray(0, 12)).setAAD(Buffer.from(`${collection}/${id}`));
       open.setAuthTag(row.value.subarray(-16));

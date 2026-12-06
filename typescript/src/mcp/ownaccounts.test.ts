@@ -50,7 +50,7 @@ async function open(person: (id: string) => Promise<{ id: string; email: string 
     serverInfo: { name: "own", version: "1" },
     instructions: "",
     log: () => {},
-    text: (r) => `short: ${String(r.person)}`,
+    text: r => `short: ${String(r.person)}`,
   };
   return { auth, ctx };
 }
@@ -83,7 +83,7 @@ const call = () =>
 
 test("theAppSaysWhoThePersonIs", async () => {
   let gone = false;
-  const { auth, ctx } = await open(async (id) => (gone ? null : { id, email: "no. 1234" }));
+  const { auth, ctx } = await open(async id => (gone ? null : { id, email: "no. 1234" }));
   const { adapter } = await auth.$context;
   const made = await auth.api.signUpEmail({ body: { email: "a@example.com", password: "a long password", name: "A" } });
   const client = await auth.handler(
@@ -108,11 +108,11 @@ test("theAppSaysWhoThePersonIs", async () => {
 });
 
 test("textAndContentOfAResult", async () => {
-  const { ctx } = await open(async (id) => ({ id, email: "x" }));
+  const { ctx } = await open(async id => ({ id, email: "x" }));
   const r = (await (await mcpAs(call(), ctx, { actor: "a", person: "7", clientId: "c", base })).json()) as {
     result: { content: { text: string }[]; structuredContent: object };
   };
-  expect(r.result.content.map((c) => c.text)).toEqual(["short: 7", "an extra"]);
+  expect(r.result.content.map(c => c.text)).toEqual(["short: 7", "an extra"]);
   expect(r.result.structuredContent).toEqual({ person: "7", guidance: ["next"] });
 });
 
@@ -142,7 +142,7 @@ const withToken = (token: string) => new Request(`${base}/api/v1/x`, { headers: 
 
 test("authenticateApi: only a token for /api/v1, of a person who still may, through a client they still allow", async () => {
   let gone = false;
-  const { auth, ctx } = await open(async (id) => (gone ? null : { id, email: id }));
+  const { auth, ctx } = await open(async id => (gone ? null : { id, email: id }));
   const api = withToken(await tokenOf(auth, `${base}/api/v1`));
   expect(await authenticateApi(api, ctx)).toMatchObject({ person: "u1", clientId: "c1" });
   expect(await authenticateApi(withToken(await tokenOf(auth, `${base}/mcp`)), ctx)).toBeNull();
@@ -160,11 +160,11 @@ test("authenticateApi: only a token for /api/v1, of a person who still may, thro
 
 test("dropUnreadableKeys: keys sealed with an earlier secret go, readable ones stay", async () => {
   const database = new BetterSqlite3(":memory:");
-  const { auth, ctx } = await open(async (id) => ({ id, email: id }), "x".repeat(48), database);
+  const { auth, ctx } = await open(async id => ({ id, email: id }), "x".repeat(48), database);
   const old = withToken(await tokenOf(auth, `${base}/api/v1`));
   expect(await dropUnreadableKeys(auth)).toBe(false);
   expect(await authenticateApi(old, ctx)).not.toBeNull();
-  const next = await open(async (id) => ({ id, email: id }), "y".repeat(48), database);
+  const next = await open(async id => ({ id, email: id }), "y".repeat(48), database);
   expect(await dropUnreadableKeys(next.auth)).toBe(true);
   expect(await authenticateApi(old, next.ctx)).toBeNull();
   expect(await authenticateApi(withToken(await tokenOf(next.auth, `${base}/api/v1`)), next.ctx)).not.toBeNull();

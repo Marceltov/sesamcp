@@ -18,24 +18,30 @@ describe("package.json", () => {
   it("declares every peer dependency at an exact version", () => {
     const peers = Object.entries(pkg.peerDependencies);
     expect(peers.length).toBeGreaterThan(0);
-    for (const [name, version] of peers) expect(version, name).toMatch(/^\d+\.\d+\.\d+$/);
+    for (const [name, version] of peers) {
+      expect(version, name).toMatch(/^\d+\.\d+\.\d+$/);
+    }
   });
 
   it("installs every peer for its own tests at the same version", () => {
-    for (const [name, version] of Object.entries(pkg.peerDependencies)) expect(pkg.devDependencies[name], name).toBe(version);
+    for (const [name, version] of Object.entries(pkg.peerDependencies)) {
+      expect(pkg.devDependencies[name], name).toBe(version);
+    }
   });
 
   it("brings Better Auth's plugins at the exact version of its Better Auth, so a plain npm install resolves", () => {
     const plugins = Object.entries(pkg.dependencies).filter(([name]) => name.startsWith("@better-auth/"));
     expect(plugins.length).toBeGreaterThan(0);
-    for (const [name, version] of plugins) expect(version, name).toBe(pkg.peerDependencies["better-auth"]);
+    for (const [name, version] of plugins) {
+      expect(version, name).toBe(pkg.peerDependencies["better-auth"]);
+    }
     expect(pkg.dependencies["better-call"]).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
   it("has a built file for every exports entry after the build", () => {
     const out = join(process.env.DATA_DIR!, "dist");
     execFileSync(process.execPath, [join(root, "node_modules/typescript/bin/tsc"), "-p", join(root, "tsconfig.build.json"), "--outDir", out]);
-    const targets = Object.values(pkg.exports).flatMap((entry) => (typeof entry === "string" ? [entry] : Object.values(entry)));
+    const targets = Object.values(pkg.exports).flatMap(entry => (typeof entry === "string" ? [entry] : Object.values(entry)));
     expect(targets.length).toBeGreaterThan(0);
     for (const target of targets) {
       expect(target, "exports point into dist/").toMatch(/^\.\/dist\//);

@@ -16,7 +16,9 @@ export async function hashPassword(password: string): Promise<string> {
 
 export async function passwordMatches(hash: string, password: string): Promise<boolean> {
   const m = PHC.exec(hash);
-  if (!m) return false;
+  if (!m) {
+    return false;
+  }
   const tag = Buffer.from(m[5]!, "base64");
   try {
     const made = await derive(password, Buffer.from(m[4]!, "base64"), Number(m[1]), Number(m[2]), Number(m[3]), tag.length);

@@ -60,7 +60,9 @@ export async function dropUnreadableKeys(auth: AnyAuth): Promise<boolean> {
       () => true,
       () => false,
     );
-    if (opens) continue;
+    if (opens) {
+      continue;
+    }
     await ctx.adapter.deleteMany({ model: "jwks", where: [] });
     return true;
   }

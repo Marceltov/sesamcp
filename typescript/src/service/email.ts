@@ -33,14 +33,23 @@ export function parseSmtp(url: string): Smtp {
   const wrong = (why: string): never => {
     throw new Error(why);
   };
-  if (!URL.canParse(url)) return wrong("smtp is not a valid URL, e.g. smtps://user:password@mail.example.com");
+  if (!URL.canParse(url)) {
+    return wrong("smtp is not a valid URL, e.g. smtps://user:password@mail.example.com");
+  }
   const u = new URL(url);
-  if (!["smtp:", "smtps:"].includes(u.protocol) || !u.hostname || u.pathname.replace(/\//g, "") || u.hash)
+  if (!["smtp:", "smtps:"].includes(u.protocol) || !u.hostname || u.pathname.replace(/\//g, "") || u.hash) {
     return wrong("smtp is smtp://[user:password@]host[:port] or smtps://…");
+  }
   const off = u.search === "?tls=off" && u.protocol === "smtp:";
-  if (u.search && !off) wrong("smtp takes no option but ?tls=off (on smtp://)");
-  if (off && u.username) wrong("smtp with ?tls=off would send the password unencrypted: leave out the user, or use TLS");
-  if (!u.username !== !u.password) wrong("smtp needs a user and a password, or neither");
+  if (u.search && !off) {
+    wrong("smtp takes no option but ?tls=off (on smtp://)");
+  }
+  if (off && u.username) {
+    wrong("smtp with ?tls=off would send the password unencrypted: leave out the user, or use TLS");
+  }
+  if (!u.username !== !u.password) {
+    wrong("smtp needs a user and a password, or neither");
+  }
   const implicit = u.protocol === "smtps:";
   return {
     host: u.hostname.replace(/^\[|\]$/g, ""),
@@ -97,7 +106,7 @@ export class EmailLogin {
     private readonly service: string,
     private readonly log: Log,
   ) {
-    this.allowed = new Set(config.allowed.map((a) => allowedEntry(a)!));
+    this.allowed = new Set(config.allowed.map(a => allowedEntry(a)!));
     this.smtp = parseSmtp(config.smtp);
     this.link = config.link;
   }
@@ -113,8 +122,11 @@ export class EmailLogin {
   }
 
   private async send(address: string, code: string, client: string): Promise<void> {
-    if (this.sending >= AT_ONCE) await new Promise<void>((go) => this.waiting.push(go));
-    else this.sending++;
+    if (this.sending >= AT_ONCE) {
+      await new Promise<void>(go => this.waiting.push(go));
+    } else {
+      this.sending++;
+    }
     try {
       const { createTransport } = await import("nodemailer");
       const { host, port, tls, user, password } = this.smtp;
@@ -131,8 +143,11 @@ export class EmailLogin {
       await transport.sendMail({ from: this.config.from, to: address, headers, ...compose(this.service, client, code) });
     } finally {
       const next = this.waiting.shift();
-      if (next) next();
-      else this.sending--;
+      if (next) {
+        next();
+      } else {
+        this.sending--;
+      }
     }
   }
 }

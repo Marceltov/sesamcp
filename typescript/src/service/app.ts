@@ -14,7 +14,9 @@ const EARLY = 30; // seconds before its end a credential is renewed
 
 /** Whether the app's credential in a grant ends (or ended) now. */
 export const due = (grant: Record<string, string>): boolean => {
-  if (!Object.hasOwn(grant, EXPIRES)) return false;
+  if (!Object.hasOwn(grant, EXPIRES)) {
+    return false;
+  }
   const at = Number(grant[EXPIRES]);
   return !Number.isFinite(at) || at - EARLY <= Date.now() / 1000;
 };
@@ -36,8 +38,12 @@ export class AppClient {
       code_challenge: round.challenge,
       code_challenge_method: "S256",
     };
-    if (this.login.scopes.length) query.scope = this.login.scopes.join(" ");
-    for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
+    if (this.login.scopes.length) {
+      query.scope = this.login.scopes.join(" ");
+    }
+    for (const [k, v] of Object.entries(query)) {
+      u.searchParams.set(k, v);
+    }
     return u.toString();
   }
 
@@ -63,8 +69,12 @@ export class AppClient {
       throw new OidcError(`${name} could not be reached (${(e as Error).name}).`);
     }
     const answer: unknown = await r.json().catch(() => null);
-    if (!r.ok) throw new AppRefused(`${name} ${refused} (${isObject(answer) && typeof answer.error === "string" ? answer.error : r.status}).`);
-    if (!isObject(answer)) throw new OidcError(`${name} answered the sign-in with no JSON object.`);
+    if (!r.ok) {
+      throw new AppRefused(`${name} ${refused} (${isObject(answer) && typeof answer.error === "string" ? answer.error : r.status}).`);
+    }
+    if (!isObject(answer)) {
+      throw new OidcError(`${name} answered the sign-in with no JSON object.`);
+    }
     return answer;
   }
 }

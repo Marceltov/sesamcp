@@ -28,7 +28,7 @@ export const call = (url: string, init: CallInit, verifyTls: boolean): Promise<R
     const u = new URL(url);
     const go = u.protocol === "https:" ? httpsRequest : httpRequest;
     const options = { method: init.method ?? "GET", headers: init.headers ?? {}, timeout: 15_000, rejectUnauthorized: verifyTls };
-    const req = go(u, options, (res) => {
+    const req = go(u, options, res => {
       const chunks: Buffer[] = [];
       res.on("data", (c: Buffer) => chunks.push(c));
       res.on("error", fail);
@@ -54,7 +54,9 @@ export class OidcClient {
     try {
       const r = await this.call(url, { headers: { accept: "application/json", ...headers } });
       const data: unknown = r.ok ? await r.json() : null;
-      if (isObject(data)) return data;
+      if (isObject(data)) {
+        return data;
+      }
     } catch {
       // answered below, like a refusal
     }
@@ -64,8 +66,11 @@ export class OidcClient {
   private async metadata(): Promise<Metadata> {
     if (!this.meta) {
       const data = await this.json(`${this.login.issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`, " could not be reached");
-      for (const key of ["issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"])
-        if (typeof data[key] !== "string") throw new OidcError(`${this.login.name}'s discovery document has no ${key}.`);
+      for (const key of ["issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"]) {
+        if (typeof data[key] !== "string") {
+          throw new OidcError(`${this.login.name}'s discovery document has no ${key}.`);
+        }
+      }
       this.meta = data as Metadata;
     }
     return this.meta;
@@ -83,7 +88,9 @@ export class OidcClient {
       code_challenge: round.challenge,
       code_challenge_method: "S256",
     };
-    for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
+    for (const [k, v] of Object.entries(query)) {
+      u.searchParams.set(k, v);
+    }
     return u.toString();
   }
 
@@ -106,13 +113,21 @@ export class OidcClient {
     }
     const tokens: unknown = await r.json().catch(() => null);
     const answer = isObject(tokens) ? tokens : {};
-    if (!r.ok) throw new OidcError(`${name} refused the sign-in (${typeof answer.error === "string" ? answer.error : r.status}).`);
-    if (typeof answer.id_token !== "string") throw new OidcError(`${name} sent no ID token.`);
+    if (!r.ok) {
+      throw new OidcError(`${name} refused the sign-in (${typeof answer.error === "string" ? answer.error : r.status}).`);
+    }
+    if (typeof answer.id_token !== "string") {
+      throw new OidcError(`${name} sent no ID token.`);
+    }
     const own = await this.verify(answer.id_token, nonce);
     const access = typeof answer.access_token === "string" ? answer.access_token : null;
-    if (!access || typeof meta.userinfo_endpoint !== "string") return { claims: own, access };
+    if (!access || typeof meta.userinfo_endpoint !== "string") {
+      return { claims: own, access };
+    }
     const info = await this.json(meta.userinfo_endpoint, "'s user info could not be read", { authorization: `Bearer ${access}` });
-    if (info.sub !== own.sub) throw new OidcError(`${name}'s user info is for another account.`);
+    if (info.sub !== own.sub) {
+      throw new OidcError(`${name}'s user info is for another account.`);
+    }
     return { claims: { ...info, ...own }, access };
   }
 
@@ -132,10 +147,14 @@ export class OidcClient {
         clockTolerance: 60,
         requiredClaims: ["exp", "iat", "sub"],
       });
-      if (payload.nonce !== nonce) throw new OidcError(`The sign-in at ${name} could not be verified (nonce).`);
+      if (payload.nonce !== nonce) {
+        throw new OidcError(`The sign-in at ${name} could not be verified (nonce).`);
+      }
       return payload;
     } catch (e) {
-      if (e instanceof OidcError) throw e;
+      if (e instanceof OidcError) {
+        throw e;
+      }
       throw new OidcError(`The sign-in at ${name} could not be verified (${e instanceof errors.JOSEError ? e.code : (e as Error).name}).`);
     }
   }

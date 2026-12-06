@@ -2,7 +2,7 @@
 import type { FormField, Theme } from "./config.js";
 import { icon, STYLE } from "./style.js";
 
-export const escape = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#x27;" })[c]!);
+export const escape = (s: string): string => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#x27;" })[c]!);
 
 const css = (vars: Record<string, string>) =>
   Object.entries(vars)
@@ -11,8 +11,12 @@ const css = (vars: Record<string, string>) =>
 
 function themed(t: Theme): string {
   let out = "";
-  if (Object.keys(t.light).length) out += `:root{${css(t.light)}}`;
-  if (Object.keys(t.dark).length) out += `@media (prefers-color-scheme:dark){:root{${css(t.dark)}}}`;
+  if (Object.keys(t.light).length) {
+    out += `:root{${css(t.light)}}`;
+  }
+  if (Object.keys(t.dark).length) {
+    out += `@media (prefers-color-scheme:dark){:root{${css(t.dark)}}}`;
+  }
   if (t.data) {
     const mask = `url("${t.data}") left center/contain no-repeat`;
     out += `.logo{aspect-ratio:${t.logo_ratio!.toFixed(4)}${t.logo_tint ? `;-webkit-mask:${mask};mask:${mask}` : ""}}`;
@@ -50,11 +54,11 @@ function input(f: FormField, first: boolean): string {
   const about = [
     f.hint && `<p class="hint" id="${id}-hint">${escape(f.hint)}</p>`,
     f.path.length &&
-      `<p class="path" id="${id}-path">${icon("mouse-pointer-click")}${f.path.map((s) => `<span>${escape(s)}</span>`).join(icon("chevron-right"))}</p>`,
+      `<p class="path" id="${id}-path">${icon("mouse-pointer-click")}${f.path.map(s => `<span>${escape(s)}</span>`).join(icon("chevron-right"))}</p>`,
     f.bullets &&
-      `<div class="bullets" id="${id}-bullets"><p>${icon("shield-check")}${escape(f.bullets.label)}</p><ul>${f.bullets.items.map((i) => `<li>${escape(i)}</li>`).join("")}</ul></div>`,
+      `<div class="bullets" id="${id}-bullets"><p>${icon("shield-check")}${escape(f.bullets.label)}</p><ul>${f.bullets.items.map(i => `<li>${escape(i)}</li>`).join("")}</ul></div>`,
   ].filter(Boolean);
-  const described = [f.hint && "hint", f.path.length && "path", f.bullets && "bullets"].filter(Boolean).map((p) => `${id}-${p}`);
+  const described = [f.hint && "hint", f.path.length && "path", f.bullets && "bullets"].filter(Boolean).map(p => `${id}-${p}`);
   const attrs = [
     `id="${id}"`,
     `name="${escape(f.name)}"`,
@@ -76,11 +80,11 @@ function input(f: FormField, first: boolean): string {
  */
 function inputs(fields: FormField[]): string {
   const groups = Map.groupBy(
-    fields.filter((f) => f.group),
-    (f) => f.group!,
+    fields.filter(f => f.group),
+    f => f.group!,
   );
-  const plain = fields.filter((f) => !f.group).map((f, i) => input(f, i === 0));
-  const folded = [...groups].map(([title, members]) => `<details><summary>${escape(title)}</summary>${members.map((f) => input(f, false)).join("")}</details>`);
+  const plain = fields.filter(f => !f.group).map((f, i) => input(f, i === 0));
+  const folded = [...groups].map(([title, members]) => `<details><summary>${escape(title)}</summary>${members.map(f => input(f, false)).join("")}</details>`);
   return [...plain, ...folded].join("");
 }
 
@@ -122,8 +126,9 @@ export function loginPage(look: Look, p: LoginPage): Response {
   const open = `<form method="post" action="${escape(p.action)}">${hidden}`;
   const button = (way: string, text: string) => `<button name="way" value="${way}">${icon("log-in")}${escape(text)}</button></form>`;
   let ways = p.oidcName ? `${open}${p.relink ? RELINK : ""}${button("oidc", `Continue with ${p.oidcName}`)}` : "";
-  if (p.email)
+  if (p.email) {
     ways += `${open}${input(EMAIL_FIELD, true)}${p.relink ? RELINK : ""}<button name="way" value="email">${icon("mail")}Send me a code</button></form>`;
+  }
   if (p.fields.length) {
     const form = `${open}${inputs(p.fields)}${button("form", "Authorize")}`;
     ways += p.oidcName || p.email ? `<details${p.error ? " open" : ""}><summary>Use an API key or password instead</summary>${form}</details>` : form;

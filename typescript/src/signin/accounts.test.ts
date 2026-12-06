@@ -63,7 +63,7 @@ test("onlyVerifiedAllowedAddressSignsIn", async () => {
   expect(back.searchParams.get("provider")).toBe("fake");
   expect(cookieOf(unverified)).not.toContain("session_token=");
   // The log says why, and names neither address.
-  expect(h.logs.some((l) => l.includes("TEST_ALLOWED_EMAILS"))).toBe(true);
+  expect(h.logs.some(l => l.includes("TEST_ALLOWED_EMAILS"))).toBe(true);
   expect(h.logs.join("\n")).not.toMatch(/eve@|bob@/);
 });
 
@@ -109,7 +109,7 @@ test("otpStoredHashed", async () => {
 });
 
 test("noBearerPlugin", async () => {
-  const ids = ((await h.auth.$context).options.plugins ?? []).map((p) => p.id);
+  const ids = ((await h.auth.$context).options.plugins ?? []).map(p => p.id);
   expect(ids).toEqual(expect.arrayContaining(["jwt", "email-otp", "magic-link", "generic-oauth", "api-key", "passkey"]));
   expect(ids).not.toContain("bearer");
   expect(ids).not.toContain("device-authorization");
@@ -177,7 +177,7 @@ test("removedAddressLosesSession", async () => {
   expect((await personOf(new Headers({ cookie }), h.auth))?.email).toBe("leaver@example.com");
   // The app restarts with the address taken off the list: its session is gone, everyone else's stays.
   const restarted: Auth = await openAuth(
-    { ...h.settings, allowed: ALLOWED.filter((a) => a !== "leaver@example.com") },
+    { ...h.settings, allowed: ALLOWED.filter(a => a !== "leaver@example.com") },
     { apiTokenPrefix: API_TOKEN_PREFIX, texts: TEXTS },
   );
   expect(await personOf(new Headers({ cookie }), restarted)).toBeNull();
@@ -254,8 +254,9 @@ test("eachResourceGetsItsOwnToken", async () => {
 
 test("apiTokenPrefixNotEmptyNorJwtLike", async () => {
   // A key must be told apart from a JWT by its prefix alone, and every JWT starts with "ey".
-  for (const apiTokenPrefix of ["", "ey", "eyx_"])
+  for (const apiTokenPrefix of ["", "ey", "eyx_"]) {
     await expect(openAuth({ ...h.settings, file: ":memory:" }, { apiTokenPrefix, texts: TEXTS })).rejects.toThrow(/apiTokenPrefix/);
+  }
 });
 
 test("languageOfPicksTheMailLanguage", async () => {
@@ -291,7 +292,9 @@ test("mailFailureIsAnError: a sign-in mail that could not be sent is not answere
     file: join(freshDir("mailfail"), "auth.sqlite"),
     log: (l: string) => void logs.push(l),
     mailer: async () => {
-      if (failing) throw Object.assign(new Error("connect ECONNREFUSED for ada@example.com"), { code: "ECONNREFUSED" });
+      if (failing) {
+        throw Object.assign(new Error("connect ECONNREFUSED for ada@example.com"), { code: "ECONNREFUSED" });
+      }
     },
   };
   const auth = await openAuth(settings, { apiTokenPrefix: API_TOKEN_PREFIX, texts: TEXTS });
@@ -307,7 +310,7 @@ test("mailFailureIsAnError: a sign-in mail that could not be sent is not answere
   expect(r.status).toBe(502);
   expect(await r.json()).toMatchObject({ code: "MAIL_NOT_SENT", message: "The sign-in mail could not be sent" });
   // Logged at error level, without the address.
-  expect(logs.filter((l) => l.startsWith("error: sign-in mail could not be sent"))).toHaveLength(1);
+  expect(logs.filter(l => l.startsWith("error: sign-in mail could not be sent"))).toHaveLength(1);
   expect(logs.join("\n")).not.toContain("ada@example.com");
   // While mail is failing, an address that may not sign in gets the same answer as one that may: the answer tells nobody who is on the list.
   const stranger = await send("eve@elsewhere.example");
@@ -318,7 +321,7 @@ test("mailFailureIsAnError: a sign-in mail that could not be sent is not answere
   expect((await send()).status).toBe(200);
   expect((await send("eve@elsewhere.example")).status).toBe(200);
   // Each failed send logged one line.
-  expect(logs.filter((l) => l.includes("could not be sent") || l.includes("failed ("))).toHaveLength(1);
+  expect(logs.filter(l => l.includes("could not be sent") || l.includes("failed ("))).toHaveLength(1);
   // An instance that mails nothing says so, too, rather than "sent".
   const silent = await openAuth(
     { ...settings, file: join(freshDir("nomail"), "auth.sqlite"), mailer: undefined, smtp: null },
@@ -342,12 +345,16 @@ test("strangerFirstLearnsNothing: the first ask after mail breaks or recovers is
   let checks = 0;
   const mailer = Object.assign(
     async () => {
-      if (failing) throw Object.assign(new Error("down"), { code: "ECONNREFUSED" });
+      if (failing) {
+        throw Object.assign(new Error("down"), { code: "ECONNREFUSED" });
+      }
     },
     {
       verify: async () => {
         checks++;
-        if (failing) throw Object.assign(new Error("down"), { code: "ECONNREFUSED" });
+        if (failing) {
+          throw Object.assign(new Error("down"), { code: "ECONNREFUSED" });
+        }
       },
     },
   );
@@ -377,15 +384,15 @@ test("strangerFirstLearnsNothing: the first ask after mail breaks or recovers is
   expect((await send("ada@example.com")).status).toBe(200);
   expect(checks).toBe(3);
   // The check's failure is logged like a send's, without the address.
-  expect(logs.filter((l) => l.startsWith("error: sign-in mail server not reachable"))).toHaveLength(1);
+  expect(logs.filter(l => l.startsWith("error: sign-in mail server not reachable"))).toHaveLength(1);
   expect(logs.join("\n")).not.toContain("eve@elsewhere.example");
 });
 
 test("smtpFailureLogsOneLine: one failed send through SMTP is one line in the log", async () => {
   // A local server that hangs up at once: the send fails without leaving this machine.
   const { createServer } = await import("node:net");
-  const server = createServer((socket) => socket.destroy());
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const server = createServer(socket => socket.destroy());
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as { port: number }).port;
   const logs: string[] = [];
   const settings = {
@@ -405,13 +412,13 @@ test("smtpFailureLogsOneLine: one failed send through SMTP is one line in the lo
   );
   server.close();
   expect(r.status).toBe(502);
-  expect(logs.filter((l) => /could not be sent|failed \(/.test(l))).toEqual([expect.stringMatching(/^error: sign-in mail could not be sent \(/)]);
+  expect(logs.filter(l => /could not be sent|failed \(/.test(l))).toEqual([expect.stringMatching(/^error: sign-in mail could not be sent \(/)]);
 });
 
 test("smtpMailerChecksItsServer: an unlisted address's ask checks the SMTP server, without sending", async () => {
   const { createServer } = await import("node:net");
-  const server = createServer((socket) => socket.destroy());
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const server = createServer(socket => socket.destroy());
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as { port: number }).port;
   const logs: string[] = [];
   const auth = await openAuth(
@@ -433,7 +440,7 @@ test("smtpMailerChecksItsServer: an unlisted address's ask checks the SMTP serve
   );
   server.close();
   expect(r.status).toBe(502);
-  expect(logs.filter((l) => l.startsWith("error: sign-in mail server not reachable"))).toHaveLength(1);
+  expect(logs.filter(l => l.startsWith("error: sign-in mail server not reachable"))).toHaveLength(1);
 });
 
 test("sessionNeverBecomesAJwt", async () => {
@@ -447,5 +454,7 @@ test("sessionNeverBecomesAJwt", async () => {
 
 test("nextHoldsNoControlCharacter", () => {
   // Browsers strip a tab or a newline: "/<TAB>/evil" would become "//evil".
-  for (const next of ["/\t/evil.example", "/\n/evil.example", "/\u007f/x"]) expect(safeNext(next)).toBe("/");
+  for (const next of ["/\t/evil.example", "/\n/evil.example", "/\u007f/x"]) {
+    expect(safeNext(next)).toBe("/");
+  }
 });

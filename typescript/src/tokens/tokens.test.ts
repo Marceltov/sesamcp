@@ -25,7 +25,9 @@ afterAll(async () => {
 
 async function tokenFor(person: string, scope: Scope = "read+write", expiresInDays?: number | null) {
   const t = await createApiToken(h.auth, person, { name: "script", scope, expiresInDays });
-  if ("error" in t) throw new Error(t.error);
+  if ("error" in t) {
+    throw new Error(t.error);
+  }
   return t;
 }
 
@@ -41,14 +43,14 @@ test("shownOnce", async () => {
 
   // The list never holds the token itself, only what tells it apart; each person sees only their own.
   const listed = await listApiTokens(h.auth, me);
-  expect(listed.map((t) => t.id)).toContain(made.id);
+  expect(listed.map(t => t.id)).toContain(made.id);
   expect(JSON.stringify(listed)).not.toContain(made.token);
-  expect(listed.find((t) => t.id === made.id)).toEqual({ ...made, token: undefined, last_used_at: null });
+  expect(listed.find(t => t.id === made.id)).toEqual({ ...made, token: undefined, last_used_at: null });
   expect(await listApiTokens(h.auth, other)).toEqual([]);
 
   // Using it records when, which the list then shows.
   expect(await callerOf(made.token)).toEqual({ person: me, actor: "ada@example.com", scope: "read", kind: "token" });
-  expect((await listApiTokens(h.auth, me)).find((t) => t.id === made.id)!.last_used_at).not.toBeNull();
+  expect((await listApiTokens(h.auth, me)).find(t => t.id === made.id)!.last_used_at).not.toBeNull();
 
   // Names: required, at most 60 characters.
   expect(await createApiToken(h.auth, me, { name: "  ", scope: "read" })).toEqual({ error: "a token needs a name of up to 60 characters" });
@@ -60,8 +62,12 @@ test("storedHashed", async () => {
   const tokens = [await tokenFor(me), await tokenFor(me, "read"), await tokenFor(other)];
   const ctx = await h.auth.$context;
   const rows = JSON.stringify(await ctx.adapter.findMany({ model: "apikey" }));
-  for (const t of tokens) expect(rows).not.toContain(t.token);
-  for (const t of tokens) expect(rows).not.toContain(t.token.slice(API_TOKEN_PREFIX.length));
+  for (const t of tokens) {
+    expect(rows).not.toContain(t.token);
+  }
+  for (const t of tokens) {
+    expect(rows).not.toContain(t.token.slice(API_TOKEN_PREFIX.length));
+  }
 });
 
 test("expiryDefault90Max365", async () => {
@@ -74,7 +80,9 @@ test("expiryDefault90Max365", async () => {
   // No expiry only when chosen explicitly.
   expect((await tokenFor(me, "read", null)).expires_at).toBeNull();
   const refused = { error: "a token lives 1 to 365 days, or has no expiry when chosen explicitly" };
-  for (const d of [366, 400, 0, -1, 1.5, Number.NaN]) expect(await createApiToken(h.auth, me, { name: "x", scope: "read", expiresInDays: d })).toEqual(refused);
+  for (const d of [366, 400, 0, -1, 1.5, Number.NaN]) {
+    expect(await createApiToken(h.auth, me, { name: "x", scope: "read", expiresInDays: d })).toEqual(refused);
+  }
 });
 
 test("readCannotWrite", async () => {
@@ -138,7 +146,7 @@ test("revokedRefused", async () => {
   expect(await callerOf(read.token)).not.toBeNull();
   expect(await revokeApiToken(h.auth, me, read.id)).toEqual({ ok: true });
   expect(await callerOf(read.token)).toBeNull();
-  expect((await listApiTokens(h.auth, me)).map((t) => t.id)).not.toContain(read.id);
+  expect((await listApiTokens(h.auth, me)).map(t => t.id)).not.toContain(read.id);
   expect(await revokeApiToken(h.auth, me, read.id)).toEqual({ ok: false, error: "no such token" });
 
   // An expired one is refused like a revoked one.
@@ -154,7 +162,7 @@ test("revokedConnectionRefusedOnRest", async () => {
   const script = await oauthFor(h, `${h.base}/api/v1`, "ada@example.com", { resources: [`${h.base}/api/v1`] });
   const kept = await oauthFor(h, `${h.base}/api/v1`, "ada@example.com", { resources: [`${h.base}/api/v1`] });
   expect(await callerOf(script.tokens.access_token)).not.toBeNull();
-  const c = (await connections(h.auth, me)).find((x) => x.client_id === script.client_id)!;
+  const c = (await connections(h.auth, me)).find(x => x.client_id === script.client_id)!;
   expect(await revokeConnection(h.auth, me, c.id)).toEqual({ ok: true });
   expect(await callerOf(script.tokens.access_token)).toBeNull();
   expect(await callerOf(kept.tokens.access_token)).not.toBeNull();
@@ -173,7 +181,7 @@ test("removedAddressKeyRefused", async () => {
   try {
     expect(await callerOf(key.token)).toBeNull();
     expect(await callerOf(tokens.access_token)).toBeNull();
-    expect((await listApiTokens(h.auth, leaver)).map((t) => t.id)).toContain(key.id);
+    expect((await listApiTokens(h.auth, leaver)).map(t => t.id)).toContain(key.id);
   } finally {
     h.settings.allowed.splice(at, 0, "leaver@example.com");
   }
@@ -186,14 +194,18 @@ test("tokenForAddress: the server's operator makes a token for a listed address,
   try {
     expect(await (await h.auth.$context).internalAdapter.findUserByEmail("new@example.com")).toBeNull();
     const fresh = await tokenForAddress(h.auth, h.settings, { email: "New@Example.com", name: "import", scope: "read+write", expiresInDays: 1 });
-    if ("error" in fresh) throw new Error(fresh.error);
+    if ("error" in fresh) {
+      throw new Error(fresh.error);
+    }
     expect(await callerOf(fresh.token)).toMatchObject({ actor: "new@example.com", scope: "read+write", kind: "token" });
   } finally {
     h.settings.allowed.pop();
   }
   // A person who has signed in gets the token on their own account.
   const mine = await tokenForAddress(h.auth, h.settings, { email: "ada@example.com", name: "site build", scope: "read" });
-  if ("error" in mine) throw new Error(mine.error);
+  if ("error" in mine) {
+    throw new Error(mine.error);
+  }
   expect(await callerOf(mine.token)).toEqual({ person: me, actor: "ada@example.com", scope: "read", kind: "token" });
   // An address not on the list gets nothing, and no person is made for it.
   expect(await tokenForAddress(h.auth, h.settings, { email: "eve@elsewhere.example", name: "x", scope: "read" })).toEqual({

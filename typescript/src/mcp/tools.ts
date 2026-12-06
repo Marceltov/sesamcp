@@ -44,7 +44,7 @@ export type Tool = {
 // signature of `never`, which no `guidance` would fit).
 type Output<S extends z.ZodRawShape> = keyof S extends never ? object : z.output<z.ZodObject<S>>;
 
-const hasGuidance = (r: Record<string, unknown>) => Array.isArray(r.guidance) && r.guidance.every((line) => typeof line === "string");
+const hasGuidance = (r: Record<string, unknown>) => Array.isArray(r.guidance) && r.guidance.every(line => typeof line === "string");
 
 /**
  * Defines a tool. Its input schema is a `z.object` (MCP's inputSchema is an object's), and its output schema must not declare `guidance`
@@ -59,8 +59,12 @@ export function defineTool<In extends z.ZodObject, S extends z.ZodRawShape>(t: {
   handle: (input: z.output<In>, who: Who) => Promise<Guided<Output<S>> | Refused>;
   content?: Tool["content"];
 }): Tool {
-  if (!(t.input instanceof z.ZodObject)) throw new Error(`${t.name}: the input schema must be a z.object`);
-  if ("guidance" in t.output.shape) throw new Error(`${t.name}: the output schema declares guidance; Sesamcp adds it`);
+  if (!(t.input instanceof z.ZodObject)) {
+    throw new Error(`${t.name}: the input schema must be a z.object`);
+  }
+  if ("guidance" in t.output.shape) {
+    throw new Error(`${t.name}: the output schema declares guidance; Sesamcp adds it`);
+  }
   return {
     name: t.name,
     description: t.description,
@@ -70,7 +74,9 @@ export function defineTool<In extends z.ZodObject, S extends z.ZodRawShape>(t: {
     content: t.content,
     async run(input, who) {
       const r = (await t.handle(input as z.output<In>, who)) as Record<string, unknown>;
-      if (refusalOf(r) === null && !hasGuidance(r)) throw new Error(`${t.name}: a result needs guidance: string[]`);
+      if (refusalOf(r) === null && !hasGuidance(r)) {
+        throw new Error(`${t.name}: a result needs guidance: string[]`);
+      }
       return r as Guided<Record<string, unknown>> | Refused;
     },
   };

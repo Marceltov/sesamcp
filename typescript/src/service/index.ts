@@ -35,17 +35,18 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
   let files: Uploads | null = null;
   if (s.openapi) {
     try {
-      files = new Uploads({ dir: join(dir, "uploads"), url: (token) => `${base}/uploads/${token}`, maxBytes: s.openapi.max_upload_bytes });
+      files = new Uploads({ dir: join(dir, "uploads"), url: token => `${base}/uploads/${token}`, maxBytes: s.openapi.max_upload_bytes });
       tools = await openTools(s, env, log, files);
     } catch (e) {
       log(`sesamcp: ${(e as Error).message}`);
       return broken(errorServer(s.openapi.name ?? `${s.service_name} MCP`, e as Error));
     }
   }
-  if (s.login.email)
+  if (s.login.email) {
     await import("nodemailer").catch(() => {
       throw new Error("login.email needs nodemailer: npm install nodemailer");
     });
+  }
   const hooks = loginHooks(s, log, config.secret);
   const oauth = await OAuth.open(config, dir, hooks, log);
   const login = new Login(s, oauth, hooks, log, config.proxyHops);
@@ -55,39 +56,60 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
   const challenged = () => json(401, { error: "invalid_token", error_description: "sign in" }, { "www-authenticate": oauth.challenge() });
 
   const health = async () => {
-    if (s.openapi) return new Response("ok");
-    if (!s.health) return json(200, { status: "ok" });
+    if (s.openapi) {
+      return new Response("ok");
+    }
+    if (!s.health) {
+      return json(200, { status: "ok" });
+    }
     const ok = await fetch(s.health, { signal: AbortSignal.timeout(5000), redirect: "manual" }).then(
-      (r) => r.ok,
+      r => r.ok,
       () => false,
     );
     return json(200, { status: "ok", upstream: ok ? "ok" : "unreachable" });
   };
 
-  return async (req) => {
+  return async req => {
     const { pathname } = new URL(req.url);
-    if (pathname === "/health") return health(); // a container's health check sends whatever Host it likes
-    if (hosts.length && !named(req.headers.get("host") ?? "", hosts)) return new Response("unknown host", { status: 421 });
-    if (pathname === "/favicon.ico")
+    if (pathname === "/health") {
+      return health();
+    } // a container's health check sends whatever Host it likes
+    if (hosts.length && !named(req.headers.get("host") ?? "", hosts)) {
+      return new Response("unknown host", { status: 421 });
+    }
+    if (pathname === "/favicon.ico") {
       return s.favicon ? new Response(null, { status: 302, headers: { location: s.favicon } }) : new Response(null, { status: 404 });
+    }
 
     // Its token is the only credential: whoever holds the URL may send this one file.
-    if (files && pathname.startsWith("/uploads/")) return files.receive(req, pathname.slice("/uploads/".length));
+    if (files && pathname.startsWith("/uploads/")) {
+      return files.receive(req, pathname.slice("/uploads/".length));
+    }
 
     const upload = tools && pathname.startsWith("/upload/");
     if (pathname === "/mcp" || upload) {
       const origin = req.headers.get("origin");
-      if (origin !== null && origin !== base) return json(403, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "forbidden origin" } });
-      if (!(upload ? ["POST"] : ["GET", "POST", "DELETE"]).includes(req.method)) return methodNotAllowed();
+      if (origin !== null && origin !== base) {
+        return json(403, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "forbidden origin" } });
+      }
+      if (!(upload ? ["POST"] : ["GET", "POST", "DELETE"]).includes(req.method)) {
+        return methodNotAllowed();
+      }
       const grant = await oauth.grantOf(req.headers.get("authorization"));
-      if (!grant) return challenged();
+      if (!grant) {
+        return challenged();
+      }
       const who = await oauth.signedIn(req.headers.get("authorization"));
       // login.oidc.credential.renew: the app refused the credential, so it is made again, once per call
       const again = renews && who ? (refused: Grant) => oauth.reissue(who.person, refused) : undefined;
-      if (tools) return upload ? tools.upload(req, grant, again) : tools.mcp(withoutCredentials(req), grant, who, again);
+      if (tools) {
+        return upload ? tools.upload(req, grant, again) : tools.mcp(withoutCredentials(req), grant, who, again);
+      }
       const body = await readUpTo(req.body, MAX_MCP);
-      if (!body) return json(413, { error: "too large" }, { connection: "close" });
-      const fresh = again && (async () => ((g) => g && headersFor(s, g))(await again(grant)));
+      if (!body) {
+        return json(413, { error: "too large" }, { connection: "close" });
+      }
+      const fresh = again && (async () => (g => g && headersFor(s, g))(await again(grant)));
       return forwarder!.forward(req, body, headersFor(s, grant), fresh);
     }
     return (await oauth.route(req)) ?? (await login.route(req)) ?? json(404, { error: "not found" });
@@ -102,13 +124,17 @@ function withoutCredentials(req: Request): Request {
 }
 
 /** `pets.example`, with any port, or the port it names. */
-const named = (host: string, hosts: string[]) => hosts.some((h) => h === host.toLowerCase() || h === host.toLowerCase().replace(/:\d+$/, ""));
+const named = (host: string, hosts: string[]) => hosts.some(h => h === host.toLowerCase() || h === host.toLowerCase().replace(/:\d+$/, ""));
 
 function broken(mcp: Handler): Handler {
-  return async (req) => {
+  return async req => {
     const { pathname } = new URL(req.url);
-    if (pathname === "/health") return new Response("ok");
-    if (pathname !== "/mcp") return json(404, { error: "not found" });
+    if (pathname === "/health") {
+      return new Response("ok");
+    }
+    if (pathname !== "/mcp") {
+      return json(404, { error: "not found" });
+    }
     return req.headers.get("authorization") ? mcp(req) : json(401, { error: "unauthorized" });
   };
 }
@@ -118,18 +144,25 @@ function broken(mcp: Handler): Handler {
 /** A request as fetch knows it, on the public address; aborted when the client goes away. */
 async function incoming(r: IncomingMessage, res: ServerResponse, base: string): Promise<Request | null> {
   const headers = new Headers();
-  for (let i = 0; i < r.rawHeaders.length; i += 2) headers.append(r.rawHeaders[i]!, r.rawHeaders[i + 1]!);
+  for (let i = 0; i < r.rawHeaders.length; i += 2) {
+    headers.append(r.rawHeaders[i]!, r.rawHeaders[i + 1]!);
+  }
   const gone = new AbortController();
   res.on("close", () => res.writableFinished || gone.abort());
   const url = new URL(base + (r.url?.startsWith("/") ? r.url : "/"));
   const init = { method: r.method ?? "GET", headers, signal: gone.signal };
-  if (init.method === "GET" || init.method === "HEAD") return new Request(url, init);
-  if (url.pathname === "/mcp" || /^\/uploads?\//.test(url.pathname))
+  if (init.method === "GET" || init.method === "HEAD") {
+    return new Request(url, init);
+  }
+  if (url.pathname === "/mcp" || /^\/uploads?\//.test(url.pathname)) {
     return new Request(url, { ...init, body: Readable.toWeb(r) as ReadableStream, duplex: "half" } as RequestInit);
+  }
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of r as AsyncIterable<Buffer>) {
-    if ((size += chunk.length) > MAX_FORM) return null;
+    if ((size += chunk.length) > MAX_FORM) {
+      return null;
+    }
     chunks.push(chunk);
   }
   return new Request(url, { ...init, body: Buffer.concat(chunks) });
@@ -137,10 +170,18 @@ async function incoming(r: IncomingMessage, res: ServerResponse, base: string): 
 
 async function outgoing(answer: Response, res: ServerResponse): Promise<void> {
   res.statusCode = answer.status;
-  for (const [k, v] of answer.headers) if (k !== "set-cookie") res.setHeader(k, v);
+  for (const [k, v] of answer.headers) {
+    if (k !== "set-cookie") {
+      res.setHeader(k, v);
+    }
+  }
   const cookies = answer.headers.getSetCookie();
-  if (cookies.length) res.setHeader("set-cookie", cookies);
-  if (!answer.body) return void res.end();
+  if (cookies.length) {
+    res.setHeader("set-cookie", cookies);
+  }
+  if (!answer.body) {
+    return void res.end();
+  }
   res.flushHeaders(); // a stream's client sees its answer start, not its first event
   await pipeline(Readable.fromWeb(answer.body as Parameters<typeof Readable.fromWeb>[0]), res);
 }
@@ -155,13 +196,20 @@ export function httpServer(handler: Handler, base: string, log: Log): Server {
         r.destroy();
         return;
       }
-      if (r.socket.remoteAddress) peers.set(req, r.socket.remoteAddress);
+      if (r.socket.remoteAddress) {
+        peers.set(req, r.socket.remoteAddress);
+      }
       await outgoing(await handler(req), res);
     } catch (e) {
-      if (res.destroyed) return; // the client left
+      if (res.destroyed) {
+        return;
+      } // the client left
       log(`${r.method} ${r.url?.split("?")[0]!.replace(/^\/uploads\/.*/, "/uploads/…")}: ${(e as Error).stack}`);
-      if (res.headersSent) res.destroy();
-      else await outgoing(json(500, { error: "internal error" }), res);
+      if (res.headersSent) {
+        res.destroy();
+      } else {
+        await outgoing(json(500, { error: "internal error" }), res);
+      }
     }
   };
   const server = createServer((r, res) => void answer(r, res));

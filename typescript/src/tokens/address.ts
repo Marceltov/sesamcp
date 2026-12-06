@@ -11,7 +11,9 @@ export async function tokenForAddress(
   input: { email: string; name: string; scope: Scope; expiresInDays?: number | null },
 ): Promise<(ApiToken & { token: string }) | { error: string }> {
   const email = input.email.trim().toLowerCase();
-  if (!emailAllowed(s.allowed, email)) return { error: `${email} may not sign in here: it is not in the allowed addresses` };
+  if (!emailAllowed(s.allowed, email)) {
+    return { error: `${email} may not sign in here: it is not in the allowed addresses` };
+  }
   const adapter = (await auth.$context).internalAdapter;
   const found = await adapter.findUserByEmail(email);
   const person = found?.user ?? (await adapter.createUser({ email, name: email.split("@")[0]!, emailVerified: true }, { method: "admin" }));

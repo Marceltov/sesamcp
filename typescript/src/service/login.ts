@@ -64,24 +64,29 @@ const send = (request: HttpRequest, vars: Vars): Promise<Answer> =>
 function kept(s: Service): Set<string> {
   const used = new Set([...placeholders(s.upstream_headers), ...placeholders(s.vars), ...(s.revoke ? placeholders(s.revoke) : [])]);
   const form = formKind(s.login);
-  const names = new Set([...grantNames(s), ...(form ? formWays(s).flatMap((w) => [...w]) : [])]);
-  return new Set([...[...names].filter((n) => used.has(n)), ...(form === "users" || s.login.oidc || s.login.app ? ["user"] : [])]);
+  const names = new Set([...grantNames(s), ...(form ? formWays(s).flatMap(w => [...w]) : [])]);
+  return new Set([...[...names].filter(n => used.has(n)), ...(form === "users" || s.login.oidc || s.login.app ? ["user"] : [])]);
 }
 
 /** The app's own words for a refusal. */
 function said(s: Service, json: unknown, paths: string[]): string | null {
   for (const path of paths) {
     const found = pick(json, path);
-    const text = Array.isArray(found) && found.every((t) => typeof t === "string") ? found.join(" ") : found;
-    if (typeof text === "string" && text.trim()) return `${s.service_name}: ${text.trim().slice(0, 300)}`;
+    const text = Array.isArray(found) && found.every(t => typeof t === "string") ? found.join(" ") : found;
+    if (typeof text === "string" && text.trim()) {
+      return `${s.service_name}: ${text.trim().slice(0, 300)}`;
+    }
   }
   return null;
 }
 
 function refusal(s: Service, r: Answer, way: Way): string {
   const code = way.error ? pick(r.json, way.error) : undefined;
-  for (const key of [code, r.status])
-    if ((typeof key === "string" || typeof key === "number") && Object.hasOwn(s.messages, String(key))) return s.messages[String(key)]!;
+  for (const key of [code, r.status]) {
+    if ((typeof key === "string" || typeof key === "number") && Object.hasOwn(s.messages, String(key))) {
+      return s.messages[String(key)]!;
+    }
+  }
   return said(s, r.json, way.reason) ?? `The login was refused (HTTP ${r.status}).`;
 }
 
@@ -89,7 +94,7 @@ export const ACCOUNT = "@account"; // no placeholder's name
 
 /** Who signed in, where each sign-in gets a key of its own: a hash only this deployment can make, so their sign-ins count as one person's. */
 function account(key: string, names: string[]): Vars {
-  const plain = names.map((n) => n.trim().toLowerCase());
+  const plain = names.map(n => n.trim().toLowerCase());
   return plain.some(Boolean)
     ? {
         [ACCOUNT]: createHmac("sha256", key)
@@ -101,7 +106,7 @@ function account(key: string, names: string[]): Vars {
 
 const today = (): string => {
   const d = new Date();
-  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
 };
 
 export type Hooks = {
@@ -130,21 +135,25 @@ export const usesAccessToken = (s: Service): boolean => !!s.login.oidc?.credenti
 export function loginHooks(s: Service, log: Log, secret: string): Hooks {
   const keep = kept(s);
   const trimmed = (values: Vars): Vars => Object.fromEntries(Object.entries(values).filter(([k]) => keep.has(k)));
-  const labels = new Map(s.fields.map((f) => [f.name, f.label]));
-  const named = (names: string[]) => names.map((n) => labels.get(n)).join(", ");
+  const labels = new Map(s.fields.map(f => [f.name, f.label]));
+  const named = (names: string[]) => names.map(n => labels.get(n)).join(", ");
 
   const reach = async (call: () => Promise<Answer>, what: string): Promise<Answer> => {
     try {
       return await call();
     } catch (e) {
-      if (e instanceof LoginRejected) throw e;
+      if (e instanceof LoginRejected) {
+        throw e;
+      }
       log(`login check: ${what} is unreachable: ${(e as Error).name}`);
       throw new LoginRejected("The service is unreachable, try again later.");
     }
   };
   const step = async (request: HttpRequest, vars: Vars, way: Way): Promise<Answer> => {
     const r = await reach(() => send(request, vars), "the login URL");
-    if (!r.ok) throw new LoginRejected(refusal(s, r, way));
+    if (!r.ok) {
+      throw new LoginRejected(refusal(s, r, way));
+    }
     return r;
   };
 
@@ -155,8 +164,9 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
     const out: Vars = {};
     for (const [name, path] of Object.entries(paths)) {
       const value = pick(answer, path);
-      if ((typeof value !== "string" && typeof value !== "number") || String(value).trim() === "")
+      if ((typeof value !== "string" && typeof value !== "number") || String(value).trim() === "") {
         throw new LoginRejected(`${app!.name} gave no ${what} ('${path}'), so ${s.service_name} cannot call it as this person.`);
+      }
       out[name] = name === "user" ? String(value).trim() : String(value);
     }
     return out;
@@ -166,17 +176,22 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
   const lifetime = (answer: Record<string, unknown>, refresh?: string): Vars => {
     const out: Vars = {};
     const token = typeof answer.refresh_token === "string" && answer.refresh_token ? answer.refresh_token : refresh;
-    if (token) out[REFRESH] = token;
+    if (token) {
+      out[REFRESH] = token;
+    }
     const expires = answer.expires_in;
-    if (typeof expires === "number" && expires > 0) out[EXPIRES] = String(Math.floor(Date.now() / 1000 + expires));
+    if (typeof expires === "number" && expires > 0) {
+      out[EXPIRES] = String(Math.floor(Date.now() / 1000 + expires));
+    }
     return out;
   };
   const byApp = (answer: Record<string, unknown>): Grant => {
     const { user } = took(answer, { user: app!.take.user! }, "user name") as { user: string };
     const found = app!.groups ? pick(answer, app!.groups) : undefined;
     const groups = Array.isArray(found) ? found : [];
-    if (!app!.allowed_users.includes(user) && !app!.allowed_groups.some((g) => groups.includes(g)))
+    if (!app!.allowed_users.includes(user) && !app!.allowed_groups.some(g => groups.includes(g))) {
       throw new LoginRejected(`${user} may not use ${s.service_name}.`);
+    }
     return { user, ...took(answer, credential(), "credential"), ...account(secret, [user]), ...lifetime(answer) };
   };
   const byKey = async (values: Vars): Promise<Grant> => {
@@ -189,17 +204,21 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
       const r = await step(request, vars, exchange!);
       for (const [name, path] of Object.entries(take)) {
         const value = pick(r.json, path);
-        if ((typeof value !== "string" && typeof value !== "number") || value === "") throw new LoginRejected(`The login answer holds no '${path}'.`);
+        if ((typeof value !== "string" && typeof value !== "number") || value === "") {
+          throw new LoginRejected(`The login answer holds no '${path}'.`);
+        }
         vars[name] = String(value);
       }
     }
-    const names = s.fields.filter((f) => exchange!.fields.includes(f.name) && f.type !== "password").map((f) => values[f.name] ?? "");
+    const names = s.fields.filter(f => exchange!.fields.includes(f.name) && f.type !== "password").map(f => values[f.name] ?? "");
     return { ...trimmed(vars), ...account(secret, names) };
   };
-  const only = (values: Vars, names: string[]): Vars => Object.fromEntries(names.map((n) => [n, values[n] ?? ""]));
+  const only = (values: Vars, names: string[]): Vars => Object.fromEntries(names.map(n => [n, values[n] ?? ""]));
   const missing = (values: Vars, names: string[]) => {
-    const empty = names.filter((n) => !values[n]?.trim());
-    if (empty.length) throw new LoginRejected(`Also fill in: ${named(empty)}.`);
+    const empty = names.filter(n => !values[n]?.trim());
+    if (empty.length) {
+      throw new LoginRejected(`Also fill in: ${named(empty)}.`);
+    }
   };
 
   /**
@@ -209,12 +228,18 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
   const mint = async (inputs: Vars): Promise<Vars> => {
     const credential = oidc!.credential!;
     const r = await reach(() => send(credential.request, inputs), "the credential URL");
-    if (!r.ok) throw new LoginRejected(`${s.service_name} refused to create a login for ${inputs.user} (HTTP ${r.status}).`);
+    if (!r.ok) {
+      throw new LoginRejected(`${s.service_name} refused to create a login for ${inputs.user} (HTTP ${r.status}).`);
+    }
     const token = isObject(r.json) ? r.json[credential.token] : undefined;
-    if (typeof token !== "string" || !token) throw new LoginRejected(`The answer holds no '${credential.token}'.`);
+    if (typeof token !== "string" || !token) {
+      throw new LoginRejected(`The answer holds no '${credential.token}'.`);
+    }
     const expires = isObject(r.json) ? r.json.expires_in : undefined;
     const out: Vars = { [credential.variable]: token };
-    if (credential.renew && typeof expires === "number" && expires > 0) out[EXPIRES] = String(Math.floor(Date.now() / 1000 + expires));
+    if (credential.renew && typeof expires === "number" && expires > 0) {
+      out[EXPIRES] = String(Math.floor(Date.now() / 1000 + expires));
+    }
     return out;
   };
 
@@ -223,23 +248,31 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
   const dummy = users.size ? hashPassword(randomBytes(16).toString("hex")) : null;
 
   const checks: Record<string, (values: Vars, clientName: string) => Promise<Grant>> = {
-    users: async (values) => {
+    users: async values => {
       const name = (values.user ?? "").trim();
       const hash = users.get(name);
       const ok = await passwordMatches(hash ?? (await dummy)!, values.password ?? "");
-      if (!ok || !hash) throw new LoginRejected("Wrong user name or password.");
+      if (!ok || !hash) {
+        throw new LoginRejected("Wrong user name or password.");
+      }
       return { user: name };
     },
-    upstream: async (values) => {
+    upstream: async values => {
       const headers = { accept: "application/json, text/event-stream", "content-type": "application/json", ...headersFor(s, values) };
       const r = await reach(() => ask(s.upstream!, { method: "POST", headers, body: JSON.stringify(INITIALIZE) }), "the upstream");
-      if (!r.ok) throw new LoginRejected(`The service refused these credentials (HTTP ${r.status}).`);
+      if (!r.ok) {
+        throw new LoginRejected(`The service refused these credentials (HTTP ${r.status}).`);
+      }
       return trimmed(values);
     },
     key: async (values, clientName) => {
-      if (!(verify && exchange)) return verify ? byKey(values) : byExchange(values, clientName);
-      const [key, password] = [verify, exchange].map((way) => way.fields.some((n) => values[n]?.trim()));
-      if (key === password) throw new LoginRejected(`Fill in either ${named(verify.fields)}, or ${named(exchange.fields)}.`);
+      if (!(verify && exchange)) {
+        return verify ? byKey(values) : byExchange(values, clientName);
+      }
+      const [key, password] = [verify, exchange].map(way => way.fields.some(n => values[n]?.trim()));
+      if (key === password) {
+        throw new LoginRejected(`Fill in either ${named(verify.fields)}, or ${named(exchange.fields)}.`);
+      }
       if (key) {
         missing(values, verify.fields);
         // only this way's values: the other way's empty fields are no part of the grant
@@ -247,7 +280,7 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
       }
       missing(
         values,
-        exchange.fields.filter((n) => !exchange.optional.includes(n)),
+        exchange.fields.filter(n => !exchange.optional.includes(n)),
       );
       return byExchange(only(values, exchange.fields), clientName);
     },
@@ -255,31 +288,42 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
   const kind = formKind(s.login);
   const check = kind && (checks[kind] ?? checks.key)!;
 
-  const needed = s.revoke ? [...placeholders(s.revoke)].filter((n) => !Object.hasOwn(s.vars, n)) : [];
+  const needed = s.revoke ? [...placeholders(s.revoke)].filter(n => !Object.hasOwn(s.vars, n)) : [];
 
   return {
     // text fields are trimmed (a pasted code), passwords never are
     form: check
       ? (form, clientName) => {
-          const values = s.fields.map((f) => [f.name, (f.trim ?? f.type !== "password") ? (form[f.name] ?? "").trim() : (form[f.name] ?? "")]);
+          const values = s.fields.map(f => [f.name, (f.trim ?? f.type !== "password") ? (form[f.name] ?? "").trim() : (form[f.name] ?? "")]);
           return check(Object.fromEntries(values) as Vars, clientName);
         }
       : null,
     async identity(claims) {
-      if (app) return byApp(claims);
+      if (app) {
+        return byApp(claims);
+      }
       const claim = claims[oidc!.user_claim];
       const user = typeof claim === "string" ? claim.trim() : "";
       const groups = Array.isArray(claims.groups) ? claims.groups : [];
-      if (!user) throw new LoginRejected(`${oidc!.name} sent no ${oidc!.user_claim} for this account.`);
-      if (!oidc!.allowed_users.includes(user) && !oidc!.allowed_groups.some((g) => groups.includes(g)))
+      if (!user) {
+        throw new LoginRejected(`${oidc!.name} sent no ${oidc!.user_claim} for this account.`);
+      }
+      if (!oidc!.allowed_users.includes(user) && !oidc!.allowed_groups.some(g => groups.includes(g))) {
         throw new LoginRejected(`${user} may not use ${s.service_name}.`);
-      if (oidc!.link) return null;
+      }
+      if (oidc!.link) {
+        return null;
+      }
       const { credential } = oidc!;
-      if (!credential) return { user };
+      if (!credential) {
+        return { user };
+      }
       const inputs: Vars = { user };
       if (usesAccessToken(s)) {
         const access = claims.access_token;
-        if (typeof access !== "string" || !access) throw new LoginRejected(`${oidc!.name} sent no access token to create the ${s.service_name} login.`);
+        if (typeof access !== "string" || !access) {
+          throw new LoginRejected(`${oidc!.name} sent no access token to create the ${s.service_name} login.`);
+        }
         inputs.access_token = access;
       }
       return { user, ...(await mint(inputs)), ...account(secret, [user]), ...(credential.renew ? { [RENEWABLE]: "1" } : {}) };
@@ -287,15 +331,19 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
     async remint(grant) {
       const credential = oidc?.credential;
       const user = grant.user;
-      if (!credential?.renew || grant[RENEWABLE] !== "1" || !user) return null;
+      if (!credential?.renew || grant[RENEWABLE] !== "1" || !user) {
+        return null;
+      }
       const kept = Object.fromEntries(Object.entries(grant).filter(([k]) => k !== EXPIRES));
       return { ...kept, ...(await mint({ user })) };
     },
     async revoke(grant) {
       // a pasted key has no id to revoke: it stays the person's
-      if (s.revoke && needed.every((n) => Object.hasOwn(grant, n))) await send(s.revoke, computeVars(s.vars, grant));
+      if (s.revoke && needed.every(n => Object.hasOwn(grant, n))) {
+        await send(s.revoke, computeVars(s.vars, grant));
+      }
     },
-    raw: (token) => (s.static_tokens && token ? { [s.static_tokens]: token } : null), // the app decides whether it's valid
+    raw: token => (s.static_tokens && token ? { [s.static_tokens]: token } : null), // the app decides whether it's valid
     renew(grant, answer) {
       const kept = Object.fromEntries(Object.entries(grant).filter(([k]) => k !== REFRESH && k !== EXPIRES));
       return { ...kept, ...took(answer, credential(), "credential"), ...lifetime(answer, grant[REFRESH]) };

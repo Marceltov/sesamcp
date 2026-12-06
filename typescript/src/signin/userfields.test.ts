@@ -19,7 +19,7 @@ afterAll(async () => {
 const columns = (file: string): string[] => {
   const db = new BetterSqlite3(file, { readonly: true });
   try {
-    return (db.prepare(`pragma table_info("user")`).all() as { name: string }[]).map((c) => c.name);
+    return (db.prepare(`pragma table_info("user")`).all() as { name: string }[]).map(c => c.name);
   } finally {
     db.close();
   }
@@ -60,7 +60,7 @@ test("existingDatabaseGainsTheColumnAndKeepsItsAccounts", async () => {
   expect(session?.user.timeZone ?? null).toBeNull();
   // Opening it once more changes nothing.
   await reopened();
-  expect(columns(h.settings.file).filter((c) => c === "timeZone")).toHaveLength(1);
+  expect(columns(h.settings.file).filter(c => c === "timeZone")).toHaveLength(1);
 });
 
 test("userFieldRoundTripsThroughUpdateUser", async () => {

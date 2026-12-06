@@ -49,7 +49,7 @@ const SONAR = {
   "sonarjs/generator-without-yield": "error", // S3531
   "sonarjs/no-associative-arrays": "error", // S3579
   "sonarjs/no-use-of-empty-return-value": "error", // S3699
-  "sonarjs/void-use": "error", // S3735
+  "no-void": "error", // S3735: Teamscale's SonarJS flags every void; today's sonarjs/void-use lets calls through
   "sonarjs/no-element-overwrite": "error", // S4143
   "sonarjs/no-useless-intersection": "error", // S4335
   "sonarjs/no-duplicate-in-composite": "error", // S4621
@@ -100,108 +100,117 @@ const SONAR = {
   "sonarjs/no-weak-cipher": "error", // S5547
   "sonarjs/insecure-jwt-token": "error", // S5659
   "sonarjs/no-nested-switch": "error", // S1821
-  // S6439, S6442 and the accessibility rules (S5254 … S6853) are about React and JSX: there is none here.
-};
-
-// cqse-unnecessary-arrow-function-braces flags the parentheses around an arrow function's single parameter: Prettier's
-// arrowParens "avoid" (.prettierrc.json) leaves them out, and format:check holds it.
-
-// Teamscale's own checks and the Sonar rules SonarJS takes from ESLint, by the closest ESLint rule.
-const CORE = {
-  curly: ["error", "all"], // cqse-selection-and-iteration-compound-body (re-enabled after Prettier below)
-  "teamscale/ternary": "error", // cqse-dont-use-ternary-operator, allowing simple and single-line non-nested ones
-  "teamscale/nested-comment": "error", // cqse-nested-comment
-  "no-restricted-properties": ["error", { object: "console", property: "log", message: "Teamscale: discouraged method call." }], // cqse-javascript-unwanted-method-calls
-  "no-alert": "error", // cqse-javascript-unwanted-method-calls (alert)
-  eqeqeq: ["error", "always"], // cqse-do-not-use-eq-eq
-  "no-var": "error", // cqse-do-not-use-var-keyword
-  "no-empty": ["error", { allowEmptyCatch: false }], // cqse-empty-catch-block
-  "no-unsafe-finally": "error", // cqse-return-in-finally, cqse-throw-in-finally, S1143
-  "use-isnan": "error", // cqse-test-for-nan-correctly, S2688
-  "default-case-last": "error", // cqse-switch-statement-demands-default-label-well-placed
-  "no-constant-condition": "error", // cqse-clike-avoid-if-true, cqse-clike-no-if-zero-or-false, cqse-constant-condition
-  "no-unreachable": "error", // cqse-unreachable-code-after-exit-statement, S1763
-  "no-self-compare": "error", // cqse-avoid-object-reference-comparison-with-self
-  "no-self-assign": "error", // cqse-avoid-variable-assignment-to-itself, S1656
-  "for-direction": "error", // cqse-avoid-jumbled-for-loop-modifications
-  "no-warning-comments": ["error", { terms: ["todo", "fixme", "hack", "xxx"] }], // Task tags, Problem tags
-  "id-match": ["error", "^[\\w$]*$", { properties: true, classFields: true, onlyDeclarations: true }], // cqse-invalid-character-in-identifier
+  // Sonar rules SonarJS takes from ESLint itself or typescript-eslint.
   "no-octal": "error", // S1314
   "no-octal-escape": "error", // S1314
   "no-unreachable-loop": "error", // S1751
   "accessor-pairs": ["error", { getWithoutSet: false, setWithoutGet: true }], // S2376
   "new-cap": "error", // S2430
+  "no-unreachable": "error", // S1763
   "no-constant-binary-expression": "error", // S6638
   "no-caller": "error", // S2685
+  "no-unsafe-finally": "error", // S1143
   radix: "error", // S2427
+  "use-isnan": "error", // S2688
   "no-unsafe-negation": "error", // S3812
   "no-unsafe-optional-chaining": "error", // S6523
   "no-dupe-keys": "error", // S1534
-  "no-dupe-class-members": "off", // S1534: TypeScript checks it, and overloads would trip it
+  "no-self-assign": "error", // S1656
   "no-template-curly-in-string": "error", // S3786
   "constructor-super": "error", // S3854
   "no-this-before-super": "error", // S3854
   "no-return-await": "error", // S4326
-  // Structure: the profile's yellow thresholds, in source lines (blank lines and comments not counted).
-  "max-lines": ["error", { max: 500, skipBlankLines: true, skipComments: true }], // Long File
-  "max-lines-per-function": ["error", { max: 50, skipBlankLines: true, skipComments: true }], // Long Method
-  "max-depth": ["error", 3], // Deep Nesting
+  "@typescript-eslint/no-misused-new": "error", // S4124
+  "@typescript-eslint/prefer-namespace-keyword": "error", // S4156
+  "no-unused-private-class-members": "error", // S1068
+  "@typescript-eslint/no-unused-expressions": "error", // S905
+  "@typescript-eslint/max-params": ["error", { max: 7 }], // S107
+  // S6439, S6442 and the accessibility rules (S5254 … S6853) are about React and JSX: there is none here.
 };
 
-// Typed rules: they need the TypeScript program, so they run on .ts files only.
-const TYPED = {
-  "@typescript-eslint/prefer-string-starts-ends-with": "error", // S6557
-  "@typescript-eslint/await-thenable": "error", // S4123
-  "@typescript-eslint/only-throw-error": "error", // S3696
+// The Sonar rules for test code (their Sonar scope is "Tests"; every other one's is "Main", so it skips test code).
+const SONAR_TESTS = {
+  "sonarjs/test-check-exception": "error", // S5958
+  "sonarjs/no-skipped-tests": "error", // S1607
+  "sonarjs/assertions-in-tests": "error", // S2699
+  "sonarjs/no-code-after-done": "error", // S6079
+  "sonarjs/disabled-timeout": "error", // S6080
+  "sonarjs/no-exclusive-tests": "error", // S6426
+  "sonarjs/no-incomplete-assertions": "error", // S2970
+  "sonarjs/inverted-assertion-arguments": "error", // S3415
 };
 
-// JavaScript/TypeScript naming conventions, with the profile's regexes. Teamscale counts a module-level const whose value is not a
-// function as a constant; a const inside a function is a local variable. Telling a function value apart takes the types (.ts only).
-const FUNCTION_CONST = {
-  selector: "variable",
-  modifiers: ["global"],
-  types: ["function"],
-  format: null,
-  custom: { regex: "^[a-z][.a-zA-Z0-9]*$", match: true },
-};
+// JavaScript/TypeScript naming conventions, with the profile's regexes. A module-level const is a constant or a function by its
+// value, which teamscale/module-const tells apart; everything else is here. A const inside a function is a local variable.
 const NAMES = [
-  { selector: "variable", modifiers: ["global", "const"], format: null, custom: { regex: "^[A-Z][_A-Z0-9]*$", match: true } },
-  { selector: "variable", modifiers: ["global"], format: null, custom: { regex: "^[a-z][a-zA-Z0-9]*$", match: true } },
+  { selector: "variable", modifiers: ["global", "const"], format: null },
+  { selector: "variable", modifiers: ["destructured"], format: null }, // const { client_id } = …: the name is the property's
   { selector: "variable", format: null, custom: { regex: "^[a-z][a-zA-Z0-9]*$", match: true } },
   { selector: "function", format: null, custom: { regex: "^[a-z][.a-zA-Z0-9]*$", match: true } },
   { selector: "parameter", format: null, custom: { regex: "^_?[a-z][a-zA-Z0-9]*$", match: true } },
   { selector: "class", format: null, custom: { regex: "^[A-Z][a-zA-Z0-9]*$", match: true } },
 ];
 
-const TYPESCRIPT = {
-  "@typescript-eslint/no-misused-new": "error", // S4124
-  "@typescript-eslint/prefer-namespace-keyword": "error", // S4156
-  "@typescript-eslint/no-unused-private-class-members": "error", // S1068
-  "@typescript-eslint/no-unused-expressions": "error", // S905
-  "@typescript-eslint/max-params": ["error", { max: 7 }], // S107
-  "@typescript-eslint/naming-convention": ["error", ...NAMES],
-};
-
 // Interface comment completeness: (public | default | export) & (type | method | attribute) & !subtype(constructor) & !override,
-// doc comments only.
-const DOCS = {
-  "jsdoc/require-jsdoc": [
+// doc comments only. The Tests profile adds & !(method & nameRegex(test.*)).
+const docs = (exempt = "") => {
+  const member = ":not([accessibility='private']):not([key.type='PrivateIdentifier']):not([override=true])";
+  return [
     "error",
     {
       publicOnly: true,
-      require: { FunctionDeclaration: true, ClassDeclaration: true, ArrowFunctionExpression: true, FunctionExpression: true, MethodDefinition: false },
+      require: { FunctionDeclaration: !exempt, ClassDeclaration: true, ArrowFunctionExpression: false, FunctionExpression: false },
       contexts: [
         "TSInterfaceDeclaration",
         "TSTypeAliasDeclaration",
         "TSEnumDeclaration",
-        "ExportNamedDeclaration > VariableDeclaration",
-        "MethodDefinition:not([kind='constructor']):not([override=true]):not([accessibility='private']):not([key.type='PrivateIdentifier'])",
+        exempt
+          ? `ExportNamedDeclaration > VariableDeclaration:not(:has(VariableDeclarator[id.name=${exempt}] > :function))`
+          : "ExportNamedDeclaration > VariableDeclaration",
+        "ExportDefaultDeclaration > :function",
+        `MethodDefinition:not([kind='constructor'])${member}${exempt && `:not([key.name=${exempt}])`}`,
+        `PropertyDefinition${member}`,
+        ...(exempt ? [`FunctionDeclaration:not([id.name=${exempt}])`] : []),
       ],
       checkConstructors: false,
       enableFixer: false,
     },
-  ],
+  ];
 };
+
+// Teamscale's own checks, for product and test code alike.
+const TEAMSCALE = {
+  curly: ["error", "all"], // cqse-selection-and-iteration-compound-body (re-enabled after Prettier below)
+  // cqse-unnecessary-arrow-function-braces flags the parentheses around a single arrow-function parameter: Prettier's
+  // arrowParens "avoid" (.prettierrc.json) leaves them out, and format:check holds it.
+  "teamscale/ternary": "error", // cqse-dont-use-ternary-operator, allowing simple and single-line non-nested ones
+  "teamscale/nested-comment": "error", // cqse-nested-comment
+  "teamscale/module-const": "error", // JavaScript/TypeScript naming conventions: constants and functions at module level
+  "@typescript-eslint/naming-convention": ["error", ...NAMES], // JavaScript/TypeScript naming conventions
+  "jsdoc/require-jsdoc": docs(), // Interface comment completeness
+  "no-restricted-properties": ["error", { object: "console", property: "log", message: "A discouraged method call (Teamscale)." }], // cqse-javascript-unwanted-method-calls
+  "no-alert": "error", // cqse-javascript-unwanted-method-calls
+  eqeqeq: ["error", "always", { null: "ignore" }], // cqse-do-not-use-eq-eq, which lets == null through
+  "no-var": "error", // cqse-do-not-use-var-keyword
+  "no-empty": ["error", { allowEmptyCatch: false }], // cqse-empty-catch-block
+  "no-unsafe-finally": "error", // cqse-return-in-finally, cqse-throw-in-finally
+  "use-isnan": "error", // cqse-test-for-nan-correctly
+  "default-case-last": "error", // cqse-switch-statement-demands-default-label-well-placed
+  "no-constant-condition": "error", // cqse-clike-avoid-if-true, cqse-clike-no-if-zero-or-false, cqse-constant-condition
+  "no-unreachable": "error", // cqse-unreachable-code-after-exit-statement
+  "no-self-compare": "error", // cqse-avoid-object-reference-comparison-with-self
+  "no-self-assign": "error", // cqse-avoid-variable-assignment-to-itself
+  "for-direction": "error", // cqse-avoid-jumbled-for-loop-modifications
+  "no-warning-comments": ["error", { terms: ["todo", "fixme", "hack", "xxx"] }], // Task tags, Problem tags
+  "id-match": ["error", "^[\\w$]*$", { properties: true, classFields: true, onlyDeclarations: true }], // cqse-invalid-character-in-identifier
+  // Structure: the profile's yellow thresholds, in source lines (blank lines and comments not counted).
+  "max-lines": ["error", { max: 500, skipBlankLines: true, skipComments: true }], // Long File
+  "max-lines-per-function": ["error", { max: 50, skipBlankLines: true, skipComments: true }], // Long Method
+  "max-depth": ["error", 3], // Deep Nesting
+};
+
+// What the recommended configurations already turn on stays on in test code, as before.
+const RECOMMENDED = new Set([js.configs.recommended, ...tseslint.configs.recommended].flatMap(config => Object.keys(config.rules ?? {})));
 
 export default defineConfig([
   js.configs.recommended,
@@ -209,17 +218,21 @@ export default defineConfig([
   {
     plugins: { sonarjs, jsdoc, teamscale },
     linterOptions: { reportUnusedDisableDirectives: "error" },
-    rules: { ...SONAR, ...CORE, ...TYPESCRIPT, ...DOCS },
+    rules: { ...TEAMSCALE, ...SONAR },
   },
   {
-    files: ["**/*.ts"],
-    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
-    rules: { ...TYPED, "@typescript-eslint/naming-convention": ["error", FUNCTION_CONST, ...NAMES] },
-  },
-  {
-    // The Tests profile: structure limits twice those of product code.
+    // The Tests profile: the test-code Sonar rules instead of the others, structure limits twice those of product code, and no doc
+    // comment asked of a test function.
     files: TESTS,
     rules: {
+      ...Object.fromEntries(
+        Object.keys(SONAR)
+          .filter(rule => !RECOMMENDED.has(rule))
+          .map(rule => [rule, "off"]),
+      ),
+      ...SONAR_TESTS,
+      ...TEAMSCALE,
+      "jsdoc/require-jsdoc": docs("/^test/"),
       "max-lines": ["error", { max: 1000, skipBlankLines: true, skipComments: true }],
       "max-lines-per-function": ["error", { max: 100, skipBlankLines: true, skipComments: true }],
       "max-depth": ["error", 4],

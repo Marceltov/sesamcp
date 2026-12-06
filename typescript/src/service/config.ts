@@ -16,7 +16,7 @@ export type Env = Record<string, string | undefined>;
 
 const strings = z.record(z.string(), z.string());
 const list = z.array(z.string()).default([]);
-const optional = <T extends z.ZodType>(t: T) => t.nullish().transform((v) => v ?? undefined);
+const optional = <T extends z.ZodType>(t: T) => t.nullish().transform(v => v ?? undefined);
 
 const FormField = z
   .strictObject({
@@ -34,16 +34,18 @@ const FormField = z
     group: optional(z.string()),
     trim: optional(z.boolean()),
   })
-  .refine((f) => !f.link || /^https?:/i.test(f.link.url), "link must be an http(s) URL");
+  .refine(f => !f.link || /^https?:/i.test(f.link.url), "link must be an http(s) URL");
 export type FormField = z.infer<typeof FormField>;
 
 // Colours, lengths and font lists; no ";", braces or angle brackets that could end the rule, and no url().
 const SAFE_VALUE = /^[A-Za-z0-9#\s.,%()"'+\-/]+$/;
 const scheme = strings.default({}).superRefine((vars, ctx) => {
   for (const [name, value] of Object.entries(vars)) {
-    if (!THEME_VARIABLES.includes(name)) ctx.addIssue({ code: "custom", message: `unknown variable '${name}'; known: ${THEME_VARIABLES.join(", ")}` });
-    else if (!SAFE_VALUE.test(value) || /url\(/i.test(value))
+    if (!THEME_VARIABLES.includes(name)) {
+      ctx.addIssue({ code: "custom", message: `unknown variable '${name}'; known: ${THEME_VARIABLES.join(", ")}` });
+    } else if (!SAFE_VALUE.test(value) || /url\(/i.test(value)) {
       ctx.addIssue({ code: "custom", message: `value of '${name}' is not a plain CSS value: '${value}'` });
+    }
   }
 });
 
@@ -58,14 +60,20 @@ const Theme = z
     logo_name: z.boolean().default(false),
   })
   .transform((t, ctx) => {
-    if (!t.logo) return { ...t, data: undefined as string | undefined };
+    if (!t.logo) {
+      return { ...t, data: undefined as string | undefined };
+    }
     const kind = IMAGE_TYPES[extname(t.logo).toLowerCase()];
     const bad = (message: string) => {
       ctx.addIssue({ code: "custom", message });
       return z.NEVER;
     };
-    if (!kind) return bad(`logo ${t.logo} is not an image file (.svg, .png, …)`);
-    if (!t.logo_ratio || t.logo_ratio <= 0) return bad("a logo needs logo_ratio (its width divided by its height)");
+    if (!kind) {
+      return bad(`logo ${t.logo} is not an image file (.svg, .png, …)`);
+    }
+    if (!t.logo_ratio || t.logo_ratio <= 0) {
+      return bad("a logo needs logo_ratio (its width divided by its height)");
+    }
     try {
       return { ...t, data: `data:${kind};base64,${readFileSync(t.logo).toString("base64")}` as string | undefined };
     } catch (e) {
@@ -93,7 +101,7 @@ const Exchange = z.strictObject({
 /** A pasted credential is checked with one request: a 2xx accepts it, and the form's values become the grant. */
 const Verify = z.strictObject({
   // checking a key reads (GET /api/me); exchange's POST default would be wrong here
-  request: z.preprocess((r) => (isObject(r) && !has(r, "method") ? { ...r, method: "GET" } : r), HttpRequest),
+  request: z.preprocess(r => (isObject(r) && !has(r, "method") ? { ...r, method: "GET" } : r), HttpRequest),
   fields: list,
   error: optional(z.string()),
   reason: list,
@@ -131,12 +139,17 @@ const App = z.strictObject({
   scopes: list,
   take: z.record(z.string(), z.string()).superRefine((take, ctx) => {
     const add = (message: string) => ctx.addIssue({ code: "custom", message });
-    if (!has(take, "user")) add("take needs user: who signed in");
-    else if (Object.keys(take).length < 2) add("take needs the credential besides user, e.g. {token: access_token}");
+    if (!has(take, "user")) {
+      add("take needs user: who signed in");
+    } else if (Object.keys(take).length < 2) {
+      add("take needs the credential besides user, e.g. {token: access_token}");
+    }
     const bad = Object.keys(take)
-      .filter((n) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n))
+      .filter(n => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n))
       .sort();
-    if (bad.length) add(`take: ${bad.join(", ")} is no variable name`);
+    if (bad.length) {
+      add(`take: ${bad.join(", ")} is no variable name`);
+    }
   }),
   groups: optional(z.string()),
   allowed_groups: list,
@@ -149,16 +162,24 @@ export type App = z.infer<typeof App>;
 const Email = z
   .strictObject({
     // `${ALLOWED}` is a comma-separated text
-    allowed: z.preprocess((v) => (v === null || typeof v === "string" ? (v ?? "").split(",").filter((a) => a.trim()) : v), z.array(z.string())),
+    allowed: z.preprocess(v => (v === null || typeof v === "string" ? (v ?? "").split(",").filter(a => a.trim()) : v), z.array(z.string())),
     from: z.string(),
     smtp: z.string(),
     link: z.boolean().default(false),
   })
   .superRefine((e, ctx) => {
     const add = (message: string) => ctx.addIssue({ code: "custom", message });
-    if (!e.allowed.length) add("allowed is empty: nobody could sign in");
-    for (const a of e.allowed) if (!allowedEntry(a)) add(`allowed: '${a}' is no address and no @domain`);
-    if (!goodFrom(e.from)) add('from is an address, e.g. "Pets <login@example.com>"');
+    if (!e.allowed.length) {
+      add("allowed is empty: nobody could sign in");
+    }
+    for (const a of e.allowed) {
+      if (!allowedEntry(a)) {
+        add(`allowed: '${a}' is no address and no @domain`);
+      }
+    }
+    if (!goodFrom(e.from)) {
+      add('from is an address, e.g. "Pets <login@example.com>"');
+    }
     try {
       parseSmtp(e.smtp);
     } catch (why) {
@@ -172,7 +193,7 @@ export type FormKind = (typeof FORM_KINDS)[number];
 const Login = z
   .strictObject({
     // `users: ${USERS}` with an empty variable is YAML null; it's an empty list, not a missing key.
-    users: z.preprocess((v) => (v === null ? "" : v), z.string().optional()),
+    users: z.preprocess(v => (v === null ? "" : v), z.string().optional()),
     upstream: optional(z.record(z.string(), z.unknown())),
     exchange: optional(Exchange),
     verify: optional(Verify),
@@ -181,15 +202,20 @@ const Login = z
     email: optional(Email),
   })
   .superRefine((l, ctx) => {
-    const forms = FORM_KINDS.filter((k) => l[k] !== undefined);
+    const forms = FORM_KINDS.filter(k => l[k] !== undefined);
     const add = (message: string) => ctx.addIssue({ code: "custom", message });
-    if (forms.length > 1 && forms.join() !== "exchange,verify")
+    if (forms.length > 1 && forms.join() !== "exchange,verify") {
       add("login takes at most one of users, upstream, exchange or verify (plus oidc); only verify and exchange go together");
-    else if (forms.length === 2 && !(l.verify?.fields.length && l.exchange?.fields.length)) add("verify and exchange share the form: each needs its fields");
-    else if (!forms.length && !l.oidc && !l.app && !l.email) add("login needs one of users, upstream, exchange, verify, oidc, app or email");
-    if ([l.oidc, l.app, l.email].filter((x) => x !== undefined).length > 1) add("login takes one of oidc, app or email, not two");
+    } else if (forms.length === 2 && !(l.verify?.fields.length && l.exchange?.fields.length)) {
+      add("verify and exchange share the form: each needs its fields");
+    } else if (!forms.length && !l.oidc && !l.app && !l.email) {
+      add("login needs one of users, upstream, exchange, verify, oidc, app or email");
+    }
+    if ([l.oidc, l.app, l.email].filter(x => x !== undefined).length > 1) {
+      add("login takes one of oidc, app or email, not two");
+    }
   });
-export const formKind = (l: z.infer<typeof Login>): FormKind | undefined => FORM_KINDS.find((k) => l[k] !== undefined);
+export const formKind = (l: z.infer<typeof Login>): FormKind | undefined => FORM_KINDS.find(k => l[k] !== undefined);
 
 const SpecSource = z
   .strictObject({
@@ -203,9 +229,12 @@ const SpecSource = z
     wait: z.number().default(60),
   })
   .superRefine((s, ctx) => {
-    if (!(s.url || s.file || (s.version_url && s.template) || s.bundled))
+    if (!(s.url || s.file || (s.version_url && s.template) || s.bundled)) {
       ctx.addIssue({ code: "custom", message: "spec needs url, file, version_url with template, or bundled" });
-    if (!s.version_url !== !s.template) ctx.addIssue({ code: "custom", message: "spec.version_url and spec.template go together" });
+    }
+    if (!s.version_url !== !s.template) {
+      ctx.addIssue({ code: "custom", message: "spec.version_url and spec.template go together" });
+    }
   });
 export type SpecSource = z.infer<typeof SpecSource>;
 
@@ -219,15 +248,19 @@ function groups(pattern: string): number | undefined {
 /** A header with part of a spec value: the group `match` captures replaces each `{spec.…}`. */
 const SpecHeader = z.strictObject({ value: z.string(), match: z.string() }).superRefine((h, ctx) => {
   const n = groups(h.match);
-  if (n !== 1) ctx.addIssue({ code: "custom", message: n === undefined ? "match is not a regular expression" : "match needs exactly one group" });
+  if (n !== 1) {
+    ctx.addIssue({ code: "custom", message: n === undefined ? "match is not a regular expression" : "match needs exactly one group" });
+  }
 });
 
 /** How much of a masked text stays readable: its first and last characters. */
 const Mask = z.strictObject({ first: z.int().nonnegative().default(0), last: z.int().nonnegative().default(0) });
 /** Field names taken out of the app's JSON answers, at any depth: removed, or masked but for a few characters. */
 const Redact = z.strictObject({ remove: list, mask: z.record(z.string(), Mask).default({}) }).superRefine((r, ctx) => {
-  const both = r.remove.filter((k) => Object.hasOwn(r.mask, k)).sort();
-  if (both.length) ctx.addIssue({ code: "custom", message: `${both.join(", ")} is both to remove and to mask` });
+  const both = r.remove.filter(k => Object.hasOwn(r.mask, k)).sort();
+  if (both.length) {
+    ctx.addIssue({ code: "custom", message: `${both.join(", ")} is both to remove and to mask` });
+  }
 });
 export type Redact = z.infer<typeof Redact>;
 
@@ -252,8 +285,8 @@ const OpenApi = z
       .default(50 * 1024 * 1024),
     // `${HOSTS:-}` is a comma-separated text
     fetch_hosts: z.preprocess(
-      (v) => (v === null || v === undefined || typeof v === "string" ? (v ?? "").split(",") : v),
-      z.array(z.string()).transform((hosts) => hosts.map((h) => h.trim().toLowerCase()).filter(Boolean)),
+      v => (v === null || v === undefined || typeof v === "string" ? (v ?? "").split(",") : v),
+      z.array(z.string()).transform(hosts => hosts.map(h => h.trim().toLowerCase()).filter(Boolean)),
     ),
     fetch_private: z.boolean().default(false),
     read_only: list,
@@ -267,11 +300,13 @@ const OpenApi = z
     redact: Redact.default({ remove: [], mask: {} }),
   })
   .superRefine((o, ctx) => {
-    if (o.direct.length && !o.discovery)
+    if (o.direct.length && !o.discovery) {
       ctx.addIssue({ code: "custom", path: ["direct"], message: "openapi.direct needs openapi.discovery: without it every operation is a tool of its own" });
-    const clash = o.direct.filter((n) => ["search_tools", "call_read", "call_write", "call_destructive"].includes(n)).sort();
-    if (clash.length)
+    }
+    const clash = o.direct.filter(n => ["search_tools", "call_read", "call_write", "call_destructive"].includes(n)).sort();
+    if (clash.length) {
       ctx.addIssue({ code: "custom", path: ["direct"], message: `openapi.direct names ${clash.join(", ")}, which is the name of a discovery tool` });
+    }
   });
 export type OpenApi = z.infer<typeof OpenApi>;
 
@@ -296,10 +331,11 @@ const Service = z
     health: optional(z.string()),
   })
   .superRefine((s, ctx) => {
-    if ((s.upstream === undefined) === (s.openapi === undefined))
+    if ((s.upstream === undefined) === (s.openapi === undefined)) {
       ctx.addIssue({ code: "custom", message: "the config needs exactly one of upstream or openapi" });
-    else if (s.upstream !== undefined && (s.icons.length || s.permission_hint))
+    } else if (s.upstream !== undefined && (s.icons.length || s.permission_hint)) {
       ctx.addIssue({ code: "custom", message: "icons and permission_hint need openapi: a proxied server answers for itself" });
+    }
   });
 export type Service = z.infer<typeof Service>;
 
@@ -318,7 +354,9 @@ export function parseUsers(raw: string): Map<string, string> {
   const users = new Map<string, string>();
   for (const entry of raw.split(/\s+/).filter(Boolean)) {
     const at = entry.indexOf(":");
-    if (at < 1 || at === entry.length - 1) throw new ConfigError(`login.users: '${entry.slice(0, 12)}'… is not name:hash`);
+    if (at < 1 || at === entry.length - 1) {
+      throw new ConfigError(`login.users: '${entry.slice(0, 12)}'… is not name:hash`);
+    }
     users.set(entry.slice(0, at), entry.slice(at + 1));
   }
   return users;
@@ -338,13 +376,17 @@ function substitute(text: string, env: Env): string {
     at = ref.lastIndex;
     if (m[2] === "}") {
       const value = env[name];
-      if (value === undefined) throw new ConfigError(`the config file references \${${name}}, which is not set`);
+      if (value === undefined) {
+        throw new ConfigError(`the config file references \${${name}}, which is not set`);
+      }
       out += value;
       continue;
     }
     let end = at;
     for (let depth = 1; depth; end++) {
-      if (end >= text.length) throw new ConfigError(`the config file's \${${name}:-… has no closing brace`);
+      if (end >= text.length) {
+        throw new ConfigError(`the config file's \${${name}:-… has no closing brace`);
+      }
       depth += text[end] === "{" ? 1 : text[end] === "}" ? -1 : 0;
     }
     out += env[name] || substitute(text.slice(at, end - 1), env);
@@ -355,16 +397,20 @@ function substitute(text: string, env: Env): string {
 
 /** The variables each way through the form gives. */
 export function formWays(s: Service): Set<string>[] {
-  const every = s.fields.map((f) => f.name);
+  const every = s.fields.map(f => f.name);
   const ways: Set<string>[] = [];
   const { verify, exchange } = s.login;
   const of = (fields: string[]) => (fields.length ? fields : every);
-  if (verify) ways.push(new Set(of(verify.fields)));
-  if (exchange) ways.push(new Set([...of(exchange.fields), ...exchange.steps.flatMap((step) => Object.keys(step.take))]));
+  if (verify) {
+    ways.push(new Set(of(verify.fields)));
+  }
+  if (exchange) {
+    ways.push(new Set([...of(exchange.fields), ...exchange.steps.flatMap(step => Object.keys(step.take))]));
+  }
   return ways.length ? ways : [new Set(every)];
 }
 
-const inAll = (ways: Set<string>[]): Set<string> => ways.reduce((a, b) => new Set([...a].filter((n) => b.has(n))));
+const inAll = (ways: Set<string>[]): Set<string> => ways.reduce((a, b) => new Set([...a].filter(n => b.has(n))));
 
 // What a login through the form produces; never a password of `users`: the upstream doesn't need it.
 const formGrantNames = (s: Service): Set<string> => (formKind(s.login) === "users" ? new Set(["user"]) : inAll(formWays(s)));
@@ -373,11 +419,21 @@ const formGrantNames = (s: Service): Set<string> => (formKind(s.login) === "user
 export function grantNames(s: Service): Set<string> {
   const ways: Set<string>[] = [];
   const { oidc, app, email } = s.login;
-  if (formKind(s.login)) ways.push(formGrantNames(s));
-  if (s.static_tokens) ways.push(new Set([s.static_tokens])); // a raw token is all such a request brings
-  if (oidc) ways.push(new Set(["user", ...(oidc.link ? formGrantNames(s) : oidc.credential ? [oidc.credential.variable] : [])]));
-  if (app) ways.push(new Set(Object.keys(app.take)));
-  if (email) ways.push(email.link ? formGrantNames(s) : new Set(["email"]));
+  if (formKind(s.login)) {
+    ways.push(formGrantNames(s));
+  }
+  if (s.static_tokens) {
+    ways.push(new Set([s.static_tokens]));
+  } // a raw token is all such a request brings
+  if (oidc) {
+    ways.push(new Set(["user", ...(oidc.link ? formGrantNames(s) : oidc.credential ? [oidc.credential.variable] : [])]));
+  }
+  if (app) {
+    ways.push(new Set(Object.keys(app.take)));
+  }
+  if (email) {
+    ways.push(email.link ? formGrantNames(s) : new Set(["email"]));
+  }
   return inAll(ways);
 }
 
@@ -391,11 +447,12 @@ function known(where: string, value: unknown, names: Set<string>): void {
   } catch (e) {
     throw new ConfigError(`${where}: ${(e as Error).message}`);
   }
-  const unknown = [...used].filter((n) => !names.has(n)).sort();
-  if (unknown.length)
+  const unknown = [...used].filter(n => !names.has(n)).sort();
+  if (unknown.length) {
     throw new ConfigError(
-      `${where} uses ${unknown.map((n) => `{${n}}`).join(", ")}, which is not defined here (known: ${[...names].sort().join(", ") || "none"})`,
+      `${where} uses ${unknown.map(n => `{${n}}`).join(", ")}, which is not defined here (known: ${[...names].sort().join(", ") || "none"})`,
     );
+  }
 }
 
 function check(s: Service): void {
@@ -405,19 +462,30 @@ function check(s: Service): void {
     throw new ConfigError(message);
   };
   const { oidc, app, email, verify, exchange } = login;
-  if (app && !app.allowed_groups.length && !app.allowed_users.length)
+  if (app && !app.allowed_groups.length && !app.allowed_users.length) {
     fail("login.app needs allowed_groups or allowed_users: otherwise everyone with an account at the app would get in");
-  if (app?.allowed_groups.length && !app.groups) fail("login.app.allowed_groups needs groups: where the answer names the person's groups");
+  }
+  if (app?.allowed_groups.length && !app.groups) {
+    fail("login.app.allowed_groups needs groups: where the answer names the person's groups");
+  }
   if (oidc) {
-    if (!oidc.allowed_groups.length && !oidc.allowed_users.length)
+    if (!oidc.allowed_groups.length && !oidc.allowed_users.length) {
       fail("login.oidc needs allowed_groups or allowed_users: otherwise everyone with an account at the provider would get in");
-    if (oidc.link && !form) fail("login.oidc.link needs a form check (verify, exchange or users): the form is how a key is linked once");
-    if (oidc.link && oidc.credential) fail("login.oidc: link and credential exclude each other (the credential comes from the provider, or is linked once)");
+    }
+    if (oidc.link && !form) {
+      fail("login.oidc.link needs a form check (verify, exchange or users): the form is how a key is linked once");
+    }
+    if (oidc.link && oidc.credential) {
+      fail("login.oidc: link and credential exclude each other (the credential comes from the provider, or is linked once)");
+    }
   }
   if (email) {
-    if (email.link && !form) fail("login.email.link needs a form check (verify, exchange or users): the form is how a key is linked once");
-    if (!email.link && s.fields.some((f) => f.name === "email"))
+    if (email.link && !form) {
+      fail("login.email.link needs a form check (verify, exchange or users): the form is how a key is linked once");
+    }
+    if (!email.link && s.fields.some(f => f.name === "email")) {
       fail("with login.email no field may be called email: what somebody typed there would reach the app as the address they proved");
+    }
   }
   if (!form) {
     const [way, who, asks] = oidc
@@ -425,41 +493,63 @@ function check(s: Service): void {
       : app
         ? ["app", "someone the app signed in", "the app asks"]
         : ["email", "someone with a code", "the code says"];
-    if (s.fields.length) fail(`fields can't be used with login.${way} alone: ${asks} who you are`);
-    if (s.static_tokens) fail(`static_tokens can't be used with login.${way} alone: only ${who} may get through`);
-  } else if (!s.fields.length) fail("fields is empty: the login form needs at least one field");
-  if (s.openapi && form === "upstream") fail("login.upstream checks a login with the upstream MCP server; with openapi use login.verify");
-  if (form === "users") {
-    if (s.static_tokens) fail("static_tokens can't be used with login.users: the upstream has no login of its own, so a raw token would let anyone in");
-    const users = parseUsers(login.users ?? "");
-    if (!users.size) fail("login.users holds no users");
-    for (const [name, hash] of users)
-      if (!hash.startsWith("$argon2id$")) fail(`login.users: the hash for '${name}' is not argon2id (make one with \`sesamcp hash\`)`);
+    if (s.fields.length) {
+      fail(`fields can't be used with login.${way} alone: ${asks} who you are`);
+    }
+    if (s.static_tokens) {
+      fail(`static_tokens can't be used with login.${way} alone: only ${who} may get through`);
+    }
+  } else if (!s.fields.length) {
+    fail("fields is empty: the login form needs at least one field");
   }
-  const every = new Set(s.fields.map((f) => f.name));
+  if (s.openapi && form === "upstream") {
+    fail("login.upstream checks a login with the upstream MCP server; with openapi use login.verify");
+  }
+  if (form === "users") {
+    if (s.static_tokens) {
+      fail("static_tokens can't be used with login.users: the upstream has no login of its own, so a raw token would let anyone in");
+    }
+    const users = parseUsers(login.users ?? "");
+    if (!users.size) {
+      fail("login.users holds no users");
+    }
+    for (const [name, hash] of users) {
+      if (!hash.startsWith("$argon2id$")) {
+        fail(`login.users: the hash for '${name}' is not argon2id (make one with \`sesamcp hash\`)`);
+      }
+    }
+  }
+  const every = new Set(s.fields.map(f => f.name));
   for (const [way, names] of [
     ["verify", verify?.fields ?? []],
     ["exchange", exchange?.fields ?? []],
   ] as const) {
-    const unknown = names.filter((n) => !every.has(n)).sort();
-    if (unknown.length) fail(`login.${way}.fields names ${unknown.join(", ")}, which is no field of the form`);
+    const unknown = names.filter(n => !every.has(n)).sort();
+    if (unknown.length) {
+      fail(`login.${way}.fields names ${unknown.join(", ")}, which is no field of the form`);
+    }
   }
   if (verify && exchange) {
-    const shared = verify.fields.filter((n) => exchange.fields.includes(n)).sort();
-    if (shared.length) fail(`login.verify and login.exchange both use ${shared.join(", ")}: which one the person meant must show in the fields they filled`);
+    const shared = verify.fields.filter(n => exchange.fields.includes(n)).sort();
+    if (shared.length) {
+      fail(`login.verify and login.exchange both use ${shared.join(", ")}: which one the person meant must show in the fields they filled`);
+    }
   }
   if (s.openapi) {
-    const ours = new Set([...Object.keys(s.upstream_headers).map((h) => h.toLowerCase()), "authorization"]);
+    const ours = new Set([...Object.keys(s.upstream_headers).map(h => h.toLowerCase()), "authorization"]);
     const clash = Object.keys(s.openapi.headers)
-      .map((h) => h.toLowerCase())
-      .filter((h) => ours.has(h));
-    if (clash.length) fail(`openapi.headers sets ${clash.sort().join(", ")}, which carries the person's credential`);
+      .map(h => h.toLowerCase())
+      .filter(h => ours.has(h));
+    if (clash.length) {
+      fail(`openapi.headers sets ${clash.sort().join(", ")}, which carries the person's credential`);
+    }
   }
   const names = grantNames(s);
   for (const [name, definition] of Object.entries(s.vars)) {
     const fns = Object.keys(definition);
-    if (fns.length !== 1 || !has(VAR_FUNCTIONS, fns[0]!))
+    if (fns.length !== 1 || !has(VAR_FUNCTIONS, fns[0]!)) {
       fail(`vars.${name}: one of ${Object.keys(VAR_FUNCTIONS).join(", ")} expected, e.g. {base64: "{user}:{token}"}`);
+    }
     known(`vars.${name}`, definition, names);
     names.add(name);
   }
@@ -467,50 +557,64 @@ function check(s: Service): void {
   const ways = formWays(s);
   if (s.revoke) {
     // what only an exchange gave may be used too: a login without it is not revoked (login.ts)
-    known("revoke", s.revoke, new Set([...names, ...ways.flatMap((w) => [...w])]));
+    known("revoke", s.revoke, new Set([...names, ...ways.flatMap(w => [...w])]));
     if (verify) {
-      const minted = exchange ? exchange.steps.flatMap((step) => Object.keys(step.take)).filter((n) => !ways[0]!.has(n)) : [];
+      const minted = exchange ? exchange.steps.flatMap(step => Object.keys(step.take)).filter(n => !ways[0]!.has(n)) : [];
       const used = placeholders(s.revoke);
-      if (!minted.some((n) => used.has(n)))
+      if (!minted.some(n => used.has(n))) {
         fail("revoke would also revoke a key the person pasted: use a variable only login.exchange takes, e.g. the new key's id");
+      }
     }
   }
   if (oidc?.credential) {
     known("login.oidc.credential.request", oidc.credential.request, new Set(["access_token", "user"]));
-    if (oidc.credential.renew && placeholders(oidc.credential.request).has("access_token"))
+    if (oidc.credential.renew && placeholders(oidc.credential.request).has("access_token")) {
       fail(
         "login.oidc.credential.renew: the request uses {access_token}, and the provider's access token is never kept, so the credential can only be made at the sign-in; renew needs a request with only {user}, the environment and literals",
       );
+    }
   }
   if (exchange) {
     const have = new Set([...(exchange.fields.length ? exchange.fields : every), ...LOGIN_INPUTS]);
     exchange.steps.forEach((step, n) => {
       known(`login.exchange.steps.${n}.request`, step.request, have);
-      for (const name of Object.keys(step.take)) have.add(name);
+      for (const name of Object.keys(step.take)) {
+        have.add(name);
+      }
     });
   }
-  if (verify) known("login.verify.request", verify.request, verify.fields.length ? new Set(verify.fields) : every);
+  if (verify) {
+    known("login.verify.request", verify.request, verify.fields.length ? new Set(verify.fields) : every);
+  }
 }
 
 // Files the config names are relative to it, wherever the process was started.
 function resolvePaths(data: unknown, base: string): void {
   const at = (...keys: string[]): unknown => keys.reduce<unknown>((node, k) => (isObject(node) ? node[k] : undefined), data);
   const fix = (node: unknown, key: string) => {
-    if (isObject(node) && typeof node[key] === "string") node[key] = resolve(base, node[key]);
+    if (isObject(node) && typeof node[key] === "string") {
+      node[key] = resolve(base, node[key]);
+    }
   };
   fix(at("theme"), "logo");
   fix(at("openapi", "spec"), "file");
   fix(at("openapi", "spec"), "bundled");
   const openapi = at("openapi");
-  if (isObject(openapi) && Array.isArray(openapi.overlays)) openapi.overlays = openapi.overlays.map((p) => resolve(base, String(p)));
+  if (isObject(openapi) && Array.isArray(openapi.overlays)) {
+    openapi.overlays = openapi.overlays.map(p => resolve(base, String(p)));
+  }
 }
 
 function problems(issues: z.core.$ZodIssue[], at: PropertyKey[] = []): string[] {
-  return issues.flatMap((i) => {
+  return issues.flatMap(i => {
     const path = [...at, ...i.path];
-    if (i.code === "unrecognized_keys") return i.keys.map((k) => `${[...path, k].join(".")}: not a key of the config`);
+    if (i.code === "unrecognized_keys") {
+      return i.keys.map(k => `${[...path, k].join(".")}: not a key of the config`);
+    }
     // a text or an object: the object's problems say more
-    if (i.code === "invalid_union") return problems(i.errors.at(-1) ?? [], path);
+    if (i.code === "invalid_union") {
+      return problems(i.errors.at(-1) ?? [], path);
+    }
     return [`${path.join(".") || "file"}: ${i.message}`];
   });
 }
@@ -534,14 +638,18 @@ export function loadServiceConfig(path: string, env: Env): Service {
   }
   resolvePaths(data, dirname(resolve(path)));
   const parsed = Service.safeParse(data ?? {});
-  if (!parsed.success) throw new ConfigError(`${path}: ${problems(parsed.error.issues).join("; ")}`);
+  if (!parsed.success) {
+    throw new ConfigError(`${path}: ${problems(parsed.error.issues).join("; ")}`);
+  }
   check(parsed.data);
   return parsed.data;
 }
 
 function required(env: Env, name: string, why: string): string {
   const value = env[name]?.trim();
-  if (!value) throw new ConfigError(`${name} is not set: ${why}`);
+  if (!value) {
+    throw new ConfigError(`${name} is not set: ${why}`);
+  }
   return value;
 }
 
@@ -553,13 +661,18 @@ export function loadConfig(env: Env): Config {
   const u = URL.canParse(baseUrl) ? new URL(baseUrl) : null;
   const safe = u && (u.protocol === "https:" || (u.protocol === "http:" && LOOPBACK.includes(u.hostname)));
   // Better Auth, the pages and the metadata are served at the root of the address.
-  if (!safe || u.search || u.hash || u.pathname !== "/" || u.username)
+  if (!safe || u.search || u.hash || u.pathname !== "/" || u.username) {
     throw new ConfigError(`MCP_BASE_URL='${baseUrl}' is not a valid OAuth issuer (https, no path, query or fragment; plain http only for localhost)`);
+  }
   const secret = required(env, "MCP_OAUTH_SECRET", "it seals the stored logins; generate one with `openssl rand -hex 32`");
   const raw = env.MCP_PORT?.trim() || "8081";
-  if (!/^\d{1,5}$/.test(raw)) throw new ConfigError(`MCP_PORT must be an integer, got '${raw}'`);
+  if (!/^\d{1,5}$/.test(raw)) {
+    throw new ConfigError(`MCP_PORT must be an integer, got '${raw}'`);
+  }
   const hops = env.MCP_PROXY_HOPS?.trim() || "1"; // how many proxies stand before the service: whose entry in X-Forwarded-For is the client
-  if (!/^[1-9]$/.test(hops)) throw new ConfigError(`MCP_PROXY_HOPS must be a number from 1 to 9, got '${hops}'`);
+  if (!/^[1-9]$/.test(hops)) {
+    throw new ConfigError(`MCP_PROXY_HOPS must be a number from 1 to 9, got '${hops}'`);
+  }
   return {
     service: loadServiceConfig(env.SESAMCP_CONFIG?.trim() || "/config/sesamcp.yaml", env),
     baseUrl: u.origin,
@@ -572,5 +685,5 @@ export function loadConfig(env: Env): Config {
 export const allowedHosts = (env: Env): string[] =>
   (env.MCP_ALLOWED_HOSTS ?? "")
     .split(",")
-    .map((h) => h.trim().toLowerCase())
+    .map(h => h.trim().toLowerCase())
     .filter(Boolean);
