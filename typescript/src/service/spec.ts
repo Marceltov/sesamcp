@@ -52,10 +52,10 @@ async function get(url: string, wait: number, refusalOk = false): Promise<Respon
     let problem: string;
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      if (r.status < 500 && !r.ok && !refusalOk) {
+        throw new SpecError(`${hostOf(url)} answered HTTP ${r.status}.`);
+      }
       if (r.status < 500) {
-        if (!r.ok && !refusalOk) {
-          throw new SpecError(`${hostOf(url)} answered HTTP ${r.status}.`);
-        }
         return r;
       }
       problem = `HTTP ${r.status}`;
@@ -121,6 +121,17 @@ function merge(target: Node, update: Node): void {
   }
 }
 
+/** Takes out of `root` what `location` points at: a list's item, or an object's member. */
+function removeAt(root: unknown, location: ReturnType<typeof find>[number]["location"]): void {
+  const parent = location.slice(0, -1).reduce<unknown>((n, k) => (n as Record<string | number, unknown> | undefined)?.[k], root);
+  const last = location.at(-1);
+  if (Array.isArray(parent)) {
+    parent.splice(Number(last), 1);
+  } else if (isObject(parent) && last !== undefined) {
+    delete parent[last];
+  }
+}
+
 /**
  * The spec with the overlay's actions applied in order. A target that matches nothing is logged and skipped: the spec of another release of
  * the app may have been fixed, or renamed the operation.
@@ -143,20 +154,16 @@ export function applyOverlay(input: Spec, overlay: unknown, log: Log): Spec {
     } catch (e) {
       throw new Error(`${where}: '${target}' is not a JSONPath: ${(e as Error).message}`, { cause: e });
     }
-    if (a.remove !== true && (typeof update !== "object" || update === null)) {throw new Error(`${where} (${target}): needs remove: true, or an object or list to update with`);} // prettier-ignore
+    if (a.remove !== true && (typeof update !== "object" || update === null)) {
+      throw new Error(`${where} (${target}): needs remove: true, or an object or list to update with`);
+    }
     if (!found.length) {
       log(`overlay ${where}: ${target} matches nothing in this spec`);
     }
     if (a.remove === true) {
       // from the end, so removing one list item doesn't shift the next
       for (const { location } of found.reverse()) {
-        const parent = location.slice(0, -1).reduce<unknown>((n, k) => (n as Record<string | number, unknown> | undefined)?.[k], spec);
-        const last = location.at(-1);
-        if (Array.isArray(parent)) {
-          parent.splice(Number(last), 1);
-        } else if (isObject(parent) && last !== undefined) {
-          delete parent[last];
-        }
+        removeAt(spec, location);
       }
       return;
     }
@@ -243,7 +250,7 @@ export function checkNames(spec: Spec, o: OpenApi, log: Log): void {
       named.add((slug(id.split("__")[0] || (typeof op.summary === "string" && op.summary) || endpoint) || slug(endpoint)).slice(0, 56));
     }
   }
-  const unknown = Object.keys(o.guides).filter((g) => !known.has(g) && !named.has(g) && !named.has(g.replace(/_\d+$/, ""))).sort(); // prettier-ignore
+  const unknown = Object.keys(o.guides).filter(g => !known.has(g) && !named.has(g) && !named.has(g.replace(/_\d+$/, ""))).sort(); // prettier-ignore
   if (!unknown.length) {
     return;
   }
@@ -264,7 +271,7 @@ export const toolsetOf = (path: string, prefix: string) =>
  */
 export function resolveToolsets(configured: string[] | undefined, env: string | undefined): Set<string> | null {
   const own = (configured ?? []).map(t => t.toLowerCase());
-  const names = (env ?? "").toLowerCase().split(",").map((n) => n.trim()).filter(Boolean); // prettier-ignore
+  const names = (env ?? "").toLowerCase().split(",").map(n => n.trim()).filter(Boolean); // prettier-ignore
   if (names.includes("all")) {
     return null;
   }
@@ -272,6 +279,18 @@ export function resolveToolsets(configured: string[] | undefined, env: string | 
     return own.length ? new Set(own) : null;
   }
   return new Set(names.flatMap(n => (n === "default" ? own : [n])));
+}
+
+/** A variant's properties among the union's: an enum both have is one with the values of both; else the first variant's counts. */
+function addVariantProperties(properties: Record<string, Node>, own: Record<string, Node>): void {
+  for (const [name, prop] of Object.entries(own)) {
+    const known = properties[name];
+    if (known && Array.isArray(known.enum) && Array.isArray(prop.enum)) {
+      properties[name] = { ...known, enum: [...new Set([...known.enum, ...prop.enum])] };
+    } else {
+      properties[name] ??= prop;
+    }
+  }
 }
 
 /**
@@ -303,19 +322,20 @@ export function flattenUnion(schema: Node): Node {
     if (variants.some(v => has(v, "$ref") || !has(v, "properties"))) {
       return schema;
     }
-    req(variants[0]!).filter((r) => variants.every((v) => req(v).includes(r))).forEach((r) => required.add(r)); // prettier-ignore
+    req(variants[0]!).filter(r => variants.every(v => req(v).includes(r))).forEach(r => required.add(r)); // prettier-ignore
     for (const variant of variants) {
       const own = variant.properties as Record<string, Node>;
-      for (const [name, prop] of Object.entries(own)) {
-        const known = properties[name];
-        if (known && Array.isArray(known.enum) && Array.isArray(prop.enum)) {
-          properties[name] = { ...known, enum: [...new Set([...known.enum, ...prop.enum])] };
-        } else {
-          properties[name] ??= prop;
-        }
-      }
+      addVariantProperties(properties, own);
       const tag = Object.keys(own).find(n => Array.isArray(own[n]!.enum) && own[n]!.enum.length === 1);
-      if (tag) {needs.push([tag, (own[tag]!.enum as unknown[])[0], req(variant).filter((r) => r !== tag).sort()]);} // prettier-ignore
+      if (tag) {
+        needs.push([
+          tag,
+          (own[tag]!.enum as unknown[])[0],
+          req(variant)
+            .filter(r => r !== tag)
+            .sort(),
+        ]);
+      }
     }
   }
   for (const [tag, value, rest] of needs) {

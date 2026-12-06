@@ -168,7 +168,7 @@ function any(schema: unknown, schemas: Record<string, Node>, test: (s: Node) => 
 }
 const typeIs = (s: Node, t: string) => s.type === t || (Array.isArray(s.type) && s.type.includes(t));
 const takesNull = (schema: unknown, schemas: Record<string, Node>) =>
-  any(schema, schemas, (s) => s.nullable === true || typeIs(s, "null") || s.const === null || (s.type === undefined && Array.isArray(s.enum) && s.enum.includes(null)) || isFree(s), true); // prettier-ignore
+  any(schema, schemas, s => s.nullable === true || typeIs(s, "null") || s.const === null || (s.type === undefined && Array.isArray(s.enum) && s.enum.includes(null)) || isFree(s), true); // prettier-ignore
 /** A schema that says nothing about the value. */
 /** The header a request body names its media type in. */
 const CONTENT_TYPE = "content-type";
@@ -240,7 +240,6 @@ export function takesMore(op: Operation): boolean {
   return op.body.schema.type === "object" || has(op.body.schema, "properties");
 }
 
-/** The request for these arguments; `extra` are the ones the spec doesn't declare, for the JSON body. */
 /** Each argument in its place: the path, the query, a header, a cookie, or the body (a field of it, or all of it). */
 function argumentsPlaced(op: Operation, args: Args) {
   const path: Record<string, string> = {};
@@ -283,6 +282,7 @@ function argumentsPlaced(op: Operation, args: Args) {
   return { path, search, headers, jar, fields, whole };
 }
 
+/** The request for these arguments; `extra` are the ones the spec doesn't declare, for the JSON body. */
 export function build(op: Operation, base: string, args: Args, extra: Args = {}): Outgoing {
   const missing = Object.values(op.path_args).filter(a => args[a] === undefined || args[a] === null);
   if (missing.length) {
