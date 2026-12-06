@@ -17,6 +17,10 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/marceltov/sesamcp/go/internal/jsonv"
 	"github.com/marceltov/sesamcp/go/internal/signin"
 )
 
@@ -56,12 +60,11 @@ func writeJSON(w http.ResponseWriter, status int, body string) {
 	_, _ = io.WriteString(w, body)
 }
 
+// isInitialize says whether the body is one initialize request, as the MCP SDK reads JSON-RPC (not a batch, not invalid).
 func isInitialize(body []byte) bool {
-	var m map[string]any
-	if json.Unmarshal(body, &m) != nil {
-		return false
-	}
-	return m["method"] == "initialize"
+	message, err := jsonrpc.DecodeMessage(body)
+	request, ok := message.(*jsonrpc.Request)
+	return err == nil && ok && request.Method == "initialize"
 }
 
 // Serve forwards one request with the grant's headers.
@@ -265,25 +268,31 @@ func splitLines(b []byte) [][]byte {
 	return out
 }
 
-// withInstructions is the JSON-RPC message with instructions added; ok false when it isn't an initialize result. Keys keep
-// their order, and nothing else of the message changes.
+// withInstructions is the JSON-RPC message with instructions added; ok false when it isn't an initialize result, as the MCP SDK
+// reads one. The change itself is made in the message as it came, so its keys keep their order and nothing else of it changes:
+// a transparent proxy must not drop what it doesn't know (ADR 0011).
 func withInstructions(raw []byte, instructions string) ([]byte, bool) {
-	message, ok := decodeOrdered(raw)
-	if !ok {
+	message, err := jsonrpc.DecodeMessage(raw)
+	response, ok := message.(*jsonrpc.Response)
+	if err != nil || !ok || response.Error != nil {
 		return nil, false
 	}
-	m, ok := message.(*object)
-	if !ok {
+	var result mcp.InitializeResult
+	if json.Unmarshal(response.Result, &result) != nil || result.ProtocolVersion == "" {
 		return nil, false
 	}
-	result, ok := m.get("result").(*object)
-	if !ok || !result.has("protocolVersion") {
+	whole, err := jsonv.Decode(raw)
+	if err != nil {
+		return nil, false
+	}
+	m, ok := whole.(*jsonv.Object)
+	if !ok || m.Obj("result") == nil {
 		return nil, false
 	}
 	merged := instructions
-	if own, ok := result.get("instructions").(string); ok && strings.TrimSpace(own) != "" {
-		merged = own + "\n\n" + instructions
+	if strings.TrimSpace(result.Instructions) != "" {
+		merged = result.Instructions + "\n\n" + instructions
 	}
-	result.set("instructions", merged)
-	return pyDumps(m), true
+	m.Obj("result").Set("instructions", merged)
+	return jsonv.Dumps(m, jsonv.Style{Spaced: true}), true
 }

@@ -42,7 +42,7 @@ type Options struct {
 	Uploads    *uploads.Uploads // nil: no upload URLs
 	HeadersFor func(signin.Grant) ([][2]string, error)
 	Reissue    func(ctx context.Context, token string, refused signin.Grant) signin.Grant // nil: none
-	Client     *http.Client                                                             // to the app
+	Client     *http.Client                                                               // to the app
 	Specs      *openapi.Fetcher
 	Downloads  *openapi.Downloader // nil: no url for a file
 }
