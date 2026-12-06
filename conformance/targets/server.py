@@ -77,7 +77,7 @@ async def list_api_tokens(who: Who):
 
 
 @add_tool(mcp, output={})
-async def revoke_api_token(who: Who, id: str):
+async def revoke_api_token(who: Who, id: str):  # noqa: A002 - "id" is the MCP tool's public input name, shared with the TypeScript target
     """Revokes an API token."""
     return {"guidance": []} if await access.revoke_api_token(who.person, id) else refuse("no such token")
 
@@ -89,7 +89,7 @@ async def list_connections(who: Who):
 
 
 @add_tool(mcp, output={})
-async def revoke_connection(who: Who, id: str):
+async def revoke_connection(who: Who, id: str):  # noqa: A002 - "id" is the MCP tool's public input name, shared with the TypeScript target
     """Revokes a connection."""
     return {"guidance": []} if await access.revoke_connection(who.person, id) else refuse("no such connection")
 
