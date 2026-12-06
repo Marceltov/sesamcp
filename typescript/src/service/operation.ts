@@ -45,15 +45,15 @@ function parameters(spec: Spec, op: Node, item: Node): Param[] {
       schema.example = p.example;
     }
     const where = ["path", "query", "header", "cookie"].includes(p.in as string) ? (p.in as Location) : "query";
-    seen.set(key, {
-      in: where,
-      name: p.name,
-      schema,
-      ...(typeof p.style === "string" ? { style: p.style } : {}),
-      ...(typeof p.explode === "boolean" ? { explode: p.explode } : {}),
-      required: p.required === true,
-      description: typeof p.description === "string" ? p.description : "",
-    });
+    const description = typeof p.description === "string" ? p.description : "";
+    const place: Place = { in: where, name: p.name, schema };
+    if (typeof p.style === "string") {
+      place.style = p.style;
+    }
+    if (typeof p.explode === "boolean") {
+      place.explode = p.explode;
+    }
+    seen.set(key, { ...place, required: p.required === true, description });
   }
   return [...seen.values()];
 }

@@ -116,15 +116,17 @@ export async function signedInCookie(auth: Auth, email: string): Promise<string>
   return `${c.name}=${c.value}`;
 }
 
-const setCookie = (c: Cookie) =>
-  [
-    `${c.name}=${c.value}`,
-    `Path=${c.attributes.path ?? "/"}`,
-    "HttpOnly",
-    `SameSite=${c.attributes.sameSite ? c.attributes.sameSite.charAt(0).toUpperCase() + c.attributes.sameSite.slice(1) : "Lax"}`,
-    ...(c.attributes.secure ? ["Secure"] : []),
-    ...(c.attributes.maxAge ? [`Max-Age=${c.attributes.maxAge}`] : []),
-  ].join("; ");
+function setCookie(c: Cookie): string {
+  const same = c.attributes.sameSite || "lax";
+  const parts = [`${c.name}=${c.value}`, `Path=${c.attributes.path ?? "/"}`, "HttpOnly", `SameSite=${same.charAt(0).toUpperCase() + same.slice(1)}`];
+  if (c.attributes.secure) {
+    parts.push("Secure");
+  }
+  if (c.attributes.maxAge) {
+    parts.push(`Max-Age=${c.attributes.maxAge}`);
+  }
+  return parts.join("; ");
+}
 
 /**
  * GET <route>?email=…&next=/path: the end-to-end tests' way in. Signs the address in (it must be on the allowlist) and sends the browser

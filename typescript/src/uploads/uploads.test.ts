@@ -32,6 +32,8 @@ async function create(size?: number): Promise<NewUpload> {
 const put = (u: NewUpload, body: string | ReadableStream = "hello") =>
   uploads.receive(new Request(u.upload_url, { method: "PUT", body, duplex: "half" } as RequestInit), u.upload_url.split("/").at(-1)!);
 const take = async (u: NewUpload) => uploads.take("ada", [u.upload_id]);
+/** Waits until the event loop has run what was waiting. */
+const tick = () => new Promise(go => setImmediate(go));
 
 describe("Uploads over time", () => {
   it("expires, with its file", async () => {
@@ -105,11 +107,9 @@ describe("Uploads, one file at a time", () => {
       let next = 409;
       const until = performance.now() + 3000; // a busy disk may take its time
       for (let n = 0; next === 409 && performance.now() < until; n++) {
-        await new Promise(go => setImmediate(go));
+        await tick();
         next = (await put(u)).status;
-        if (n > 0 && next === 201) {
-          met++;
-        }
+        met += Number(n > 0 && next === 201);
       }
       expect([(await refused).status, next]).toEqual([400, 201]);
       const t = await take(u);

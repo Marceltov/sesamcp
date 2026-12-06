@@ -191,6 +191,7 @@ type Generation = {
 
 /** The generated tools, served to each caller with their grant. */
 class ServedTools {
+  /** What an error tells about the app: its name, where its API lives, the permission hint, the size limit. */
   readonly app: App;
   private readonly o: OpenApi;
   private readonly base: string;

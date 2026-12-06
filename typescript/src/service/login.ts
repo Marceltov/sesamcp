@@ -53,15 +53,16 @@ async function ask(url: string, init: RequestInit): Promise<Answer> {
   return { status: r.status, ok: r.ok, json };
 }
 
-const send = (request: HttpRequest, vars: Vars): Promise<Answer> =>
-  ask(render(request.url, vars), {
-    method: request.method,
-    headers: {
-      ...(request.json ? { "content-type": "application/json" } : {}),
-      ...Object.fromEntries(Object.entries(request.headers).map(([k, v]) => [k, render(v, vars)])),
-    },
-    ...(request.json ? { body: JSON.stringify(renderJson(request.json, vars)) } : {}),
-  });
+function send(request: HttpRequest, vars: Vars): Promise<Answer> {
+  const headers: Record<string, string> = {};
+  const init: RequestInit & { headers: Record<string, string> } = { method: request.method, headers };
+  if (request.json) {
+    headers["content-type"] = "application/json";
+    init.body = JSON.stringify(renderJson(request.json, vars));
+  }
+  Object.assign(headers, Object.fromEntries(Object.entries(request.headers).map(([k, v]) => [k, render(v, vars)])));
+  return ask(render(request.url, vars), init);
+}
 
 /** What a grant keeps: only the names the upstream headers, vars and revoke use (plus the user name). */
 function kept(s: Service): Set<string> {
@@ -336,6 +337,7 @@ class ConfiguredLogin implements Hooks {
     return this.byExchange(only(values, exchange.fields), clientName);
   }
 
+  /** The provider's claims; a null grant means: allowed, and the key comes from the link. */
   async identity(claims: Record<string, unknown>): Promise<Grant | null> {
     const { oidc, app } = this.s.login;
     if (app) {
@@ -368,6 +370,7 @@ class ConfiguredLogin implements Hooks {
     return { user, ...(await this.mint(inputs)), ...account(this.secret, [user]), ...(credential.renew ? { [RENEWABLE]: "1" } : {}) };
   }
 
+  /** login.oidc.credential.renew: the grant with its credential made again; null when it can't be. */
   async remint(grant: Grant): Promise<Grant | null> {
     const credential = this.s.login.oidc?.credential;
     const user = grant.user;
@@ -378,6 +381,7 @@ class ConfiguredLogin implements Hooks {
     return { ...kept, ...(await this.mint({ user })) };
   }
 
+  /** Revokes the grant's credential with the config's `revoke` request, when the grant holds what that request needs. */
   async revoke(grant: Grant): Promise<void> {
     const s = this.s;
     // a pasted key has no id to revoke: it stays the person's
@@ -386,11 +390,13 @@ class ConfiguredLogin implements Hooks {
     }
   }
 
+  /** The grant of a raw token in the Authorization header; null when the config takes none. */
   raw(token: string): Grant | null {
     // the app decides whether it's valid
     return this.s.static_tokens && token ? { [this.s.static_tokens]: token } : null;
   }
 
+  /** login.app: the grant with the credential from the app's refresh answer. */
   renew(grant: Grant, answer: Record<string, unknown>): Grant {
     const kept = Object.fromEntries(Object.entries(grant).filter(([k]) => k !== REFRESH && k !== EXPIRES));
     return { ...kept, ...this.took(answer, this.credential(), "credential"), ...this.lifetime(answer, grant[REFRESH]) };

@@ -82,11 +82,12 @@ export async function createApiToken(
   if (days !== null && (!Number.isInteger(days) || days < 1 || days > API_TOKEN_DAYS.max)) {
     return { error: `a token lives 1 to ${API_TOKEN_DAYS.max} days, or has no expiry when chosen explicitly` };
   }
+  const expiresIn = days === null ? null : days * 86400;
   const made = (await auth.api.createApiKey({
     body: {
       userId: person,
       name,
-      expiresIn: days === null ? null : days * 86400,
+      expiresIn,
       permissions: { [API_TOKEN_RESOURCE]: input.scope === "read" ? ["read"] : ["read", "write"] },
     },
   })) as Row & { key: string };

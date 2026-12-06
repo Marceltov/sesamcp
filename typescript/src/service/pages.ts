@@ -165,8 +165,9 @@ export function loginPage(look: Look, p: LoginPage): Response {
 /** Where the code from the mail is typed in. It looks the same for an address that got none. */
 export function codePage(look: Look, p: { id: string; address: string; clientName: string; redirectHost: string; error?: string; status?: number }): Response {
   const start = `<form method="post" action="/login/code"><input type="hidden" name="id" value="${escapeHtml(p.id)}">`;
+  const error = p.error ? `<p class="error" role="alert">${escapeHtml(p.error)}</p>` : "";
   const inner =
-    (p.error ? `<p class="error" role="alert">${escapeHtml(p.error)}</p>` : "") +
+    error +
     `<p class="consent">If <b>${escapeHtml(p.address)}</b> may sign in, a code is on its way there. Type it in here, in this browser; you can read the mail on any device.</p>` +
     `<p class="consent">It lets <b>${escapeHtml(p.clientName)}</b> use your ${escapeHtml(look.service)} and sends you to <b class="host">${escapeHtml(p.redirectHost)}</b>. ` +
     '<span class="warn">Only continue if you started this.</span></p>' +

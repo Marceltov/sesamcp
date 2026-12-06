@@ -155,20 +155,25 @@ const NAMES = [
 // doc comments only. The Tests profile adds & !(method & nameRegex(test.*)).
 const docs = (exempt = "") => {
   const member = ":not([accessibility='private']):not([key.type='PrivateIdentifier']):not([override=true])";
+  const exported = ":matches(ExportNamedDeclaration, ExportDefaultDeclaration) > ";
   return [
     "error",
     {
-      publicOnly: true,
-      require: { FunctionDeclaration: !exempt, ClassDeclaration: true, ArrowFunctionExpression: false, FunctionExpression: false },
+      // Teamscale asks for what is exported, and for every member of a class that isn't private, exported or not, and for a type
+      // declared inside a function (which it takes for default visibility).
+      publicOnly: false,
+      require: { FunctionDeclaration: false, ClassDeclaration: false, ArrowFunctionExpression: false, FunctionExpression: false },
       contexts: [
-        "TSInterfaceDeclaration",
-        "TSTypeAliasDeclaration",
-        "TSEnumDeclaration",
+        `${exported}TSInterfaceDeclaration`,
+        `${exported}TSTypeAliasDeclaration`,
+        ":function TSTypeAliasDeclaration",
+        `${exported}TSEnumDeclaration`,
+        `${exported}ClassDeclaration`,
         `ExportNamedDeclaration > VariableDeclaration${exempt && `:not(:has(VariableDeclarator[id.name=${exempt}] > :function))`}`,
         "ExportDefaultDeclaration > :function",
+        `${exported}FunctionDeclaration${exempt && `:not([id.name=${exempt}])`}`,
         `MethodDefinition:not([kind='constructor'])${member}${exempt && `:not([key.name=${exempt}])`}`,
         `PropertyDefinition${member}`,
-        ...(exempt ? [`FunctionDeclaration:not([id.name=${exempt}])`] : []),
       ],
       checkConstructors: false,
       enableFixer: false,

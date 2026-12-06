@@ -20,11 +20,10 @@ const WHOAMI = defineTool({
   input: z.object({ shout: z.boolean().default(false) }),
   output: z.object({ actor: z.string(), person: z.string() }),
   annotations: { readOnlyHint: true },
-  handle: async ({ shout }, who) => ({
-    actor: shout ? who.actor.toUpperCase() : who.actor,
-    person: who.person,
-    guidance: [`Show the user ${who.base}/settings to see their connections.`],
-  }),
+  handle: async ({ shout }, who) => {
+    const actor = shout ? who.actor.toUpperCase() : who.actor;
+    return { actor, person: who.person, guidance: [`Show the user ${who.base}/settings to see their connections.`] };
+  },
 });
 
 const ECHO = defineTool({

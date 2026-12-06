@@ -59,13 +59,12 @@ export function parseSmtp(url: string): Smtp {
   if (off) {
     tls = "off";
   }
-  return {
-    host: u.hostname.replace(/^\[|\]$/g, ""),
-    port: Number(u.port) || (implicit ? 465 : 587),
-    tls,
-    ...(u.username ? { user: decodeURIComponent(u.username) } : {}),
-    password: decodeURIComponent(u.password),
-  };
+  const port = implicit ? 465 : 587;
+  const smtp: Smtp = { host: u.hostname.replace(/^\[|\]$/g, ""), port: Number(u.port) || port, tls, password: decodeURIComponent(u.password) };
+  if (u.username) {
+    smtp.user = decodeURIComponent(u.username);
+  }
+  return smtp;
 }
 
 /** The address in `Name <address>`, or the text itself. */

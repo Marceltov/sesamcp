@@ -259,9 +259,8 @@ function beforeHook(s: SignInSettings) {
       const error = (ctx.query as { error?: unknown } | undefined)?.error;
       if (typeof error === "string" && error) {
         const id = String((ctx.params as { id?: unknown } | undefined)?.id ?? "");
-        const known = s.providers.find(p => p.id === id);
         const code = OAUTH_CODE.test(error) ? error : "unknown_error";
-        s.log(`sign-in: refused by provider ${known ? `${known.label} (${known.id})` : "unknown"}: ${code}`);
+        s.log(`sign-in: refused by provider ${providerName(s, id)}: ${code}`);
       }
     }
   });
@@ -326,6 +325,7 @@ class CodeMail {
     private readonly languageOf: (headers: Headers | undefined) => string,
   ) {}
 
+  /** Better Auth's sendVerificationOTP: mails a sign-in code, and to an address that may not sign in only seems to. */
   async send({ email, otp, type }: { email: string; otp: string; type: string }, ctx?: { request?: Request }): Promise<void> {
     if (type !== "sign-in") {
       return;
@@ -381,17 +381,26 @@ function languagePicker<F extends UserFields>(o: OpenAuthOptions<F>): (headers: 
   };
 }
 
+/** The provider with this id as the log names it: its label and id, or "unknown". */
+function providerName(s: SignInSettings, id: string): string {
+  const known = s.providers.find(p => p.id === id);
+  if (!known) {
+    return "unknown";
+  }
+  return `${known.label} (${known.id})`;
+}
+
 /** GitHub, Google and Apple, where the settings name them without an issuer. */
 function socialProviders(s: SignInSettings) {
   const builtIn = (id: string) => s.providers.find(p => p.id === id && p.issuer === null);
-  const github = builtIn("github");
-  const google = builtIn("google");
-  const apple = builtIn("apple");
-  return {
-    ...(github ? { github: { clientId: github.clientId, clientSecret: github.clientSecret } } : {}),
-    ...(google ? { google: { clientId: google.clientId, clientSecret: google.clientSecret } } : {}),
-    ...(apple ? { apple: { clientId: apple.clientId, clientSecret: apple.clientSecret } } : {}),
-  };
+  const social: Partial<Record<"github" | "google" | "apple", { clientId: string; clientSecret: string }>> = {};
+  for (const id of ["github", "google", "apple"] as const) {
+    const p = builtIn(id);
+    if (p) {
+      social[id] = { clientId: p.clientId, clientSecret: p.clientSecret };
+    }
+  }
+  return social;
 }
 
 /** A sign-in link for `email`, to the page the sign-in page was asked for (its `next`, read off the Referer). */

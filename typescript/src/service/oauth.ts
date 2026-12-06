@@ -332,6 +332,7 @@ export class OAuth {
     const form = new URLSearchParams(text);
     const token = form.get("token") ?? "";
     const { adapter } = await this.auth.$context;
+    /** A refresh token's row: whose it is, and for which client. */
     type Row = { userId: string; clientId: string };
     const hashed = createHash("sha256").update(token).digest("base64url");
     const row = token ? ((await adapter.findOne({ model: "oauthRefreshToken", where: [{ field: "token", value: hashed }] })) as Row | null) : null;

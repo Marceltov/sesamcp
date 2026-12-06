@@ -2,23 +2,38 @@
 
 const isFunction = node => /Function/.test(node.type);
 
+/** The statement a ternary belongs to, as Teamscale counts them: the nearest statement, or the expression body of an arrow function. */
+function statementOf(node) {
+  for (let n = node; n.parent; n = n.parent) {
+    if (n.parent.type === "ArrowFunctionExpression" && n.parent.body === n) {
+      return n;
+    }
+    if (/Statement$|^VariableDeclaration$|^PropertyDefinition$/.test(n.parent.type)) {
+      return n.parent;
+    }
+  }
+  return node;
+}
+
 /**
  * cqse-dont-use-ternary-operator, with "Allow non-nested simple ternary operators" and "Allow single-line non-nested ternary
- * expressions": a ternary inside another one is flagged, and so is one over several lines or one that shares its line with another.
+ * expressions": a ternary inside another one is flagged, and so is one over several lines, one that shares its statement with another,
+ * and one in an arrow function's expression body over several lines.
  */
 const TERNARY = {
   meta: {
     type: "suggestion",
-    docs: { description: "Allow a ternary only non-nested, on one line and alone there (Teamscale cqse-dont-use-ternary-operator)" },
+    docs: { description: "Allow a ternary only non-nested, on one line and alone in its statement (Teamscale cqse-dont-use-ternary-operator)" },
     schema: [],
     messages: {
       nested: "Avoid nested ternary operators: use if/else or a lookup.",
       multiline: "Avoid a ternary operator over several lines: use if/else.",
-      crowded: "Avoid two ternary operators on one line: compute one of them on a line of its own.",
+      crowded: "Avoid two ternary operators in one statement: compute one of them in a statement of its own.",
+      body: "Avoid a ternary operator in an arrow function's body over several lines: give the function a block, or compute it before.",
     },
   },
   create(context) {
-    const byLine = new Map();
+    const seen = new Set();
     return {
       ConditionalExpression(node) {
         for (let n = node.parent; n && !isFunction(n); n = n.parent) {
@@ -31,11 +46,13 @@ const TERNARY = {
           context.report({ node, messageId: "multiline" });
           return;
         }
-        const line = node.loc.start.line;
-        if (byLine.has(line)) {
+        const statement = statementOf(node);
+        if (seen.has(statement)) {
           context.report({ node, messageId: "crowded" });
+        } else if (statement.parent?.type === "ArrowFunctionExpression" && statement.loc.start.line !== statement.loc.end.line) {
+          context.report({ node, messageId: "body" });
         }
-        byLine.set(line, node);
+        seen.add(statement);
       },
     };
   },
@@ -121,19 +138,26 @@ const MODULE_CONST = {
 };
 
 /** The function a node sits in at the outermost: a function at module level, or a class's method, with every callback inside. */
-function outermostFunction(node) {
+/** A function that is defined, not passed: a declaration, a method, or one given a name (`const f = () => …`, `{ f: () => … }`). */
+const isDefinition = node =>
+  isFunction(node) &&
+  (node.type === "FunctionDeclaration" || ["MethodDefinition", "PropertyDefinition", "Property", "VariableDeclarator"].includes(node.parent?.type));
+
+/** The outermost function defined around `node`; null when the outermost one is a callback (`describe(…, () => {…})`), whose body nests. */
+function outermostDefinition(node) {
   let found = null;
   for (let n = node.parent; n; n = n.parent) {
     if (isFunction(n)) {
-      found = n;
+      found = isDefinition(n) ? n : null;
     }
   }
   return found;
 }
 
 /**
- * Deep Nesting, as Teamscale measures it: the blocks around a statement within the outermost function, callbacks' bodies included.
- * The option is the deepest allowed; the block one level deeper is reported once.
+ * Deep Nesting, as Teamscale measures it: the blocks around a statement within the outermost function defined, callbacks' bodies
+ * included, and an arrow function's expression body as one more level. A callback at the top of a file (a test's `describe`) is no
+ * definition: its body counts too. The option is the deepest allowed; what reaches one level deeper is reported once.
  */
 const NESTING = {
   meta: {
@@ -144,24 +168,24 @@ const NESTING = {
   },
   create(context) {
     const max = context.options[0] ?? 3;
-    const isBlock = n => n.type === "BlockStatement" || n.type === "SwitchStatement";
-    return {
-      "BlockStatement, SwitchStatement"(node) {
-        const top = outermostFunction(node);
-        if (!top || node === top.body) {
-          return;
+    const isLevel = n =>
+      n.type === "BlockStatement" || n.type === "SwitchStatement" || (n.parent?.type === "ArrowFunctionExpression" && n.parent.body === n && n.type !== "BlockStatement");
+    const check = node => {
+      const top = outermostDefinition(node);
+      if (top && node === top.body) {
+        return;
+      }
+      let depth = 0;
+      for (let n = node; n && n !== top?.body; n = n.parent) {
+        if (isLevel(n)) {
+          depth += 1;
         }
-        let depth = 0;
-        for (let n = node; n && n !== top.body; n = n.parent) {
-          if (isBlock(n) && !(isFunction(n.parent) && n.parent === top)) {
-            depth += 1;
-          }
-        }
-        if (depth === max + 1) {
-          context.report({ node, messageId: "deep", data: { max, depth } });
-        }
-      },
+      }
+      if (depth === max + 1) {
+        context.report({ node, messageId: "deep", data: { max, depth } });
+      }
     };
+    return { "BlockStatement, SwitchStatement": check, "ArrowFunctionExpression > :not(BlockStatement).body": check };
   },
 };
 

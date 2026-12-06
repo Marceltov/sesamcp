@@ -91,6 +91,7 @@ type Parts = {
 class Routes {
   constructor(private readonly p: Parts) {}
 
+  /** Answers a request on the route it belongs to; 404 for a path none serves. */
   async handle(req: Request): Promise<Response> {
     const { s, files, tools, hosts, oauth, login } = this.p;
     const { pathname } = new URL(req.url);

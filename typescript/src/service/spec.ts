@@ -332,14 +332,11 @@ export function flattenUnion(schema: Node): Node {
       const own = variant.properties as Record<string, Node>;
       addVariantProperties(properties, own);
       const tag = Object.keys(own).find(n => Array.isArray(own[n]!.enum) && own[n]!.enum.length === 1);
+      const rest = req(variant)
+        .filter(r => r !== tag)
+        .sort();
       if (tag) {
-        needs.push([
-          tag,
-          (own[tag]!.enum as unknown[])[0],
-          req(variant)
-            .filter(r => r !== tag)
-            .sort(),
-        ]);
+        needs.push([tag, (own[tag]!.enum as unknown[])[0], rest]);
       }
     }
   }
