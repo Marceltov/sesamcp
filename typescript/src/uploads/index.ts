@@ -181,6 +181,11 @@ export class Uploads {
       }
       refused = answer(400, { error: "the file did not arrive whole" });
     }
+    return this.notTaken(u, refused, failed);
+  }
+
+  /** A file that was not taken goes, and the upload waits for another; one the server failed to write is its own error. */
+  private async notTaken(u: Upload, refused: Response, failed: DiskError | null): Promise<Response> {
     if (u.evicted) {
       await rm(this.path(u), { force: true });
       return answer(503, { error: CROWDED });
@@ -245,41 +250,55 @@ export class Uploads {
         if (done || !value) {
           break;
         }
-        if (u.evicted) {
-          return answer(503, { error: CROWDED });
-        }
-        u.size += value.byteLength;
-        this.bytes += value.byteLength;
-        if (u.size > this.o.maxBytes) {
-          return answer(413, { error: `over this server's limit of ${this.o.maxBytes} bytes` });
-        }
-        if (this.taken(u.owner) > this.share) {
-          return answer(503, { error: "your files take up too much room: use them, or try again in a few minutes" });
-        }
-        if (!(await this.roomFor(u))) {
-          return answer(503, { error: "too many files are waiting: try again in a few minutes" });
+        const refused = await this.counted(u, value.byteLength);
+        if (refused) {
+          return refused;
         }
         await file.writeFile(value).catch(disk);
       }
-      if (u.evicted) {
-        return answer(503, { error: CROWDED });
-      }
-      if (cut || u.expires <= this.now()) {
-        return answer(404, { error: "no such upload, or it has expired" });
-      }
-      if (!u.size) {
-        return answer(400, { error: "the file is empty" });
-      }
-      if (u.expected !== undefined && u.size !== u.expected) {
-        return answer(400, { error: `${u.size} bytes arrived, but the upload was made for ${u.expected}` });
-      }
-      return null;
+      return this.whole(u, cut);
     } finally {
       clearTimeout(late);
       u.cancel = undefined;
       reader?.cancel().catch(() => {});
       await file.close();
     }
+  }
+
+  /** One more piece of the file counted; an answer when it may not be kept. */
+  private async counted(u: Upload, bytes: number): Promise<Response | null> {
+    if (u.evicted) {
+      return answer(503, { error: CROWDED });
+    }
+    u.size += bytes;
+    this.bytes += bytes;
+    if (u.size > this.o.maxBytes) {
+      return answer(413, { error: `over this server's limit of ${this.o.maxBytes} bytes` });
+    }
+    if (this.taken(u.owner) > this.share) {
+      return answer(503, { error: "your files take up too much room: use them, or try again in a few minutes" });
+    }
+    if (!(await this.roomFor(u))) {
+      return answer(503, { error: "too many files are waiting: try again in a few minutes" });
+    }
+    return null;
+  }
+
+  /** Whether the whole file arrived, in time and as large as announced; an answer when not. */
+  private whole(u: Upload, cut: boolean): Response | null {
+    if (u.evicted) {
+      return answer(503, { error: CROWDED });
+    }
+    if (cut || u.expires <= this.now()) {
+      return answer(404, { error: "no such upload, or it has expired" });
+    }
+    if (!u.size) {
+      return answer(400, { error: "the file is empty" });
+    }
+    if (u.expected !== undefined && u.size !== u.expected) {
+      return answer(400, { error: `${u.size} bytes arrived, but the upload was made for ${u.expected}` });
+    }
+    return null;
   }
 
   /** The owner's uploads, for use now: nobody else takes them until `done`. An error leaves all of them as they were. */

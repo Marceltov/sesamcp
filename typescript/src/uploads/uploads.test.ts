@@ -33,7 +33,7 @@ const put = (u: NewUpload, body: string | ReadableStream = "hello") =>
   uploads.receive(new Request(u.upload_url, { method: "PUT", body, duplex: "half" } as RequestInit), u.upload_url.split("/").at(-1)!);
 const take = async (u: NewUpload) => uploads.take("ada", [u.upload_id]);
 
-describe("Uploads", () => {
+describe("Uploads over time", () => {
   it("expires, with its file", async () => {
     const [sent, waiting] = [await create(), await create()];
     expect((await put(sent)).status).toBe(201);
@@ -95,6 +95,9 @@ describe("Uploads", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+});
+
+describe("Uploads, one file at a time", () => {
   it("keeps a file that comes the moment another was refused", async () => {
     let met = 0;
     for (let i = 0; i < 200 || (met === 0 && i < 5000); i++) {
