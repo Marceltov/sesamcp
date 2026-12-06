@@ -27,6 +27,13 @@ explicit-preview-rules = true  # a preview rule runs only when named
 [lint.pydocstyle]
 convention = "pep257"
 
+[lint.per-file-ignores]
+# Test functions need no docstring: their name says what they check (Marcel, 2026-12-06; Teamscale's "Conventions Python Tests" asks for
+# interface comments on `type | (method & !nameRegex(test_.*))`). Ruff can't tell functions apart by name, so D103 is off in the test files;
+# their helpers have docstrings all the same, as Teamscale asks for them, and fixtures, fakes and conftest.py keep D103.
+"python/tests/**/test_*.py" = ["D103"]
+"conformance/**/test_*.py" = ["D103"]
+
 [format]
 docstring-code-format = true
 # sesamcp: the Python examples in docs/*.md are laid out by hand, for reading.

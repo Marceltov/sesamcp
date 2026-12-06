@@ -143,13 +143,13 @@ def test_who_is_not_allowed_sees_the_same_page_and_gets_no_mail(pets, mail, addr
         "ada@example.org\r\nBcc: eve@evil.example",
         "<ada@example.org>",
         "adä@example.org",
-        "ada@example.оrg",
-        "Kada@example.org",
+        "ada@example.\u043erg",  # a Cyrillic o
+        "\u212aada@example.org",  # the Kelvin sign, not a K
         "a" * 250 + "@example.org",
     ],
 )
 def test_what_is_no_address_is_refused(pets, mail, address):
-    browser, page, _, _ = ask(pets, address)
+    _, page, _, _ = ask(pets, address)
     assert page.status == 400 and 'role="alert"' in page.text and 'name="code"' not in page.text
     time.sleep(0.2)
     assert not mail.commands

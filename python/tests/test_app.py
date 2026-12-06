@@ -163,7 +163,7 @@ def test_initialize_gets_instructions_through_the_app(client, trilium):
     _, state = trilium
     state.canned = b'event: message\ndata: {"result":{"protocolVersion":"2025-06-18"},"jsonrpc":"2.0","id":1}\n\n'
     r = mcp(client, "raw-123", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-    data = next(l for l in r.text.splitlines() if l.startswith("data:"))
+    data = next(x for x in r.text.splitlines() if x.startswith("data:"))
     assert json.loads(data[5:])["result"]["instructions"] == "House rules."
 
 

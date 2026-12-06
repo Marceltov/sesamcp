@@ -39,7 +39,7 @@ async def test_verify_accepts_2xx_and_keeps_values(tmp_path):
 
 async def test_verify_refusal_message(tmp_path):
     h = hooks(tmp_path, lambda r: httpx.Response(401, json={"code": "BAD_KEY"}))
-    with pytest.raises(LoginRejected, match="That key was revoked."):
+    with pytest.raises(LoginRejected, match=r"That key was revoked\."):
         await h.check_login({"api_key": "k1"})
     h = hooks(tmp_path, lambda r: httpx.Response(403, text="no"))
     with pytest.raises(LoginRejected, match="HTTP 403"):

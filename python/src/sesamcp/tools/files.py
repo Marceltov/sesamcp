@@ -83,7 +83,7 @@ def file_hook(limit: int):
             data.clear()  # an error this long says nothing; its status does
         if data and file:
             raise _FileAnswer(bytes(data), mime, filename_of(response.headers.get("content-disposition", "")))
-        response._content = bytes(data)  # the stream is used up
+        response._content = bytes(data)  # the stream is used up  # noqa: SLF001 - httpx has no public setter for a body read from the stream
 
     return read_file
 

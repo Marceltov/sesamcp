@@ -13,7 +13,7 @@ from html import unescape
 import backend as fake
 import httpx
 import pytest
-from service import Page, check, running
+from service import COMMANDS, Page, check, running
 from wire import REDIRECT, body_of
 
 KEY_FIELD = {"name": "api_key", "label": "API key", "type": "password"}
@@ -313,7 +313,7 @@ def test_another_sites_page_is_refused(pets, ada):
 
 
 def test_the_form_is_not_taken_from_another_site(pets):
-    browser, page, _, _ = pets.open()
+    _, page, _, _ = pets.open()
     assert not httpx.post(page.url, data={"way": "form", "api_key": "key-ada"}).headers.get("location", "").startswith(REDIRECT)
 
 
@@ -322,18 +322,8 @@ def test_users_in_the_config(target, backend, tmp_path):
     hashed = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRzb21lc2FsdA$"
     import subprocess
 
-    hashed = subprocess.run(
-        [
-            "uv",
-            "run",
-            "--project",
-            str(__import__("service").ROOT / "python"),
-            "--python",
-            "3.12",
-            "python",
-            "-c",
-            "from sesamcp.login import hash_password; print(hash_password('pw'))",
-        ],
+    hashed = subprocess.run(  # noqa: S603 - the repository's own sesamcp, through the command every conformance run uses
+        [*COMMANDS["python"][:-1], "python", "-c", "from sesamcp.login import hash_password; print(hash_password('pw'))"],
         capture_output=True,
         text=True,
     ).stdout.strip()
@@ -742,7 +732,7 @@ def test_tools_from_a_spec_get_the_credential_made_again(target, backend, tmp_pa
 def test_a_key_is_linked_once(target, backend, tmp_path):
     login = {"verify": config(backend.url)["login"]["verify"], "oidc": oidc(backend.url, link=True)}
     with running(target, proxy(backend.url, fields=[KEY_FIELD], login=login, revoke=None), backend, tmp_path) as s:
-        browser, page, client, verifier = s.open()
+        browser, page, _, _ = s.open()
         ask = s.submit(browser, page, "oidc")
         assert isinstance(ask, Page) and "Signed in at Authentik as ada" in ask.text
         wrong = s.submit(browser, ask, api_key="nope")
@@ -1299,15 +1289,15 @@ def test_files(pets, ada):
 
 
 @pytest.mark.parametrize(
-    "token, id, says",
+    "token, file_id, says",
     [
         ("key-nope", "text", ["Pets no longer accepts this login (GET /files/text)", "sign in again"]),
         ("key-ada", "forbidden", ["Pets refused GET /files/forbidden (HTTP 403): not yours", "permission"]),
         ("key-ada", "gone", ["404", "no such file"]),
     ],
 )
-def test_refusals_of_the_app(pets, token, id, says):
-    r = pets.call(token, "getFile", id=id)
+def test_refusals_of_the_app(pets, token, file_id, says):
+    r = pets.call(token, "getFile", id=file_id)
     assert r["isError"] and all(s in r["content"][0]["text"] for s in says), r
 
 

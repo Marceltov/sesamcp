@@ -13,7 +13,7 @@ console.log(JSON.stringify([s.STYLE, [...s.THEME_VARIABLES].sort(), Object.fromE
 
 
 def run(*command) -> list:
-    return json.loads(subprocess.run(command, check=True, capture_output=True, text=True, timeout=120).stdout)
+    return json.loads(subprocess.run(command, check=True, capture_output=True, text=True, timeout=120).stdout)  # noqa: S603 - node and uv with this file's own scripts, nothing from outside
 
 
 def test_both_languages_show_the_same_pages(request):

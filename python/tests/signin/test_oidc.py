@@ -129,9 +129,9 @@ def test_client_verifies_tls_with_truststore_unless_switched_off():
     import truststore
 
     on = OidcClient(LOGIN)
-    assert isinstance(on.http._transport._pool._ssl_context, truststore.SSLContext)
+    assert isinstance(on.http._transport._pool._ssl_context, truststore.SSLContext)  # noqa: SLF001 - httpx shows the TLS context only on its transport's pool
     off = OidcClient(OidcLogin(issuer=ISSUER, client_id=CLIENT_ID, verify_tls=False))
-    assert off.http._transport._pool._ssl_context.verify_mode == ssl.CERT_NONE
+    assert off.http._transport._pool._ssl_context.verify_mode == ssl.CERT_NONE  # noqa: SLF001 - httpx shows the TLS context only on its transport's pool
 
 
 def test_a_login_needs_a_way_in(app_factory):

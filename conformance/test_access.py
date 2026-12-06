@@ -57,7 +57,9 @@ def test_an_api_token_outside_the_rules_is_refused(server, ada, kw):
 def test_how_long_an_api_token_lives(server, ada):
     from datetime import datetime
 
-    days = lambda made: round((datetime.fromisoformat(made["expires_at"]) - datetime.fromisoformat(made["created_at"])).total_seconds() / 86400)
+    def days(made):
+        return round((datetime.fromisoformat(made["expires_at"]) - datetime.fromisoformat(made["created_at"])).total_seconds() / 86400)
+
     assert days(make(server, ada)) == 90 and days(make(server, ada, expires_in_days=7)) == 7
     assert make(server, ada, expires_in_days=None)["expires_at"] is None
 

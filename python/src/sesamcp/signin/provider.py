@@ -395,9 +395,10 @@ class LoginOAuthProvider(OAuthProvider):
         client = await self.get_client(client_id) if isinstance(client_id, str) and client_id else None
         if client is None:
             return JSONResponse({"error": "invalid_client"}, status_code=401)
-        if client.token_endpoint_auth_method != "none":
-            if not (isinstance(secret, str) and client.client_secret and hmac.compare_digest(secret.encode(), client.client_secret.encode())):
-                return JSONResponse({"error": "invalid_client"}, status_code=401)
+        if client.token_endpoint_auth_method != "none" and not (
+            isinstance(secret, str) and client.client_secret and hmac.compare_digest(secret.encode(), client.client_secret.encode())
+        ):
+            return JSONResponse({"error": "invalid_client"}, status_code=401)
         token = form.get("token")
         if isinstance(token, str) and token:
             for collection in ("refresh", "access"):

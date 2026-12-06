@@ -68,9 +68,9 @@ class SentFile:
 class Taken:
     """Files in use, until the `with` block ends: `used()` inside it deletes them, else they are left for another try."""
 
-    def __init__(self, uploads: "Uploads", found: list[_Upload]):
-        self._uploads, self._found, self._used = uploads, found, False
-        self.files = [SentFile(u.id, u.filename, uploads._path(u), u.size) for u in found]
+    def __init__(self, found: list[_Upload], path_of: Callable[[_Upload], Path], drop: Callable[[_Upload], None]):
+        self._drop, self._found, self._used = drop, found, False
+        self.files = [SentFile(u.id, u.filename, path_of(u), u.size) for u in found]
 
     def used(self) -> None:
         self._used = True
@@ -81,7 +81,7 @@ class Taken:
     def __exit__(self, *_) -> None:
         for u in self._found:
             if self._used:
-                self._uploads._drop(u)
+                self._drop(u)
             else:
                 u.state = "sent"
 
@@ -267,7 +267,7 @@ class Uploads:
             found.append(u)
         for u in found:
             u.state = "used"
-        return Taken(self, found)
+        return Taken(found, self._path, self._drop)
 
     def register_route(self, mcp: FastMCP) -> None:
         mcp.custom_route(PATH + "/{token}", methods=["PUT"])(self.receive)

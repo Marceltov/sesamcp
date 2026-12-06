@@ -24,6 +24,7 @@ Passwords and tokens from the form are never logged.
 """
 
 import asyncio
+import contextlib
 import hmac
 import logging
 import re
@@ -125,10 +126,8 @@ def _said(proxy: ServiceConfig, r: httpx.Response, paths: list[str]) -> str | No
 def _refusal(proxy: ServiceConfig, r: httpx.Response, field: str | None, reason: list[str]) -> str:
     code = None
     if field:
-        try:
+        with contextlib.suppress(ValueError, KeyError):
             code = pick(r.json(), field)
-        except (ValueError, KeyError):
-            pass
     for key in (code, r.status_code):
         if key is not None and str(key) in proxy.messages:
             return proxy.messages[str(key)]

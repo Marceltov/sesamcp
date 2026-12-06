@@ -59,7 +59,7 @@ async def test_old_tokens_stay_dead_after_connecting_again(access):
 
 async def test_the_token_itself_is_not_stored(access):
     made = await access.create_api_token("ada", "Ada", name="n", scope="read")
-    assert made["token"] not in str(await access._record("ada"))
+    assert made["token"] not in str(await access._record("ada"))  # noqa: SLF001 - what the store holds is what this test is about
 
 
 async def test_a_grant_without_a_person_is_a_wiring_error(access):

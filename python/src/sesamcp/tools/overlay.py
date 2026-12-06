@@ -50,7 +50,7 @@ def apply_overlay(spec: dict, overlay: Any) -> dict:
             raise OverlayError(f"action {n}: no target")
         try:
             matches = parse(target).find(spec)
-        except Exception as e:
+        except Exception as e:  # jsonpath-ng raises plain Exception for a bad path
             raise OverlayError(f"action {n}: {target!r} is not a JSONPath jsonpath-ng understands: {e}") from None
         remove, update = action.get("remove") is True, action.get("update")
         if not remove and not isinstance(update, (dict, list)):

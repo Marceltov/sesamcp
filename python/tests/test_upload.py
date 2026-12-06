@@ -82,8 +82,8 @@ class Api:
 class Web:
     """The download host."""
 
-    def __init__(self, status=200, body=b"%PDF", headers={}):
-        self.status, self.body, self.headers, self.seen = status, body, headers, []
+    def __init__(self, status=200, body=b"%PDF", headers=None):
+        self.status, self.body, self.headers, self.seen = status, body, headers or {}, []
 
     def __call__(self, request):
         self.seen.append(request)

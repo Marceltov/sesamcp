@@ -14,7 +14,7 @@ import json
 import logging
 import re
 import socket
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from contextvars import ContextVar
 from urllib.parse import unquote, urlsplit
 
@@ -23,6 +23,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.providers.openapi import OpenAPITool
 from fastmcp.tools import Tool, ToolResult
+from fastmcp.utilities.openapi import HTTPRoute
 from mcp.types import TextContent, ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -45,7 +46,7 @@ UPLOAD_ID = {"type": "string", "description": "The upload_id from create_upload,
 KEY_ONLY = "Uploads by URL need a sign-in. With the app's own key, send the file to POST /upload/<tool> with that key."
 
 File = tuple[str, bytes]
-_files: ContextVar[list[File]] = ContextVar("sesamcp_files", default=[])
+_files: ContextVar[Sequence[File]] = ContextVar("sesamcp_files", default=())
 
 
 # -- what the operation takes --------------------------------------------------------------------
@@ -244,20 +245,30 @@ def add_create_upload(mcp, uploads: Uploads) -> None:
     uploads.register_route(mcp)
 
 
-def takes_upload_id(tool) -> bool:
-    return tool._director.uploads is not None
+def takes_upload_id(tool: "_UploadTool") -> bool:
+    return tool.director.uploads is not None
 
 
 def drop_upload_id(tool) -> None:
     """The app has a create_upload of its own: the tool takes no upload_id after all."""
     if not takes_upload_id(tool):
         return
-    tool._director.uploads = None
+    tool.director.uploads = None
     properties = {k: v for k, v in tool.parameters["properties"].items() if k != "upload_id"}
     tool.parameters = {**tool.parameters, "properties": properties}
 
 
 class _UploadTool(_FileTool):
+    @property
+    def director(self) -> "_ToolDirector":
+        """What turns this tool's arguments into the multipart request: the form, where each argument goes, the uploads it may take."""
+        return self._director
+
+    @property
+    def route(self) -> HTTPRoute:
+        """The operation of the API's spec this tool calls."""
+        return self._route
+
     async def run(self, arguments):
         arguments = dict(arguments)
         name, content, url = (arguments.pop(k, None) for k in INPUTS)
@@ -319,7 +330,7 @@ def take_files(route, tool, *, limit: int, fetcher: Fetcher | None, uploads: Upl
     form = form_of(route) if isinstance(tool, OpenAPITool) else None
     if not form:
         return False
-    director = _ToolDirector(tool._director, route, form, limit, fetcher, uploads)
+    director = _ToolDirector(tool._director, route, form, limit, fetcher, uploads)  # noqa: SLF001 - fastmcp's OpenAPITool has no public way to wrap its request director
     hidden = set(route.parameter_map) - set(director.places)
     properties = {k: v for k, v in tool.parameters.get("properties", {}).items() if k not in hidden}
     if taken := set(properties) & set(INPUTS):
@@ -333,7 +344,7 @@ def take_files(route, tool, *, limit: int, fetcher: Fetcher | None, uploads: Upl
         "properties": {**properties, **inputs, **({"upload_id": UPLOAD_ID} if director.uploads else {})},
         "required": [n for n in tool.parameters.get("required", []) if n not in hidden],
     }
-    tool._director = director
+    tool._director = director  # noqa: SLF001 - fastmcp's OpenAPITool has no public way to replace its request director
     tool.__class__ = _UploadTool
     return True
 
@@ -361,7 +372,7 @@ def _limited(request: Request, limit: int) -> Request:
     return Request(request.scope, counted)
 
 
-def register_upload_route(mcp, tools: dict[str, OpenAPITool], auth, client, limit: int) -> None:
+def register_upload_route(mcp, tools: dict[str, "_UploadTool"], auth, client, limit: int) -> None:
     @mcp.custom_route("/upload/{operation}", methods=["POST"])
     async def upload(request: Request) -> Response:
         def refuse(status: int, why: str, **headers) -> Response:
@@ -374,7 +385,7 @@ def register_upload_route(mcp, tools: dict[str, OpenAPITool], auth, client, limi
         tool = tools.get(request.path_params["operation"])
         if not tool:
             return refuse(404, "no such upload operation")
-        director = tool._director
+        director = tool.director
         arguments = dict(request.query_params)
         wrong = [k for k in arguments if director.places.get(k, {}).get("location", "body") == "body"]
         missing = [k for k, v in director.places.items() if v["location"] == "path" and k in tool.parameters["properties"] and not arguments.get(k)]
@@ -399,7 +410,7 @@ def register_upload_route(mcp, tools: dict[str, OpenAPITool], auth, client, limi
             return refuse(400, f"unknown form fields {bad}")
         token, route = _files.set(files), _in_route.set(True)
         try:
-            built = director.build(tool._route, {**arguments, **fields}, str(client.base_url))
+            built = director.build(tool.route, {**arguments, **fields}, str(client.base_url))
             answer = await client.send(client.build_request(built.method, str(built.url), headers=list(built.headers.raw), content=built.read()))
         except OverLimit as e:
             return refuse(502, str(e))

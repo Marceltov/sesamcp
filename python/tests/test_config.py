@@ -38,7 +38,7 @@ def test_minimal_users_config_loads(env):
 def test_mcp_proxy_config_is_ignored(env, monkeypatch):
     e = env(USERS)
     e["MCP_PROXY_CONFIG"] = e.pop("SESAMCP_CONFIG")
-    with pytest.raises(ConfigError, match="/config/sesamcp.yaml"):
+    with pytest.raises(ConfigError, match=r"/config/sesamcp\.yaml"):
         load_config(e)
 
 
@@ -120,7 +120,7 @@ def test_missing_required_names_it(env, name):
 
 
 def test_missing_config_file_names_it(env, tmp_path):
-    with pytest.raises(ConfigError, match="nothere.yaml"):
+    with pytest.raises(ConfigError, match=r"nothere\.yaml"):
         load_config({**env(USERS), "SESAMCP_CONFIG": str(tmp_path / "nothere.yaml")})
 
 

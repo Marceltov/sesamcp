@@ -186,7 +186,7 @@ def build_openapi_app(
         check_names(spec, {**openapi.annotation_sets, "direct": openapi.direct}, ours=bool(openapi.spec.file))
         check_guides(spec, openapi.guides, ours=bool(openapi.spec.file))
         spec = without_headers(spec, {*service.upstream_headers, *static_headers, "Authorization"})
-    except Exception as e:
+    except Exception as e:  # every cause is shown by the error server
         return failed(e)
     print(f"OpenAPI spec: {origin}", file=sys.stderr)
     login_client = httpx.AsyncClient(timeout=30)
@@ -227,7 +227,7 @@ def build_openapi_app(
             favicon=str(service.favicon) if service.favicon else None,
             client=httpx2.AsyncClient(base_url=openapi.api_url, transport=transport, timeout=60, headers=static_headers),
         )
-    except Exception as e:
+    except Exception as e:  # the spec may hold what no tool can be made of
         return failed(e)
     return build_http_app(mcp, "both", path=MCP_PATH, allowed_hosts=allowed_hosts(env or {}) or None, **http_app_args)
 

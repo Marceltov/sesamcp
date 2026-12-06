@@ -43,7 +43,7 @@ def test_openapi_spec_needs_a_source(tmp_path):
 
 
 def test_openapi_mode_refuses_upstream_login(tmp_path):
-    with pytest.raises(ConfigError, match="login.upstream"):
+    with pytest.raises(ConfigError, match=r"login\.upstream"):
         load(tmp_path, "service_name: App\n" + KEY_FIELD + "login: {upstream: {}}\nopenapi: {api_url: http://app/api, spec: {url: http://app/s.json}}\n")
 
 

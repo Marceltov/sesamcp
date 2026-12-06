@@ -96,7 +96,7 @@ async def test_both_or_neither_is_refused_and_nothing_is_sent(tmp_path, form):
 async def test_half_a_password_login_is_refused_and_nothing_is_sent(tmp_path, missing):
     app = App()
     form = {**EMPTY, "email": "a", "password": "p", missing: ""}
-    with pytest.raises(LoginRejected, match="Email|Password"):
+    with pytest.raises(LoginRejected, match=r"Email|Password"):
         await hooks(tmp_path, app).check_login(form, WHO)
     assert not app.seen
 

@@ -41,7 +41,7 @@ def session(http, token):
 def call(http, headers, tool, **arguments):
     r = http.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}, headers=headers)
     r.raise_for_status()
-    line = next(l for l in r.text.splitlines() if l.startswith("data:")) if "data:" in r.text else None
+    line = next(x for x in r.text.splitlines() if x.startswith("data:")) if "data:" in r.text else None
     return json.loads(line[5:]) if line else r.json()
 
 

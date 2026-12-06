@@ -50,6 +50,6 @@ def redact_hook(remove: Collection[str], mask: Mapping[str, tuple[int, int]]):
         except ValueError:
             return
         if isinstance(body, (dict, list)) and (clean := redacted(body, remove, mask)) != body:
-            response._content = json.dumps(clean, ensure_ascii=False, separators=(",", ":")).encode()
+            response._content = json.dumps(clean, ensure_ascii=False, separators=(",", ":")).encode()  # noqa: SLF001 - httpx has no public setter for a response's body
 
     return redact

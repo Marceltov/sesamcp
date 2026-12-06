@@ -1,5 +1,6 @@
 """What a review of the whole service found: each of these once failed in at least one language."""
 
+import contextlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 
@@ -198,10 +199,8 @@ class App:
                 self.send_header("content-type", mime)
                 self.send_header("content-length", str(len(body)))
                 self.end_headers()
-                try:
+                with contextlib.suppress(OSError):  # the service had enough
                     self.wfile.write(body)
-                except OSError:
-                    pass  # the service had enough
 
             do_POST = do_GET
 

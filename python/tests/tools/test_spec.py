@@ -40,7 +40,7 @@ def test_file_source():
 
 def test_version_template_source():
     routes = {"http://app/api/version": json.dumps({"v": "1.2.3"}), "https://releases.example/v1.2.3/openapi.json": TEXT}
-    spec, origin = resolve_spec(
+    _, origin = resolve_spec(
         SpecSource(version_url="http://app/api/version", version_field="v", template="https://releases.example/v{version}/openapi.json"),
         transport=transport(routes),
     )
@@ -48,9 +48,7 @@ def test_version_template_source():
 
 
 def test_version_failure_falls_back_to_bundled(capsys):
-    spec, origin = resolve_spec(
-        SpecSource(version_url="http://app/api/version", template="http://x/{version}", bundled=PETSTORE, wait=0), transport=transport({})
-    )
+    _, origin = resolve_spec(SpecSource(version_url="http://app/api/version", template="http://x/{version}", bundled=PETSTORE, wait=0), transport=transport({}))
     assert "bundled" in origin and "Falling back" in capsys.readouterr().err
 
 
