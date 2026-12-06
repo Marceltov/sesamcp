@@ -85,8 +85,7 @@ def test_a_call_is_the_direct_call(found, backend, ada):
     assert (sent["method"], sent["path"]) == ("GET", "/api/pets/p1")
     assert sent["headers"]["x-api-key"] == "key-ada" and sent["headers"]["x-static"] == "yes" and sent["headers"]["x-version"] == "v2.5.1"
     backend.requests.clear()
-    r = found.call(ada, "call_write", name="addPhoto", arguments={"petId": "p1", "filename": "a.png",
-                                                                  "content_base64": base64.b64encode(fake.PNG).decode()})
+    r = found.call(ada, "call_write", name="addPhoto", arguments={"petId": "p1", "filename": "a.png", "content_base64": base64.b64encode(fake.PNG).decode()})
     assert not r.get("isError"), r
     assert ("photo", "a.png", fake.PNG) in parts(backend.to("/api/pets/p1/photo")[0])
     backend.requests.clear()
@@ -99,10 +98,18 @@ def test_a_call_is_the_direct_call(found, backend, ada):
     assert found.call(ada, "call_read", name="getFile", arguments={"id": "big"})["isError"]  # max_file_bytes
 
 
-@pytest.mark.parametrize("tool, name, says", [
-    ("call_write", "getPet", "call_read"), ("call_read", "detachOwner", "call_write"), ("call_read", "deletePet", "call_destructive"),
-    ("call_write", "movePet", "call_destructive"), ("call_destructive", "getPet", "call_read"),
-    ("call_destructive", "detachOwner", "call_write"), ("call_read", "nope", "search_tools")])
+@pytest.mark.parametrize(
+    "tool, name, says",
+    [
+        ("call_write", "getPet", "call_read"),
+        ("call_read", "detachOwner", "call_write"),
+        ("call_read", "deletePet", "call_destructive"),
+        ("call_write", "movePet", "call_destructive"),
+        ("call_destructive", "getPet", "call_read"),
+        ("call_destructive", "detachOwner", "call_write"),
+        ("call_read", "nope", "search_tools"),
+    ],
+)
 def test_each_call_tool_takes_only_its_kind(found, backend, ada, tool, name, says):
     backend.requests.clear()
     r = found.call(ada, tool, name=name, arguments={"petId": "p1", "ownerId": "o1", "id": "x"})
@@ -133,12 +140,19 @@ def test_direct_lists_an_operation_besides(target, backend, tmp_path):
         assert s.call(token, "movePet", id="x")["isError"]
 
 
-@pytest.mark.parametrize("direct, says", [
-    (["search_tools__x"], "search_tools has the name of a discovery tool"),  # the tool's name is the operationId's first part
-    (["nope"], "openapi.direct names nope, which the spec does not have")])
+@pytest.mark.parametrize(
+    "direct, says",
+    [
+        (["search_tools__x"], "search_tools has the name of a discovery tool"),  # the tool's name is the operationId's first part
+        (["nope"], "openapi.direct names nope, which the spec does not have"),
+    ],
+)
 def test_a_wrong_direct_stops_the_start(target, backend, tmp_path, direct, says):
-    spec = {"openapi": "3.0.3", "info": {"title": "t", "version": "1"},
-            "paths": {"/a": {"get": {"operationId": "look", "responses": {}}}, "/b": {"get": {"operationId": "search_tools__x", "responses": {}}}}}
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "t", "version": "1"},
+        "paths": {"/a": {"get": {"operationId": "look", "responses": {}}}, "/b": {"get": {"operationId": "search_tools__x", "responses": {}}}},
+    }
     (tmp_path / "spec.json").write_text(json.dumps(spec))
     c = config(backend.url)
     c["openapi"] = {"spec": {"file": "spec.json"}, "api_url": f"{backend.url}/api", "discovery": True, "direct": direct}
@@ -148,11 +162,15 @@ def test_a_wrong_direct_stops_the_start(target, backend, tmp_path, direct, says)
 
 # -- redaction ---------------------------------------------------------------------------------------------
 
+
 @pytest.fixture(scope="module")
 def hidden(target, backend, tmp_path_factory):
     c = config(backend.url)
-    c["openapi"] = {**c["openapi"], "toolsets": ["pets", "files", "owners"],
-                    "redact": {"remove": ["ip_address"], "mask": {"serial_number": {"first": 2, "last": 3}}}}
+    c["openapi"] = {
+        **c["openapi"],
+        "toolsets": ["pets", "files", "owners"],
+        "redact": {"remove": ["ip_address"], "mask": {"serial_number": {"first": 2, "last": 3}}},
+    }
     with running(target, c, backend, tmp_path_factory.mktemp("hidden")) as s:
         yield s
 
@@ -160,9 +178,14 @@ def hidden(target, backend, tmp_path_factory):
 def test_fields_are_removed_and_masked_at_any_depth(hidden):
     token = hidden.connect(api_key="key-ada").access
     r = hidden.call(token, "listOwners")
-    assert r["structuredContent"] == {"owners": [
-        {"name": "Ada", "serial_number": "01*******456", "home": {"door": "red"}},
-        {"name": "Bob"}, {"name": "Cy", "serial_number": None}, {"name": "Di", "serial_number": "***"}]}, r
+    assert r["structuredContent"] == {
+        "owners": [
+            {"name": "Ada", "serial_number": "01*******456", "home": {"door": "red"}},
+            {"name": "Bob"},
+            {"name": "Cy", "serial_number": None},
+            {"name": "Di", "serial_number": "***"},
+        ]
+    }, r
     assert "192.168" not in json.dumps(r) and "123" not in json.dumps(r)
 
 

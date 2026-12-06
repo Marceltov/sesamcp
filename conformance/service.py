@@ -17,13 +17,16 @@ from backend import Backend
 from wire import Server, Tokens, pkce, REDIRECT
 
 ROOT = Path(__file__).parent.parent
-COMMANDS = {"python": ["uv", "run", "--project", str(ROOT / "python"), "--python", "3.12", "sesamcp"],
-            "typescript": ["node", str(ROOT / "typescript" / "dist" / "cli.js")]}
+COMMANDS = {
+    "python": ["uv", "run", "--project", str(ROOT / "python"), "--python", "3.12", "sesamcp"],
+    "typescript": ["node", str(ROOT / "typescript" / "dist" / "cli.js")],
+}
 
 
 @dataclass
 class Page:
     """A page the service answered with: its forms, as a browser would send them."""
+
     url: str
     status: int
     text: str
@@ -91,9 +94,21 @@ def running(target: str, config: dict, backend: Backend, where: Path, secret: st
         port = env["MCP_PORT"] if env.get("MCP_PORT", "").isdigit() else s.getsockname()[1]
     base, out = f"http://localhost:{port}", where / "server.log"
     with out.open("w") as log:
-        proc = subprocess.Popen(COMMANDS[target], stdout=log, stderr=subprocess.STDOUT, env={
-            **os.environ, "SESAMCP_CONFIG": str(where / "sesamcp.yaml"), "SESAMCP_DATA": str(where / "data"), "MCP_BASE_URL": base,
-            "MCP_OAUTH_SECRET": secret, "MCP_PORT": str(port), "MCP_HOST": "127.0.0.1", **env})
+        proc = subprocess.Popen(
+            COMMANDS[target],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env={
+                **os.environ,
+                "SESAMCP_CONFIG": str(where / "sesamcp.yaml"),
+                "SESAMCP_DATA": str(where / "data"),
+                "MCP_BASE_URL": base,
+                "MCP_OAUTH_SECRET": secret,
+                "MCP_PORT": str(port),
+                "MCP_HOST": "127.0.0.1",
+                **env,
+            },
+        )
         try:
             for _ in range(300):
                 with contextlib.suppress(httpx.HTTPError):

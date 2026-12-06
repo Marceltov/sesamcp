@@ -47,8 +47,7 @@ class Reissuing(httpx2.AsyncBaseTransport):
     (login.oidc.credential.renew) is sent once more with the new one. Below the response hooks, so they see only
     the answer that counts: a second 401 still says to sign in again."""
 
-    def __init__(self, inner: httpx2.AsyncBaseTransport, headers_for: Callable[[dict], dict[str, str]],
-                 reissue: Callable[[str, dict], Awaitable[dict | None]]):
+    def __init__(self, inner: httpx2.AsyncBaseTransport, headers_for: Callable[[dict], dict[str, str]], reissue: Callable[[str, dict], Awaitable[dict | None]]):
         self.inner = inner
         self.headers_for = headers_for
         self.reissue = reissue  # (access token, refused grant) -> the grant with its credential made again
@@ -86,8 +85,7 @@ class TokenCaptureMiddleware:
             return
         authorization = dict(scope.get("headers") or []).get(b"authorization", b"").decode("latin-1")
         if not authorization:
-            await send({"type": "http.response.start", "status": 401,
-                        "headers": [(b"content-type", b"application/json"), (b"www-authenticate", b"Bearer")]})
+            await send({"type": "http.response.start", "status": 401, "headers": [(b"content-type", b"application/json"), (b"www-authenticate", b"Bearer")]})
             await send({"type": "http.response.body", "body": b'{"error":"missing Authorization header"}'})
             return
         token = _incoming_auth.set(authorization)

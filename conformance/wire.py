@@ -54,9 +54,17 @@ class Server:
         return httpx.get(issuer.copy_with(path=f"/.well-known/oauth-authorization-server{path}")).raise_for_status().json()
 
     def register(self, **extra) -> httpx.Response:
-        return httpx.post(self.metadata()["registration_endpoint"], json={
-            "client_name": "Claude", "redirect_uris": [REDIRECT], "token_endpoint_auth_method": "none",
-            "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], **extra})
+        return httpx.post(
+            self.metadata()["registration_endpoint"],
+            json={
+                "client_name": "Claude",
+                "redirect_uris": [REDIRECT],
+                "token_endpoint_auth_method": "none",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+                **extra,
+            },
+        )
 
     def new_client(self, **extra) -> str:
         r = self.register(**extra)
@@ -65,10 +73,20 @@ class Server:
 
     def authorize(self, browser: httpx.Client, client_id: str, challenge: str, **changed) -> httpx.Response:
         scope = " ".join(s for s in ("openid", "offline_access") if s in (self.metadata().get("scopes_supported") or []))
-        params = {"response_type": "code", "client_id": client_id, "redirect_uri": REDIRECT, "state": "st", "scope": scope or None,
-                  "code_challenge": challenge, "code_challenge_method": "S256", "resource": self.resource, **changed}
-        return browser.get(self.metadata()["authorization_endpoint"], headers={"accept": "text/html"},
-                           params={k: v for k, v in params.items() if v is not None})
+        params = {
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": REDIRECT,
+            "state": "st",
+            "scope": scope or None,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "resource": self.resource,
+            **changed,
+        }
+        return browser.get(
+            self.metadata()["authorization_endpoint"], headers={"accept": "text/html"}, params={k: v for k, v in params.items() if v is not None}
+        )
 
     def page(self, answer: httpx.Response) -> str:
         assert answer.status_code in (302, 303, 307), (answer.status_code, answer.text[:300])
@@ -87,12 +105,20 @@ class Server:
         return httpx.post(self.metadata()["token_endpoint"], data={k: v for k, v in form.items() if v is not None})
 
     def trade(self, client_id: str, verifier: str, code: str, **changed) -> httpx.Response:
-        return self.token(**{"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": client_id,
-                             "code_verifier": verifier, "resource": self.resource, **changed})
+        return self.token(
+            **{
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": REDIRECT,
+                "client_id": client_id,
+                "code_verifier": verifier,
+                "resource": self.resource,
+                **changed,
+            }
+        )
 
     def refresh(self, t: Tokens, **changed) -> httpx.Response:
-        return self.token(**{"grant_type": "refresh_token", "refresh_token": t.refresh, "client_id": t.client_id,
-                             "resource": self.resource, **changed})
+        return self.token(**{"grant_type": "refresh_token", "refresh_token": t.refresh, "client_id": t.client_id, "resource": self.resource, **changed})
 
     def tokens(self, person: str = "ada@example.com", client_id: str | None = None) -> Tokens:
         client_id, verifier, back = self.code(person, client_id)
@@ -102,13 +128,20 @@ class Server:
 
     def rpc(self, method: str, params: dict | None = None, token: str | None = None, **headers) -> httpx.Response:
         params = params or {}
-        send = {"accept": "application/json, text/event-stream", "mcp-protocol-version": PROTOCOL, "mcp-method": method,
-                **({"mcp-name": params["name"]} if "name" in params else {}),
-                **({"authorization": f"Bearer {token}"} if token else {}), **headers}
-        meta = {"io.modelcontextprotocol/protocolVersion": PROTOCOL, "io.modelcontextprotocol/clientCapabilities": {},
-                "io.modelcontextprotocol/clientInfo": {"name": "conformance", "version": "0"}}
-        return httpx.post(self.resource, headers=send,
-                          json={"jsonrpc": "2.0", "id": 1, "method": method, "params": {**params, "_meta": meta}})
+        send = {
+            "accept": "application/json, text/event-stream",
+            "mcp-protocol-version": PROTOCOL,
+            "mcp-method": method,
+            **({"mcp-name": params["name"]} if "name" in params else {}),
+            **({"authorization": f"Bearer {token}"} if token else {}),
+            **headers,
+        }
+        meta = {
+            "io.modelcontextprotocol/protocolVersion": PROTOCOL,
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": {"name": "conformance", "version": "0"},
+        }
+        return httpx.post(self.resource, headers=send, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": {**params, "_meta": meta}})
 
     def call(self, token: str, tool: str, **arguments) -> dict:
         r = self.rpc("tools/call", {"name": tool, "arguments": arguments}, token)

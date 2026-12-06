@@ -23,8 +23,8 @@ def env(tmp_path):
     def make(yaml: str, **extra) -> dict:
         path = tmp_path / "proxy.yaml"
         path.write_text(textwrap.dedent(yaml))
-        return {"SESAMCP_CONFIG": str(path), "MCP_BASE_URL": "https://proxy.example/", "MCP_OAUTH_SECRET": "s",
-                "USERS": f"marcel:{HASH}", **extra}
+        return {"SESAMCP_CONFIG": str(path), "MCP_BASE_URL": "https://proxy.example/", "MCP_OAUTH_SECRET": "s", "USERS": f"marcel:{HASH}", **extra}
+
     return make
 
 
@@ -158,8 +158,8 @@ def test_theme_and_field_extras_load(env, tmp_path):
     logo = tmp_path / "logo.svg"
     logo.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
     yaml = TOKEN_FORM.replace("LINK", "https://mail.example.org/") + (
-        f"theme: {{light: {{accent: '#5340d6'}}, dark: {{accent: '#9b82ff'}}, logo: {logo}, logo_ratio: 1, "
-        "logo_tint: false, logo_name: true}\n")
+        f"theme: {{light: {{accent: '#5340d6'}}, dark: {{accent: '#9b82ff'}}, logo: {logo}, logo_ratio: 1, logo_tint: false, logo_name: true}}\n"
+    )
     proxy = load_config(env(yaml)).service
     theme = proxy.theme.page_theme
     assert theme.light == {"accent": "#5340d6"} and theme.logo.startswith("data:image/svg+xml;base64,")
@@ -169,12 +169,15 @@ def test_theme_and_field_extras_load(env, tmp_path):
     assert field.path == ("Settings", "Security", "API tokens") and field.bullets == ("Scopes", ("read", "draft"))
 
 
-@pytest.mark.parametrize("extra, match", [
-    ("theme: {light: {accent: 'red;}'}}\n", "accent"),
-    ("theme: {light: {colour: red}}\n", "colour"),
-    ("theme: {logo: /nonexistent/logo.svg, logo_ratio: 1}\n", "logo"),
-    ("theme: {logo: /etc/hostname, logo_ratio: 1}\n", "image"),
-])
+@pytest.mark.parametrize(
+    "extra, match",
+    [
+        ("theme: {light: {accent: 'red;}'}}\n", "accent"),
+        ("theme: {light: {colour: red}}\n", "colour"),
+        ("theme: {logo: /nonexistent/logo.svg, logo_ratio: 1}\n", "logo"),
+        ("theme: {logo: /etc/hostname, logo_ratio: 1}\n", "image"),
+    ],
+)
 def test_bad_theme_is_an_error_at_startup(env, extra, match):
     with pytest.raises(ConfigError, match=match):
         load_config(env(TOKEN_FORM.replace("LINK", "https://mail.example.org/") + extra))

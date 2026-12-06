@@ -57,8 +57,7 @@ class Recorded:
         return b"".join(c for _, c in self.chunks)
 
 
-async def call(app, method="POST", path="/mcp", body=b"", headers=(), query=b"", grant=None,
-               disconnect_after=None) -> Recorded:
+async def call(app, method="POST", path="/mcp", body=b"", headers=(), query=b"", grant=None, disconnect_after=None) -> Recorded:
     """Run one request through an ASGI app. `grant` sets scope["user"] like the auth middleware does;
     `disconnect_after` sends http.disconnect after that many response body chunks."""
     out = Recorded()
@@ -83,15 +82,25 @@ async def call(app, method="POST", path="/mcp", body=b"", headers=(), query=b"",
             out.chunks.append((time.monotonic(), message.get("body", b"")))
             got_chunk.set()
 
-    scope = {"type": "http", "method": method, "path": path, "raw_path": path.encode(), "query_string": query,
-             "headers": [(k.lower().encode(), v.encode()) for k, v in headers], "scheme": "http",
-             "server": ("proxy", 80), "client": ("127.0.0.1", 1), "root_path": "", "http_version": "1.1",
-             "asgi": {"version": "3.0"}}
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": query,
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers],
+        "scheme": "http",
+        "server": ("proxy", 80),
+        "client": ("127.0.0.1", 1),
+        "root_path": "",
+        "http_version": "1.1",
+        "asgi": {"version": "3.0"},
+    }
     if grant is not None:
         from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
         from fastmcp.server.auth import AccessToken
-        scope["user"] = AuthenticatedUser(AccessToken(token="tmpx_client", client_id="c", scopes=[],
-                                                      claims={"grant": grant}))
+
+        scope["user"] = AuthenticatedUser(AccessToken(token="tmpx_client", client_id="c", scopes=[], claims={"grant": grant}))
     await app(scope, receive, send)
     return out
 

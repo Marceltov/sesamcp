@@ -8,8 +8,14 @@ from tests.test_server import BASE, make, FakeApi, LoginField, LoginOAuthProvide
 
 
 def provider(tmp_path):
-    return LoginOAuthProvider(base_url=BASE, store=build_store(tmp_path, secret="k", salt="t"), service_name="T", token_prefix="t_",
-                              check_login=None, fields=[LoginField("password", "Key", type="password")])
+    return LoginOAuthProvider(
+        base_url=BASE,
+        store=build_store(tmp_path, secret="k", salt="t"),
+        service_name="T",
+        token_prefix="t_",
+        check_login=None,
+        fields=[LoginField("password", "Key", type="password")],
+    )
 
 
 def test_both_and_oauth_refuse_another_origin(tmp_path):

@@ -63,8 +63,7 @@ def load_spec(path: Path) -> dict:
     return parse_spec(path.read_text(), str(path))
 
 
-def fetch(url: str, wait: float, *, transport=None, headers=(), sleep: Callable[[float], None] = time.sleep,
-          refusal_ok: bool = False):
+def fetch(url: str, wait: float, *, transport=None, headers=(), sleep: Callable[[float], None] = time.sleep, refusal_ok: bool = False):
     """GET `url`, retrying connection errors and 5xx answers for up to `wait` seconds (the app and this
     server start together); any other error answer won't fix itself and fails at once."""
     deadline = time.monotonic() + wait
@@ -97,8 +96,7 @@ def _release_url(source: SpecSource, get) -> str:
     return source.template.format(version=str(version).removeprefix("v"))
 
 
-def resolve_spec(source: SpecSource, *, transport=None, sleep: Callable[[float], None] = time.sleep
-                 ) -> tuple[dict, str]:
+def resolve_spec(source: SpecSource, *, transport=None, sleep: Callable[[float], None] = time.sleep) -> tuple[dict, str]:
     """The spec and where it came from."""
     get = lambda url, wait, **kw: fetch(url, wait, transport=transport, headers=source.headers, sleep=sleep, **kw)  # noqa: E731
     if source.file:
@@ -110,8 +108,10 @@ def resolve_spec(source: SpecSource, *, transport=None, sleep: Callable[[float],
         except SpecError as e:
             if not source.bundled:
                 raise
-            print(f"Could not download the OpenAPI spec: {e} Falling back to the bundled {source.bundled.name}, "
-                  "which may not match the running version.", file=sys.stderr)
+            print(
+                f"Could not download the OpenAPI spec: {e} Falling back to the bundled {source.bundled.name}, which may not match the running version.",
+                file=sys.stderr,
+            )
     if source.bundled:
         return load_spec(Path(source.bundled)), f"{Path(source.bundled).name} (bundled)"
     raise SpecError("no OpenAPI spec source: set url, file, version_url with template, or bundled")

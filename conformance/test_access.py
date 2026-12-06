@@ -56,6 +56,7 @@ def test_an_api_token_outside_the_rules_is_refused(server, ada, kw):
 
 def test_how_long_an_api_token_lives(server, ada):
     from datetime import datetime
+
     days = lambda made: round((datetime.fromisoformat(made["expires_at"]) - datetime.fromisoformat(made["created_at"])).total_seconds() / 86400)
     assert days(make(server, ada)) == 90 and days(make(server, ada, expires_in_days=7)) == 7
     assert make(server, ada, expires_in_days=None)["expires_at"] is None
@@ -106,6 +107,7 @@ def test_a_code_not_yet_traded_dies_with_its_connection(server, ada):
 
 def test_connecting_again_revives_no_old_token(server, ada):
     import time
+
     old = server.tokens()
     mine = next(c for c in connections(server, ada) if c["client_id"] == old.client_id)
     server.call(ada.access, "revoke_connection", id=mine["id"])

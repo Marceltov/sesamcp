@@ -44,8 +44,7 @@ def main() -> None:
             print("usage: sesamcp check <config.yaml>", file=sys.stderr)
             sys.exit(2)
         sys.exit(check_command(sys.argv[2]))
-    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         config = load_config(os.environ)
     except ConfigError as e:
@@ -54,6 +53,8 @@ def main() -> None:
     import uvicorn
 
     from sesamcp.app import build_service_app
+
     app = build_service_app(config, Path(os.environ.get("SESAMCP_DATA", "").strip() or "/data/oauth"), env=dict(os.environ))
-    uvicorn.run(app, host=os.environ.get("MCP_HOST", "0.0.0.0"), port=config.port, log_level="warning",
-                proxy_headers=False)  # the sign-in reads X-Forwarded-For itself (signin/limit.py)
+    uvicorn.run(
+        app, host=os.environ.get("MCP_HOST", "0.0.0.0"), port=config.port, log_level="warning", proxy_headers=False
+    )  # the sign-in reads X-Forwarded-For itself (signin/limit.py)

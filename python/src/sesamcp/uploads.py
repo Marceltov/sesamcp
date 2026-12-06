@@ -31,8 +31,10 @@ from sesamcp.toolkit import Who, add_tool, refuse
 
 PATH = "/uploads"
 MAX_UPLOADS = 1000
-CREATE_UPLOAD = ("Makes a short-lived URL to send one file to from a shell (curl -T), so its bytes never pass through the conversation; "
-                 "then pass the upload_id to the tool that takes the file.")
+CREATE_UPLOAD = (
+    "Makes a short-lived URL to send one file to from a shell (curl -T), so its bytes never pass through the conversation; "
+    "then pass the upload_id to the tool that takes the file."
+)
 
 
 class UploadError(Exception):
@@ -113,8 +115,17 @@ def _no(status: int, why: str) -> JSONResponse:
 
 
 class Uploads:
-    def __init__(self, directory: Path, *, base_url: str, max_bytes: int, max_total_bytes: int | None = None,
-                 ttl: float = 15 * 60, per_owner: int = 20, now: Callable[[], float] = time.time):
+    def __init__(
+        self,
+        directory: Path,
+        *,
+        base_url: str,
+        max_bytes: int,
+        max_total_bytes: int | None = None,
+        ttl: float = 15 * 60,
+        per_owner: int = 20,
+        now: Callable[[], float] = time.time,
+    ):
         """`directory` is for this alone: it is cleared. `base_url` is the server's public address."""
         self.directory, self.base_url, self.max_bytes = directory, base_url.rstrip("/"), max_bytes
         self.total, self.ttl, self.per_owner, self.now = max_total_bytes or 4 * max_bytes, ttl, per_owner, now
@@ -205,8 +216,11 @@ class Uploads:
             for o in self._by_id.values():
                 held[_person(o.owner)] = held.get(_person(o.owner), 0) + o.size
             mine = held[_person(u.owner)]
-            most = max((o for o in self._by_id.values() if o.size and o.state in ("sent", "receiving") and held[_person(o.owner)] > mine),
-                       key=lambda o: held[_person(o.owner)], default=None)  # the first of the largest: the oldest
+            most = max(
+                (o for o in self._by_id.values() if o.size and o.state in ("sent", "receiving") and held[_person(o.owner)] > mine),
+                key=lambda o: held[_person(o.owner)],
+                default=None,
+            )  # the first of the largest: the oldest
             if most is None:
                 return False
             most.evicted = True
@@ -261,10 +275,11 @@ class Uploads:
 
 def guidance(made: dict) -> list[str]:
     """What to do with a new upload."""
-    return [f"Send the file from a shell: curl -sS --fail-with-body -T <path of the file> '{made['upload_url']}'. Do it before "
-            f"{made['expires_at']}; the file may have at most {made['max_bytes']} bytes.",
-            f"It answers 201. Then pass upload_id \"{made['upload_id']}\" to the tool that takes the file. The URL is a secret until then "
-            "and takes one file."]
+    return [
+        f"Send the file from a shell: curl -sS --fail-with-body -T <path of the file> '{made['upload_url']}'. Do it before "
+        f"{made['expires_at']}; the file may have at most {made['max_bytes']} bytes.",
+        f'It answers 201. Then pass upload_id "{made["upload_id"]}" to the tool that takes the file. The URL is a secret until then and takes one file.',
+    ]
 
 
 FILENAME = Annotated[str, Field(description="The file's name, with its extension.")]
@@ -282,6 +297,5 @@ def add_create_upload(mcp: FastMCP, uploads: Uploads, *, description: str = CREA
         return {**made, "guidance": guidance(made)}
 
     create_upload.__doc__ = description
-    add_tool(mcp, output={"upload_id": str, "upload_url": str, "expires_at": str, "max_bytes": int}, read_only=False,
-             destructive=False)(create_upload)
+    add_tool(mcp, output={"upload_id": str, "upload_url": str, "expires_at": str, "max_bytes": int}, read_only=False, destructive=False)(create_upload)
     uploads.register_route(mcp)

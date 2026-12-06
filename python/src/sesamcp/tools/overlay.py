@@ -41,8 +41,7 @@ def _remove(matches) -> None:
 
 def apply_overlay(spec: dict, overlay: Any) -> dict:
     """The spec with the overlay's actions applied in order; the input is left as it is."""
-    if not isinstance(overlay, dict) or not str(overlay.get("overlay", "")).startswith("1.") \
-            or not isinstance(overlay.get("actions"), list):
+    if not isinstance(overlay, dict) or not str(overlay.get("overlay", "")).startswith("1.") or not isinstance(overlay.get("actions"), list):
         raise OverlayError("not an OpenAPI Overlay 1.x document (overlay, actions)")
     spec = copy.deepcopy(spec)
     for n, action in enumerate(overlay["actions"], 1):

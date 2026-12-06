@@ -28,9 +28,16 @@ TTL = float(os.environ.get("UPLOAD_TTL", "900"))
 uploads = Uploads(Path(os.environ["DATA_DIR"]) / "uploads", base_url=BASE, max_bytes=1000, max_total_bytes=2500, per_owner=4, ttl=TTL)
 store = build_store(Path(os.environ["DATA_DIR"]) / "oauth", secret="conformance", salt="conformance")
 access = Access(store, token_prefix="cnf_")
-provider = LoginOAuthProvider(base_url=BASE, store=store, service_name="Conformance", check_login=check, token_prefix="cnfo_",
-                              fields=[LoginField("email", "Email"), LoginField("password", "Password", type="password")],
-                              failed_login_delay=0, access=access)
+provider = LoginOAuthProvider(
+    base_url=BASE,
+    store=store,
+    service_name="Conformance",
+    check_login=check,
+    token_prefix="cnfo_",
+    fields=[LoginField("email", "Email"), LoginField("password", "Password", type="password")],
+    failed_login_delay=0,
+    access=access,
+)
 mcp = FastMCP("conformance", instructions="An example.", auth=provider)
 
 TOKEN = {"id": str, "name": str, "scope": str, "start": str, "created_at": str, "expires_at": str | None, "last_used_at": str | None}

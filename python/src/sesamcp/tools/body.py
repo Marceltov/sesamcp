@@ -53,8 +53,7 @@ class _PassingDirector:
         if not extra:
             return request
         body = {**(json.loads(request.content) if request.content else {}), **extra}
-        headers = [(k, v) for k, v in request.headers.multi_items()
-                   if k.lower() not in ("content-length", "content-type", "transfer-encoding")]
+        headers = [(k, v) for k, v in request.headers.multi_items() if k.lower() not in ("content-length", "content-type", "transfer-encoding")]
         return httpx2.Request(request.method, request.url, headers=headers, json=body)
 
 
@@ -62,8 +61,9 @@ class _Refusing(_PassingDirector):
     def build(self, route, arguments, base_url="http://localhost"):
         refuse_empty_path(route, arguments)
         if extra := sorted(set(arguments) - self.declared):
-            raise ToolError(f"{route.method.upper()} {route.path} takes no {', '.join(extra)}: the operation has "
-                            f"no JSON body for a field its spec does not declare.")
+            raise ToolError(
+                f"{route.method.upper()} {route.path} takes no {', '.join(extra)}: the operation has no JSON body for a field its spec does not declare."
+            )
         return self.inner.build(route, arguments, base_url)
 
 

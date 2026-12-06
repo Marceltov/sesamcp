@@ -24,7 +24,7 @@ def inject_instructions(body: bytes, content_type: str, instructions: str) -> by
             if not line.startswith(b"data:"):
                 continue
             payload = line[5:]
-            ending = payload[len(payload.rstrip(b"\r\n")):]
+            ending = payload[len(payload.rstrip(b"\r\n")) :]
             try:
                 message = json.loads(payload)
             except ValueError:

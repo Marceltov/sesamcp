@@ -9,8 +9,11 @@ from sesamcp import testing
 from sesamcp.server import app_from_env
 from tests.test_server import make
 
-SPEC = {"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {
-    "/file": {"get": {"operationId": "getFile", "responses": {"200": {"description": "ok"}}}}}}
+SPEC = {
+    "openapi": "3.0.0",
+    "info": {"title": "t", "version": "1"},
+    "paths": {"/file": {"get": {"operationId": "getFile", "responses": {"200": {"description": "ok"}}}}},
+}
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
 
 
@@ -32,6 +35,7 @@ async def get(content, content_type, *, status=200, limit=None, headers=None, sp
 
     async def handler(request):
         return httpx2.Response(status, headers=head, stream=stream)
+
     client = httpx2.AsyncClient(base_url="http://app/api", transport=httpx2.MockTransport(handler))
     kw = {"max_file_bytes": limit} if limit else {}
     async with testing.client(app_from_env(make(None, spec=spec, client=client, **kw), "token", {}), "Bearer k") as c:
@@ -43,17 +47,22 @@ async def test_an_image_comes_back_as_an_image():
     assert block.type == "image" and block.mime_type == "image/png" and base64.b64decode(block.data) == PNG
 
 
-@pytest.mark.parametrize("disposition,name", [
-    ('attachment; filename="Rechnung 7.pdf"', "Rechnung 7.pdf"),
-    ("attachment; filename*=UTF-8''%C3%9Cbersicht.pdf; filename=x.pdf", "Übersicht.pdf"),
-    ('attachment; filename="../../etc/passwd"', "passwd"), ("", "getFile.pdf")])
+@pytest.mark.parametrize(
+    "disposition,name",
+    [
+        ('attachment; filename="Rechnung 7.pdf"', "Rechnung 7.pdf"),
+        ("attachment; filename*=UTF-8''%C3%9Cbersicht.pdf; filename=x.pdf", "Übersicht.pdf"),
+        ('attachment; filename="../../etc/passwd"', "passwd"),
+        ("", "getFile.pdf"),
+    ],
+)
 async def test_a_pdf_comes_back_as_a_file_with_its_name(disposition, name):
-    result = await get(b"%PDF-1.7 \xff", "application/pdf; x=y",
-                       headers={"content-disposition": disposition} if disposition else None)
+    result = await get(b"%PDF-1.7 \xff", "application/pdf; x=y", headers={"content-disposition": disposition} if disposition else None)
     (block,) = result.content
     assert block.type == "resource" and block.resource.mime_type == "application/pdf"
     assert base64.b64decode(block.resource.blob) == b"%PDF-1.7 \xff"
     from urllib.parse import unquote
+
     assert unquote(str(block.resource.uri)).endswith("/" + name)
 
 
@@ -62,17 +71,33 @@ async def test_svg_is_text():
     assert result.content[0].type == "text" and result.content[0].text == "<svg/>"
 
 
-@pytest.mark.parametrize("content,content_type,expected", [
-    (b'{"a": 1}', "application/json", '{"a":1}'), (b'{"a": 1}', "application/problem+json", '{"a":1}'),
-    (b"hello", "text/plain; charset=utf-8", "hello"), (b"hello", None, "hello")])
+@pytest.mark.parametrize(
+    "content,content_type,expected",
+    [
+        (b'{"a": 1}', "application/json", '{"a":1}'),
+        (b'{"a": 1}', "application/problem+json", '{"a":1}'),
+        (b"hello", "text/plain; charset=utf-8", "hello"),
+        (b"hello", None, "hello"),
+    ],
+)
 async def test_json_and_text_are_unchanged(content, content_type, expected):
     assert (await get(content, content_type)).content[0].text == expected
 
 
 async def test_an_operation_that_declares_json_may_still_answer_with_a_file():
-    spec = {**SPEC, "paths": {"/file": {"get": {"operationId": "getFile", "responses": {"200": {
-        "description": "ok", "content": {"application/json": {"schema": {"type": "object", "properties": {
-            "a": {"type": "integer"}}}}}}}}}}}
+    spec = {
+        **SPEC,
+        "paths": {
+            "/file": {
+                "get": {
+                    "operationId": "getFile",
+                    "responses": {
+                        "200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object", "properties": {"a": {"type": "integer"}}}}}}
+                    },
+                }
+            }
+        },
+    }
     for content, kind, block in [(PNG, "image/png", "image"), (b'{"a": 1}', "application/json", "text")]:
         result = await get(content, kind, spec=spec)
         assert not result.is_error and result.content[0].type == block

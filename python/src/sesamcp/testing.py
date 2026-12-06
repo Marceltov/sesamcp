@@ -49,10 +49,10 @@ async def lifespan(app):
 @contextlib.asynccontextmanager
 async def client(app, authorization: str, *, path: str = "/mcp", base_url: str = BASE_URL):
     """A connected MCP client whose requests reach `app` in process, with this Authorization header."""
+
     def in_process(headers=None, timeout=None, auth=None, **_):
-        return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=base_url, headers=headers,
-                                  auth=auth, timeout=timeout)
-    transport = StreamableHttpTransport(url=base_url + path, headers={"Authorization": authorization},
-                                        httpx_client_factory=in_process)
+        return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=base_url, headers=headers, auth=auth, timeout=timeout)
+
+    transport = StreamableHttpTransport(url=base_url + path, headers={"Authorization": authorization}, httpx_client_factory=in_process)
     async with lifespan(app), Client(transport) as connected:
         yield connected

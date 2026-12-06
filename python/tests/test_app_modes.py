@@ -21,8 +21,7 @@ from tests.test_app import BASE, REDIRECT, mcp, start_login
 
 
 def client_for(proxy, tmp_path):
-    app = build_proxy_app(Config(service=proxy, base_url=BASE, oauth_secret="s"), store_dir=tmp_path / "oauth",
-                    failed_login_delay=0)
+    app = build_proxy_app(Config(service=proxy, base_url=BASE, oauth_secret="s"), store_dir=tmp_path / "oauth", failed_login_delay=0)
     return TestClient(app, base_url=BASE)
 
 
@@ -35,8 +34,9 @@ def form_login(http, **form) -> httpx.Response:
 
 def tokens_from(http, r) -> dict:
     code = httpx.URL(r.headers["location"]).params["code"]
-    return http.post("/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT,
-                                     "client_id": r.client_id, "code_verifier": r.verifier}).json()
+    return http.post(
+        "/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": r.client_id, "code_verifier": r.verifier}
+    ).json()
 
 
 @pytest.fixture

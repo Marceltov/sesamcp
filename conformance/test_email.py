@@ -36,8 +36,15 @@ def mail(backend):
 
 
 def config(url, port, *, form=False, link=False, **more):
-    login = {"email": {"allowed": [ADA, "@example.org"], "from": "Pets <login@pets.example>",
-                       "smtp": f"smtp://127.0.0.1:{port}?tls=off", **({"link": True} if link else {}), **more}}
+    login = {
+        "email": {
+            "allowed": [ADA, "@example.org"],
+            "from": "Pets <login@pets.example>",
+            "smtp": f"smtp://127.0.0.1:{port}?tls=off",
+            **({"link": True} if link else {}),
+            **more,
+        }
+    }
     c = {"service_name": "Pets", "upstream": f"{url}/mcp", "login": login, "upstream_headers": {"X-Email": "{email}"}}
     if form or link:
         login["verify"] = {"request": {"url": f"{url}/api/me", "headers": {"X-Api-Key": "{api_key}"}}}
@@ -71,15 +78,19 @@ def shown(page):
 
 # -- the way in ----------------------------------------------------------------------------------
 
+
 def test_a_code_signs_in_and_the_app_gets_the_address(pets, mail, backend):
     browser, page, client, verifier = ask(pets, "  Ada@Example.COM ")
     assert page.status == 200 and 'name="code"' in page.text and 'autocomplete="one-time-code"' in page.text and ADA in page.text
     back = pets.submit(browser, page, "code", code=mail.code())
     r = pets.trade(client, verifier, httpx.URL(back).params["code"])
     assert r.status_code == 200
-    httpx.post(f"{pets.base}/mcp", headers={"authorization": f"Bearer {r.json()['access_token']}", "accept": "application/json, text/event-stream",
-                                            "x-email": "eve@example.com"},
-               json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, timeout=20)
+    httpx.post(
+        f"{pets.base}/mcp",
+        headers={"authorization": f"Bearer {r.json()['access_token']}", "accept": "application/json, text/event-stream", "x-email": "eve@example.com"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        timeout=20,
+    )
     assert backend.to("/mcp") and {x["headers"].get("x-email") for x in backend.to("/mcp")} == {ADA}
 
 
@@ -109,6 +120,7 @@ def test_an_address_of_an_allowed_domain(pets, mail):
 
 # -- who gets none ---------------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("address", ["eve@example.com", "ada@example.org.evil.example", "ada@sub.example.org", "ada+x@example.com"])
 def test_who_is_not_allowed_sees_the_same_page_and_gets_no_mail(pets, mail, address):
     _, right, _, _ = ask(pets)
@@ -121,8 +133,22 @@ def test_who_is_not_allowed_sees_the_same_page_and_gets_no_mail(pets, mail, addr
     assert len(mail.mails) == 1
 
 
-@pytest.mark.parametrize("address", ["", "ada", "@example.org", "a b@example.org", "ada@example.com,eve@example.org", "ada@example.org\r\nBcc: eve@evil.example",
-                                     "<ada@example.org>", "adä@example.org", "ada@example.оrg", "Kada@example.org", "a" * 250 + "@example.org"])
+@pytest.mark.parametrize(
+    "address",
+    [
+        "",
+        "ada",
+        "@example.org",
+        "a b@example.org",
+        "ada@example.com,eve@example.org",
+        "ada@example.org\r\nBcc: eve@evil.example",
+        "<ada@example.org>",
+        "adä@example.org",
+        "ada@example.оrg",
+        "Kada@example.org",
+        "a" * 250 + "@example.org",
+    ],
+)
 def test_what_is_no_address_is_refused(pets, mail, address):
     browser, page, _, _ = ask(pets, address)
     assert page.status == 400 and 'role="alert"' in page.text and 'name="code"' not in page.text
@@ -162,6 +188,7 @@ def test_no_mail_without_encryption_unless_the_config_says_so(target, backend, m
 
 
 # -- the code ------------------------------------------------------------------------------------
+
 
 def test_the_code_works_only_in_the_browser_that_asked(pets, mail):
     browser, page, _, _ = ask(pets)
@@ -253,6 +280,7 @@ def test_two_sign_ins_at_once_keep_their_codes(pets, mail):
 
 # -- limits --------------------------------------------------------------------------------------
 
+
 def test_one_inbox_is_not_flooded(pets, mail):
     told = [ask(pets, forwarded=f"203.0.113.{n}")[1].status for n in range(22)]
     assert told == [200] * 20 + [429] * 2 and len(mail.wait(20)) == 20
@@ -292,6 +320,7 @@ def test_wrong_codes_count_as_guesses(pets, mail):
 
 # -- beside a form, and linked ---------------------------------------------------------------------
 
+
 def test_beside_a_form_both_ways_work(target, backend, mail, tmp_path):
     with running(target, config(backend.url, mail.port, form=True), backend, tmp_path) as s:
         browser, page, _, _ = s.open()
@@ -304,8 +333,12 @@ def test_beside_a_form_both_ways_work(target, backend, mail, tmp_path):
 def sent_key(s, backend, client, verifier, back):
     backend.requests.clear()
     token = s.trade(client, verifier, httpx.URL(back).params["code"]).json()["access_token"]
-    httpx.post(f"{s.base}/mcp", headers={"authorization": f"Bearer {token}", "accept": "application/json, text/event-stream"},
-               json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, timeout=20)
+    httpx.post(
+        f"{s.base}/mcp",
+        headers={"authorization": f"Bearer {token}", "accept": "application/json, text/event-stream"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        timeout=20,
+    )
     return {x["headers"].get("x-api-key") for x in backend.to("/mcp")}
 
 
@@ -349,6 +382,7 @@ def test_a_new_code_keeps_the_wish_to_relink(linked, mail):
 
 # -- the config ----------------------------------------------------------------------------------
 
+
 def test_the_config_is_checked(target, tmp_path):
     ok = config("http://app", 25)
     r = check(target, ok, tmp_path)
@@ -357,12 +391,27 @@ def test_the_config_is_checked(target, tmp_path):
         assert check(target, config("http://app", 25, allowed=allowed), tmp_path).returncode == 0
 
 
-@pytest.mark.parametrize("changed, says", [
-    ({"allowed": []}, "allowed"), ({"allowed": ""}, "allowed"), ({"allowed": ["ada"]}, "allowed"), ({"allowed": ["@"]}, "allowed"),
-    ({"allowed": ["*"]}, "allowed"), ({"allowed": ["@*.example"]}, "allowed"), ({"from": "Pets"}, "from"),
-    ({"from": "Pets <a@b.example>\nBcc: x@y.example"}, "from"), ({"smtp": "mail.example"}, "smtp"), ({"smtp": "https://mail.example"}, "smtp"),
-    ({"smtp": "smtp://u:hunter2@mail.example?tls=off"}, "smtp"), ({"smtp": "smtp://"}, "smtp"), ({"smtp": "smtp://mail.example?tls=maybe"}, "smtp"),
-    ({"smtp": "smtp://u:hunter2@mail.example:port"}, "smtp"), ({"smtp": "smtp://u@mail.example"}, "smtp"), ({"link": True, "_": 1}, "link")])
+@pytest.mark.parametrize(
+    "changed, says",
+    [
+        ({"allowed": []}, "allowed"),
+        ({"allowed": ""}, "allowed"),
+        ({"allowed": ["ada"]}, "allowed"),
+        ({"allowed": ["@"]}, "allowed"),
+        ({"allowed": ["*"]}, "allowed"),
+        ({"allowed": ["@*.example"]}, "allowed"),
+        ({"from": "Pets"}, "from"),
+        ({"from": "Pets <a@b.example>\nBcc: x@y.example"}, "from"),
+        ({"smtp": "mail.example"}, "smtp"),
+        ({"smtp": "https://mail.example"}, "smtp"),
+        ({"smtp": "smtp://u:hunter2@mail.example?tls=off"}, "smtp"),
+        ({"smtp": "smtp://"}, "smtp"),
+        ({"smtp": "smtp://mail.example?tls=maybe"}, "smtp"),
+        ({"smtp": "smtp://u:hunter2@mail.example:port"}, "smtp"),
+        ({"smtp": "smtp://u@mail.example"}, "smtp"),
+        ({"link": True, "_": 1}, "link"),
+    ],
+)
 def test_a_wrong_config_is_refused(target, tmp_path, changed, says):
     c = config("http://app", 25)
     c["login"]["email"].update({k: v for k, v in changed.items() if k != "_"})

@@ -13,14 +13,25 @@ def op(name, summary=""):
     return {"operationId": name, "summary": summary, "responses": {"200": {"description": "ok"}}}
 
 
-SPEC = {"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {
-    "/api/printers/{id}/status": {"parameters": [{"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}],
-                                  "get": op("printer_status", "The printer's status.")},
-    "/api/printers/{id}/stop": {"parameters": [{"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}],
-                                "post": op("stop_print", "Stops the print.")},
-    "/api/queue": {"get": op("list_queue", "What waits to print."), "post": op("add_to_queue", "Queues a file for the printer.")},
-    "/api/queue/{id}": {"parameters": [{"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}],
-                        "delete": op("delete_queue_item", "Takes it out.")}}}
+SPEC = {
+    "openapi": "3.0.0",
+    "info": {"title": "t", "version": "1"},
+    "paths": {
+        "/api/printers/{id}/status": {
+            "parameters": [{"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "get": op("printer_status", "The printer's status."),
+        },
+        "/api/printers/{id}/stop": {
+            "parameters": [{"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "post": op("stop_print", "Stops the print."),
+        },
+        "/api/queue": {"get": op("list_queue", "What waits to print."), "post": op("add_to_queue", "Queues a file for the printer.")},
+        "/api/queue/{id}": {
+            "parameters": [{"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            "delete": op("delete_queue_item", "Takes it out."),
+        },
+    },
+}
 
 
 class Api:
@@ -34,8 +45,7 @@ class Api:
 
 def server(api, **kw):
     client = httpx2.AsyncClient(base_url="http://app", transport=httpx2.MockTransport(api.handler))
-    return make(None, spec=SPEC, client=client, discovery=True, toolset_prefix="/api/",
-                annotation_sets={"destructive": ["stop_print"]}, **kw)
+    return make(None, spec=SPEC, client=client, discovery=True, toolset_prefix="/api/", annotation_sets={"destructive": ["stop_print"]}, **kw)
 
 
 async def test_listed_are_search_and_the_call_tools():
@@ -45,8 +55,12 @@ async def test_listed_are_search_and_the_call_tools():
         hints = tools["call_destructive"].annotations
         assert (hints.read_only_hint, hints.destructive_hint, hints.idempotent_hint) == (False, True, False)
         sets = (await c.call_tool("search_tools", {})).structured_content
-        assert sets == {"toolsets": [{"name": "printers", "tools": ["printer_status", "stop_print"]},
-                                     {"name": "queue", "tools": ["add_to_queue", "delete_queue_item", "list_queue"]}]}
+        assert sets == {
+            "toolsets": [
+                {"name": "printers", "tools": ["printer_status", "stop_print"]},
+                {"name": "queue", "tools": ["add_to_queue", "delete_queue_item", "list_queue"]},
+            ]
+        }
 
 
 async def test_direct_ones_are_listed_and_callable_besides():
@@ -69,9 +83,13 @@ async def test_a_call_goes_out_as_the_direct_one():
         assert api.seen[-1].url.path == "/api/printers/1/status" and api.seen[-1].headers["x-api-key"] == "k"
         await c.call_tool("call_destructive", {"name": "delete_queue_item", "arguments": {"id": "3"}})
         assert (api.seen[-1].method, api.seen[-1].url.path) == ("DELETE", "/api/queue/3")
-        for tool, name, says in (("call_write", "list_queue", "call_read"), ("call_read", "add_to_queue", "call_write"),
-                                 ("call_write", "stop_print", "call_destructive"), ("call_destructive", "list_queue", "call_read"),
-                                 ("call_read", "nope", "search_tools")):
+        for tool, name, says in (
+            ("call_write", "list_queue", "call_read"),
+            ("call_read", "add_to_queue", "call_write"),
+            ("call_write", "stop_print", "call_destructive"),
+            ("call_destructive", "list_queue", "call_read"),
+            ("call_read", "nope", "search_tools"),
+        ):
             r = await c.call_tool(tool, {"name": name}, raise_on_error=False)
             assert r.is_error and says in r.content[0].text, (tool, name, r.content[0].text)
         for hidden in ("printer_status", "stop_print"):
@@ -96,8 +114,7 @@ class Found:
 
 
 def test_search_counts_names_twice_and_breaks_ties_by_name():
-    entries = [Found("b_queue", "nothing"), Found("a_queue", "nothing"), Found("print", "puts it in the queue"),
-               Found("other", "nothing", toolset="u")]
+    entries = [Found("b_queue", "nothing"), Found("a_queue", "nothing"), Found("print", "puts it in the queue"), Found("other", "nothing", toolset="u")]
     assert search(entries, "Queue!", None, 10) == {"tools": ["a_queue", "b_queue", "print"], "more": 0}
     assert search(entries, "queue", None, 1) == {"tools": ["a_queue"], "more": 2}
     assert search(entries, "", "U", 10) == {"tools": ["other"], "more": 0}
@@ -106,6 +123,7 @@ def test_search_counts_names_twice_and_breaks_ties_by_name():
 
 def test_the_bambuddy_example_loads():
     from tests.examples import example
+
     c = example("bambuddy-key", BAMBUDDY_URL="http://bambuddy:8000")
     # V1 step 2: each person's own key on the form, no provider in front, never one shared key from the environment
     assert c.login.oidc is None and c.login.verify is not None and [f.name for f in c.fields] == ["api_key"]

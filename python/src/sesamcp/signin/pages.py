@@ -75,10 +75,29 @@ _STYLE = (
 )
 
 # What a theme may set: the page's own CSS variables, nothing else.
-THEME_VARIABLES = frozenset({
-    "accent", "accent-hover", "ink", "muted", "line", "hair", "bg", "card", "field", "danger", "danger-bg", "focus",
-    "on-accent", "font", "font-heading", "font-eyebrow", "radius", "radius-sm", "logo-height",
-})
+THEME_VARIABLES = frozenset(
+    {
+        "accent",
+        "accent-hover",
+        "ink",
+        "muted",
+        "line",
+        "hair",
+        "bg",
+        "card",
+        "field",
+        "danger",
+        "danger-bg",
+        "focus",
+        "on-accent",
+        "font",
+        "font-heading",
+        "font-eyebrow",
+        "radius",
+        "radius-sm",
+        "logo-height",
+    }
+)
 # Colours, lengths and font lists; no ";", braces or angle brackets that could end the rule, and no url().
 _SAFE_VALUE = re.compile(r"""[A-Za-z0-9#\s.,%()"'+\-/]+""")
 _DATA_URI = re.compile(r"data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/]+=*")
@@ -168,19 +187,26 @@ def _page(service_name: str, eyebrow: str, inner: str, status: int, theme: PageT
     style = _STYLE + (theme.css() if theme else "")
     heading = e
     if theme and theme.logo:
-        logo = (f'<img class="logo" src="{escape(theme.logo)}" alt="">' if not theme.logo_tint
-                else '<span class="logo" aria-hidden="true"></span>')
-        heading = (f'<span class="brand">{logo}<span>{e}</span></span>' if theme.logo_name
-                   else f'{logo}<span class="sr">{e}</span>')
-    body = ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f"<title>{e} login</title><style>{style}</style></head><body>"
-            f'<main class="card"><p class="eyebrow">{escape(eyebrow)}</p><h1>{heading}</h1>{inner}</main></body></html>')
+        logo = f'<img class="logo" src="{escape(theme.logo)}" alt="">' if not theme.logo_tint else '<span class="logo" aria-hidden="true"></span>'
+        heading = f'<span class="brand">{logo}<span>{e}</span></span>' if theme.logo_name else f'{logo}<span class="sr">{e}</span>'
+    body = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>{e} login</title><style>{style}</style></head><body>"
+        f'<main class="card"><p class="eyebrow">{escape(eyebrow)}</p><h1>{heading}</h1>{inner}</main></body></html>'
+    )
     # DENY framing so the form can't be clickjacked. Under no-referrer a browser would send `Origin: null` with
     # the page's own form.
-    return HTMLResponse(body, status_code=status, headers={
-        "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin", "Cache-Control": "no-store",
-        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'"})
+    return HTMLResponse(
+        body,
+        status_code=status,
+        headers={
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "same-origin",
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'",
+        },
+    )
 
 
 def _input(field: LoginField, first: bool) -> str:
@@ -201,18 +227,18 @@ def _input(field: LoginField, first: bool) -> str:
     link = ""
     if field.link:
         text, url = field.link
-        link = (f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">{escape(text)}'
-                f"{icon('arrow-up-right')}</a>")
+        link = f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">{escape(text)}{icon("arrow-up-right")}</a>'
     about = f'<p class="hint" id="{fid}-hint">{escape(field.hint)}</p>' if field.hint else ""
     if field.path:
         steps = icon("chevron-right").join(f"<span>{escape(step)}</span>" for step in field.path)
         about += f'<p class="path" id="{fid}-path">{icon("mouse-pointer-click")}{steps}</p>'
     if field.bullets:
         title, items = field.bullets
-        about += (f'<div class="bullets" id="{fid}-bullets"><p>{icon("shield-check")}{escape(title)}</p>'
-                  f"<ul>{''.join(f'<li>{escape(i)}</li>' for i in items)}</ul></div>")
-    return (f'<div class="field"><div class="head"><label for="{fid}">{label}</label>{link}</div>'
-            f"{about}<input {' '.join(attrs)}></div>")
+        about += (
+            f'<div class="bullets" id="{fid}-bullets"><p>{icon("shield-check")}{escape(title)}</p>'
+            f"<ul>{''.join(f'<li>{escape(i)}</li>' for i in items)}</ul></div>"
+        )
+    return f'<div class="field"><div class="head"><label for="{fid}">{label}</label>{link}</div>{about}<input {" ".join(attrs)}></div>'
 
 
 EMAIL_FIELD = LoginField("email", "Email address", type="email", required=True, autocomplete="email", icon="mail")
@@ -229,15 +255,27 @@ def _inputs(fields: Sequence[LoginField]) -> str:
             groups.setdefault(f.group, []).append(f)
     html = "".join(_input(f, i == 0) for i, f in enumerate(plain))
     for title, members in groups.items():
-        html += (f"<details><summary>{escape(title)}</summary>"
-                 f"{''.join(_input(f, False) for f in members)}</details>")
+        html += f"<details><summary>{escape(title)}</summary>{''.join(_input(f, False) for f in members)}</details>"
     return html
 
 
-def login_page(*, service_name: str, fields: Sequence[LoginField], pending_id: str, client_name: str,
-               redirect_host: str, error: str = "", status: int = 200, oidc_name: str | None = None,
-               theme: PageTheme | None = None, form_group: str = "Use an API key or password instead",
-               oidc_extra: str = "", action: str = "", note: str = "", email: bool = False) -> HTMLResponse:
+def login_page(
+    *,
+    service_name: str,
+    fields: Sequence[LoginField],
+    pending_id: str,
+    client_name: str,
+    redirect_host: str,
+    error: str = "",
+    status: int = 200,
+    oidc_name: str | None = None,
+    theme: PageTheme | None = None,
+    form_group: str = "Use an API key or password instead",
+    oidc_extra: str = "",
+    action: str = "",
+    note: str = "",
+    email: bool = False,
+) -> HTMLResponse:
     """Who is asking, where the code goes, and the ways in. With `oidc_name` a button continues at that
     provider; with fields a form follows (collapsed under `form_group` when there is a button too). Each
     button names its way (`way=oidc` or `way=form`), so the server takes exactly the one pressed.
@@ -248,50 +286,61 @@ def login_page(*, service_name: str, fields: Sequence[LoginField], pending_id: s
     hidden = f'<input type="hidden" name="id" value="{escape(pending_id)}">'
     ways = ""
     if oidc_name:
-        ways += (f'<form method="post">{hidden}{oidc_extra}<button name="way" value="oidc">'
-                 f'{icon("log-in")}Continue with {escape(oidc_name)}</button></form>')
+        ways += f'<form method="post">{hidden}{oidc_extra}<button name="way" value="oidc">{icon("log-in")}Continue with {escape(oidc_name)}</button></form>'
     if email:
-        ways += (f'<form method="post">{hidden}{_input(EMAIL_FIELD, True)}{oidc_extra}<button name="way" value="email">'
-                 f'{icon("mail")}Send me a code</button></form>')
+        ways += (
+            f'<form method="post">{hidden}{_input(EMAIL_FIELD, True)}{oidc_extra}<button name="way" value="email">{icon("mail")}Send me a code</button></form>'
+        )
     if fields:
         target = f' action="{escape(action)}"' if action else ""
-        form = (f'<form method="post"{target}>{hidden}{_inputs(fields)}<button name="way" value="form">'
-                f'{icon("log-in")}Authorize</button></form>')
-        ways += (f'<details{" open" if error else ""}><summary>{escape(form_group)}</summary>{form}</details>'
-                 if oidc_name or email else form)
-    return _page(service_name, "Sign in",
-                 f'{err}<p class="consent"><b>{escape(client_name)}</b> wants access to your {escape(service_name)}. '
-                 f'After login you will be sent to <b class="host">{escape(redirect_host)}</b>. '
-                 '<span class="warn">Only continue if you started this.</span></p>'
-                 + (f'<p class="consent">{escape(note)}</p>' if note else "")
-                 + ways, status, theme)
+        form = f'<form method="post"{target}>{hidden}{_inputs(fields)}<button name="way" value="form">{icon("log-in")}Authorize</button></form>'
+        ways += f"<details{' open' if error else ''}><summary>{escape(form_group)}</summary>{form}</details>" if oidc_name or email else form
+    return _page(
+        service_name,
+        "Sign in",
+        f'{err}<p class="consent"><b>{escape(client_name)}</b> wants access to your {escape(service_name)}. '
+        f'After login you will be sent to <b class="host">{escape(redirect_host)}</b>. '
+        '<span class="warn">Only continue if you started this.</span></p>' + (f'<p class="consent">{escape(note)}</p>' if note else "") + ways,
+        status,
+        theme,
+    )
 
 
-def code_page(*, service_name: str, round_id: str, address: str, client_name: str, redirect_host: str, error: str = "",
-              status: int = 200, theme: PageTheme | None = None) -> HTMLResponse:
+def code_page(
+    *, service_name: str, round_id: str, address: str, client_name: str, redirect_host: str, error: str = "", status: int = 200, theme: PageTheme | None = None
+) -> HTMLResponse:
     """Where the code from the mail is typed in. It looks the same for an address that got none."""
     err = f'<p class="error" role="alert">{escape(error)}</p>' if error else ""
     start = f'<form method="post" action="/login/code"><input type="hidden" name="id" value="{escape(round_id)}">'
-    return _page(service_name, "Sign in",
-                 f'{err}<p class="consent">If <b>{escape(address)}</b> may sign in, a code is on its way there. Type it in here, '
-                 'in this browser; you can read the mail on any device.</p>'
-                 f'<p class="consent">It lets <b>{escape(client_name)}</b> use your {escape(service_name)} and sends you to '
-                 f'<b class="host">{escape(redirect_host)}</b>. <span class="warn">Only continue if you started this.</span></p>'
-                 f'{start}{_input(CODE_FIELD, True)}<button name="way" value="code">{icon("log-in")}Authorize</button></form>'
-                 f'{start}<button class="quiet" name="way" value="again">Send a new code</button></form>', status, theme)
+    return _page(
+        service_name,
+        "Sign in",
+        f'{err}<p class="consent">If <b>{escape(address)}</b> may sign in, a code is on its way there. Type it in here, '
+        "in this browser; you can read the mail on any device.</p>"
+        f'<p class="consent">It lets <b>{escape(client_name)}</b> use your {escape(service_name)} and sends you to '
+        f'<b class="host">{escape(redirect_host)}</b>. <span class="warn">Only continue if you started this.</span></p>'
+        f'{start}{_input(CODE_FIELD, True)}<button name="way" value="code">{icon("log-in")}Authorize</button></form>'
+        f'{start}<button class="quiet" name="way" value="again">Send a new code</button></form>',
+        status,
+        theme,
+    )
 
 
-def dead_end_page(service_name: str, heading: str, what: str, status: int, *, interrupted: bool = True,
-                  theme: PageTheme | None = None) -> HTMLResponse:
+def dead_end_page(service_name: str, heading: str, what: str, status: int, *, interrupted: bool = True, theme: PageTheme | None = None) -> HTMLResponse:
     """A login that can't continue from here. The usual cause is the MCP client interrupting its own
     flow (claude.ai asking you to log in to claude.ai partway through, then dropping the finished login),
     so say that it isn't the server's fault and give the fix. With `interrupted=False` (the sign-in at an
     identity provider failed) only `what` is shown, which names the cause and the next step."""
-    steps = ("<div class=\"steps\">"
-             "<p><b>Why</b>Your app most likely interrupted its own login, for example by asking you to "
-             "log in to the app itself partway through, and then lost track of this one. Nothing is wrong "
-             "with this server.</p><p><b>Fix</b>Go back to your app and use its Reconnect button, or "
-             "remove the connector and add it again. Being logged in to the app first avoids the "
-             "interruption.</p></div>") if interrupted else ""
-    return _page(service_name, "Login can't continue",
-                 f'<h2>{escape(heading)}</h2><p class="consent">{escape(what)}</p>{steps}', status, theme)
+    steps = (
+        (
+            '<div class="steps">'
+            "<p><b>Why</b>Your app most likely interrupted its own login, for example by asking you to "
+            "log in to the app itself partway through, and then lost track of this one. Nothing is wrong "
+            "with this server.</p><p><b>Fix</b>Go back to your app and use its Reconnect button, or "
+            "remove the connector and add it again. Being logged in to the app first avoids the "
+            "interruption.</p></div>"
+        )
+        if interrupted
+        else ""
+    )
+    return _page(service_name, "Login can't continue", f'<h2>{escape(heading)}</h2><p class="consent">{escape(what)}</p>{steps}', status, theme)

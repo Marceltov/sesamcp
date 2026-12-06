@@ -25,8 +25,8 @@ def put(uploads, made, *messages):
         if not sent:
             await asyncio.sleep(60)
         return sent.pop(0)
-    scope = {"type": "http", "method": "PUT", "path": "/", "query_string": b"", "headers": [],
-             "path_params": {"token": made["upload_url"].rsplit("/", 1)[-1]}}
+
+    scope = {"type": "http", "method": "PUT", "path": "/", "query_string": b"", "headers": [], "path_params": {"token": made["upload_url"].rsplit("/", 1)[-1]}}
     return asyncio.run(uploads.receive(Request(scope, receive))).status_code
 
 
@@ -128,8 +128,14 @@ def test_who_holds_more_makes_room_for_who_holds_less(tmp_path):
 def test_a_body_that_dawdles_makes_room_too(tmp_path):
     u = Uploads(tmp_path / "w", base_url="https://x.test", max_bytes=100, max_total_bytes=200)
     slow = u.create(owner_of("a", "1"), "f")
-    scope = lambda made: {"type": "http", "method": "PUT", "path": "/", "query_string": b"", "headers": [],  # noqa: E731
-                          "path_params": {"token": made["upload_url"].rsplit("/", 1)[-1]}}
+    scope = lambda made: {
+        "type": "http",
+        "method": "PUT",
+        "path": "/",
+        "query_string": b"",
+        "headers": [],  # noqa: E731
+        "path_params": {"token": made["upload_url"].rsplit("/", 1)[-1]},
+    }
 
     async def main():
         first = [{"type": "http.request", "body": b"x" * 99, "more_body": True}]
@@ -140,11 +146,14 @@ def test_a_body_that_dawdles_makes_room_too(tmp_path):
         async def send(made, size):
             async def receive():
                 return {"type": "http.request", "body": b"x" * size}
+
             return (await u.receive(Request(scope(made), receive))).status_code
+
         waiting = asyncio.create_task(u.receive(Request(scope(slow), dawdle)))
         await asyncio.sleep(0.05)
         assert await send(u.create(owner_of("b", "1"), "f"), 60) == 201
         assert await send(u.create(owner_of("c", "1"), "f"), 60) == 201
         assert (await asyncio.wait_for(waiting, 2)).status_code == 503
+
     asyncio.run(main())
     assert u._bytes == 120 and len(left(u)) == 2

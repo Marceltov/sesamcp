@@ -55,6 +55,7 @@ def test_a_refused_file_may_be_sent_again(server, ada):
 
     def chunks(n):
         yield b"x" * n
+
     for data, status in ((b"", 400), (b"four", 400), (b"sixsix", 400), (b"x" * 1001, 413), (chunks(1001), 413)):
         try:
             assert put(made, data).status_code == status
@@ -91,9 +92,16 @@ def test_uploads_are_taken_together_or_not_at_all(server, ada):
     assert [f["filename"] for f in read(server, ada, *ids)["structuredContent"]["files"]] == ["a.txt", "b.txt"]
 
 
-@pytest.mark.parametrize("arguments, says", [
-    ({"filename": ""}, "filename"), ({"filename": "a/.."}, "filename"), ({"filename": "x" * 201}, "filename"),
-    ({"filename": "a", "size": 0}, "size"), ({"filename": "a", "size": 1001}, "limit of 1000 bytes")])
+@pytest.mark.parametrize(
+    "arguments, says",
+    [
+        ({"filename": ""}, "filename"),
+        ({"filename": "a/.."}, "filename"),
+        ({"filename": "x" * 201}, "filename"),
+        ({"filename": "a", "size": 0}, "size"),
+        ({"filename": "a", "size": 1001}, "limit of 1000 bytes"),
+    ],
+)
 def test_uploads_that_are_not_made(server, ada, arguments, says):
     assert says in refused(server, ada, "create_upload", **arguments)
 

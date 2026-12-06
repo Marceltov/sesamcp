@@ -20,8 +20,7 @@ CLIENT_SECRET = "secret-1"
 class FakeProvider:
     key: rsa.RSAPrivateKey = field(default_factory=lambda: rsa.generate_private_key(public_exponent=65537, key_size=2048))
     kid: str = "k1"
-    claims: dict = field(default_factory=lambda: {"sub": "u-1", "preferred_username": "marcel",
-                                                  "groups": ["trading"], "email": "m@example.org"})
+    claims: dict = field(default_factory=lambda: {"sub": "u-1", "preferred_username": "marcel", "groups": ["trading"], "email": "m@example.org"})
     codes: dict = field(default_factory=dict)  # code -> nonce, set by the test from the authorize URL
     token_error: str | None = None
     overrides: dict = field(default_factory=dict)  # claim overrides for the next token (aud, iss, exp, nonce)
@@ -38,17 +37,22 @@ class FakeProvider:
     def id_token(self, nonce: str) -> str:
         now = int(time.time())
         profile = {k: v for k, v in self.claims.items() if k not in self.claims_in_userinfo_only}
-        claims = {"iss": ISSUER, "aud": CLIENT_ID, "iat": now, "exp": now + 300, "nonce": nonce, **profile,
-                  **self.overrides}
+        claims = {"iss": ISSUER, "aud": CLIENT_ID, "iat": now, "exp": now + 300, "nonce": nonce, **profile, **self.overrides}
         return jwt.encode(claims, self.sign_with or self.key, algorithm="RS256", headers={"kid": self.kid})
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path.endswith("/.well-known/openid-configuration"):
-            return httpx.Response(200, json={"issuer": ISSUER, "authorization_endpoint": "https://idp.example/authorize/",
-                                             "token_endpoint": "https://idp.example/token/",
-                                             "jwks_uri": "https://idp.example/jwks/",
-                                             "userinfo_endpoint": "https://idp.example/userinfo/"})
+            return httpx.Response(
+                200,
+                json={
+                    "issuer": ISSUER,
+                    "authorization_endpoint": "https://idp.example/authorize/",
+                    "token_endpoint": "https://idp.example/token/",
+                    "jwks_uri": "https://idp.example/jwks/",
+                    "userinfo_endpoint": "https://idp.example/userinfo/",
+                },
+            )
         if path == "/userinfo/":
             if request.headers.get("authorization") != "Bearer at":
                 return httpx.Response(401)

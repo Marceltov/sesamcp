@@ -44,28 +44,58 @@ SPEC = {
     "info": {"title": "Pets", "version": "2.5.1 (build 9)"},
     "paths": {
         "/pets": {
-            "get": op("listPets", "List pets.", [query("cursor"), query("tag", {"type": "array", "items": TEXT}),
-                                                 query("ids", {"type": "array", "items": TEXT}, style="form", explode=False),
-                                                 {"name": "X-Version", "in": "header", "schema": TEXT}]),
-            "post": op("createPet", "Create a pet.", body={
-                "text/csv": {"schema": TEXT},
-                "application/json": {"schema": {"allOf": [
-                    obj(["name"], name=TEXT, owner={"$ref": "#/components/schemas/Owner"}),
-                    {"oneOf": [obj(["kind", "indoor"], kind={"type": "string", "enum": ["cat"]}, indoor={"type": "boolean"}),
-                               obj(["kind"], kind={"type": "string", "enum": ["dog"]}, breed=TEXT)]}]}}})},
+            "get": op(
+                "listPets",
+                "List pets.",
+                [
+                    query("cursor"),
+                    query("tag", {"type": "array", "items": TEXT}),
+                    query("ids", {"type": "array", "items": TEXT}, style="form", explode=False),
+                    {"name": "X-Version", "in": "header", "schema": TEXT},
+                ],
+            ),
+            "post": op(
+                "createPet",
+                "Create a pet.",
+                body={
+                    "text/csv": {"schema": TEXT},
+                    "application/json": {
+                        "schema": {
+                            "allOf": [
+                                obj(["name"], name=TEXT, owner={"$ref": "#/components/schemas/Owner"}),
+                                {
+                                    "oneOf": [
+                                        obj(["kind", "indoor"], kind={"type": "string", "enum": ["cat"]}, indoor={"type": "boolean"}),
+                                        obj(["kind"], kind={"type": "string", "enum": ["dog"]}, breed=TEXT),
+                                    ]
+                                },
+                            ]
+                        }
+                    },
+                },
+            ),
+        },
         "/pets/{petId}": {
             "parameters": [path("petId")],
             "get": op("getPet", "One pet."),
             "put": op("replacePet", "Replace."),
             "patch": op("updatePet", "Update.", body={"application/json": {"schema": {"$ref": "#/components/schemas/Change"}}}),
-            "delete": op("deletePet", "Delete.")},
+            "delete": op("deletePet", "Delete."),
+        },
         "/pets/search": {"post": op("searchPets", "Search.", body={"application/json": {"schema": obj(text=TEXT)}})},
         "/pets/{id}/move": {"put": op("movePet", "Move.", [path("id")], {"application/json": {"schema": obj(["id"], id=TEXT)}})},
         "/pets/{petId}/owners/{ownerId}": {"delete": op("detachOwner", "Detach.", [path("petId"), path("ownerId")])},
-        "/pets/{petId}/photo": {"post": op("addPhoto", "Add a photo.", [path("petId"), query("note")], {
-            "multipart/form-data": {"schema": obj(["photo"], photo=FILE, title=TEXT, kind={"type": "string", "enum": ["photo"]})}})},
-        "/pets/{petId}/photos": {"post": op("addPhotos", "Add photos.", [path("petId")], {
-            "multipart/form-data": {"schema": obj(photos={"type": "array", "items": FILE})}})},
+        "/pets/{petId}/photo": {
+            "post": op(
+                "addPhoto",
+                "Add a photo.",
+                [path("petId"), query("note")],
+                {"multipart/form-data": {"schema": obj(["photo"], photo=FILE, title=TEXT, kind={"type": "string", "enum": ["photo"]})}},
+            )
+        },
+        "/pets/{petId}/photos": {
+            "post": op("addPhotos", "Add photos.", [path("petId")], {"multipart/form-data": {"schema": obj(photos={"type": "array", "items": FILE})}})
+        },
         "/pets/note": {"post": op("addNote", "Plain text.", body={"text/plain": {"schema": TEXT}})},
         "/pets/form": {"post": op("sendForm", "A form.", body={"application/x-www-form-urlencoded": {"schema": obj(a=TEXT, b=TEXT)}})},
         "/pets/tags": {"put": op("setTags", "A list.", body={"application/json": {"schema": {"type": "array", "items": TEXT}}})},
@@ -74,10 +104,13 @@ SPEC = {
         "/admin/reset": {"post": op("resetAll", "Wipe.")},
         "/broken": {"get": op("getBroken", "To be removed.")},
     },
-    "components": {"schemas": {
-        "Owner": obj(name=TEXT, pet={"$ref": "#/components/schemas/Change"}),
-        "Change": obj(name={"type": "string", "nullable": True, "description": "The new name."}, id={"type": "integer", "readOnly": True}),
-        "Unused": obj(x=TEXT)}},
+    "components": {
+        "schemas": {
+            "Owner": obj(name=TEXT, pet={"$ref": "#/components/schemas/Change"}),
+            "Change": obj(name={"type": "string", "nullable": True, "description": "The new name."}, id={"type": "integer", "readOnly": True}),
+            "Unused": obj(x=TEXT),
+        }
+    },
 }
 
 
@@ -107,10 +140,10 @@ class Backend:
                 n = int(self.headers.get("content-length") or 0)
                 raw = self.rfile.read(n)
                 u = urlsplit(self.path)
-                seen = {"method": self.command, "path": u.path, "query": u.query, "raw": raw,
-                        "headers": {k.lower(): v for k, v in self.headers.items()}}
+                seen = {"method": self.command, "path": u.path, "query": u.query, "raw": raw, "headers": {k.lower(): v for k, v in self.headers.items()}}
                 backend.requests.append(seen)
                 backend.answer(self, seen, {k: v[0] for k, v in parse_qs(u.query).items()})
+
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_one
 
             def send(self, status, body=b"", kind="application/json", **headers):
@@ -182,9 +215,17 @@ class Backend:
         if p == "/api/files/gone":
             return h.send(404, {"message": "no such file"})
         if p == "/api/owners":  # what redaction takes out
-            return h.send(200, {"owners": [
-                {"name": "Ada", "serial_number": "01S00A123456", "ip_address": "192.168.1.5", "home": {"ip_address": "10.0.0.1", "door": "red"}},
-                {"name": "Bob", "serial_number": 42, "ip_address": None}, {"name": "Cy", "serial_number": None}, {"name": "Di", "serial_number": "abc"}]})
+            return h.send(
+                200,
+                {
+                    "owners": [
+                        {"name": "Ada", "serial_number": "01S00A123456", "ip_address": "192.168.1.5", "home": {"ip_address": "10.0.0.1", "door": "red"}},
+                        {"name": "Bob", "serial_number": 42, "ip_address": None},
+                        {"name": "Cy", "serial_number": None},
+                        {"name": "Di", "serial_number": "abc"},
+                    ]
+                },
+            )
         if p == "/api/files/secret":
             return h.send(409, {"detail": {"serial_number": "01S00A123456", "ip_address": "192.168.1.5", "why": "busy"}})
         if p == "/api/pets" and r["method"] == "GET":
@@ -219,8 +260,16 @@ class Backend:
     def oidc(self, h, r, q, p):
         issuer = f"{self.url}/oidc/"
         if p == "/.well-known/openid-configuration":
-            return h.send(200, {"issuer": issuer, "authorization_endpoint": f"{issuer}authorize", "token_endpoint": f"{issuer}token",
-                                "jwks_uri": f"{issuer}jwks", "userinfo_endpoint": f"{issuer}userinfo"})
+            return h.send(
+                200,
+                {
+                    "issuer": issuer,
+                    "authorization_endpoint": f"{issuer}authorize",
+                    "token_endpoint": f"{issuer}token",
+                    "jwks_uri": f"{issuer}jwks",
+                    "userinfo_endpoint": f"{issuer}userinfo",
+                },
+            )
         if p == "/jwks":
             return h.send(200, {"keys": [{**json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(self.key.public_key())), "kid": "k1"}]})
         if p == "/authorize":
@@ -270,6 +319,12 @@ class Backend:
     def app_tokens(self, key: str) -> dict:
         refresh = f"rt-{len(self.requests)}"
         self.app_refreshes[refresh] = "key-anna"
-        answer = {"access_token": key, "token_type": "Bearer", "refresh_token": refresh, "expires_in": 3600,
-                  "user": {"username": "ada", "groups": ["pets"]}, **self.app_answer}
+        answer = {
+            "access_token": key,
+            "token_type": "Bearer",
+            "refresh_token": refresh,
+            "expires_in": 3600,
+            "user": {"username": "ada", "groups": ["pets"]},
+            **self.app_answer,
+        }
         return {k: v for k, v in answer.items() if v is not None}

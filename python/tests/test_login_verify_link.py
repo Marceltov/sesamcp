@@ -33,6 +33,7 @@ async def test_verify_accepts_2xx_and_keeps_values(tmp_path):
     def handler(request):
         seen.append((request.method, str(request.url), request.headers["authorization"]))
         return httpx.Response(200, json={"id": 1})
+
     grant = await hooks(tmp_path, handler).check_login({"api_key": "k1"})
     assert grant == {"api_key": "k1"} and seen == [("GET", "http://app/api/me", "Bearer k1")]
 
@@ -49,6 +50,7 @@ async def test_verify_refusal_message(tmp_path):
 async def test_verify_unreachable(tmp_path):
     def handler(request):
         raise httpx.ConnectError("down")
+
     with pytest.raises(LoginRejected, match="unreachable"):
         await hooks(tmp_path, handler).check_login({"api_key": "k1"})
 
@@ -62,8 +64,10 @@ async def test_oidc_link_returns_none_identity(tmp_path):
 
 
 async def test_oidc_without_link_returns_user(tmp_path):
-    text = ("service_name: App\nupstream: http://app/mcp\nupstream_headers: {X-User: '{user}'}\n"
-            "login:\n  oidc: {issuer: 'https://idp.example/', client_id: c, allowed_groups: [team]}\n")
+    text = (
+        "service_name: App\nupstream: http://app/mcp\nupstream_headers: {X-User: '{user}'}\n"
+        "login:\n  oidc: {issuer: 'https://idp.example/', client_id: c, allowed_groups: [team]}\n"
+    )
     h = hooks(tmp_path, lambda r: httpx.Response(200), text)
     assert h.link is False
     assert await h.check_identity({"preferred_username": "anna", "groups": ["team"]}) == {"user": "anna"}
@@ -72,10 +76,10 @@ async def test_oidc_without_link_returns_user(tmp_path):
 def test_build_provider_wires_both_ways(tmp_path):
     from sesamcp.config import Config
     from sesamcp.login import build_provider
+
     path = tmp_path / "c.yaml"
     path.write_text(CONFIG)
     service = load_service_config(path, {})
-    provider = build_provider(Config(service=service, base_url="http://localhost:8000", oauth_secret="s"),
-                              httpx.AsyncClient(), tmp_path / "o")
+    provider = build_provider(Config(service=service, base_url="http://localhost:8000", oauth_secret="s"), httpx.AsyncClient(), tmp_path / "o")
     assert provider.link is True and provider.oidc is not None and provider.fields
     assert provider.check_identity is not provider.check_login

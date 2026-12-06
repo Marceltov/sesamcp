@@ -66,16 +66,16 @@ def _answer(name: str, result: Any) -> ToolResult:
         if not result.guidance:
             return ToolResult(content=[_text(result.message)], is_error=True)
         guidance = list(result.guidance)
-        return ToolResult(content=[_text(result.message), _text({"guidance": guidance})], is_error=True,
-                          structured_content={"error": result.message, "guidance": guidance})
+        return ToolResult(
+            content=[_text(result.message), _text({"guidance": guidance})], is_error=True, structured_content={"error": result.message, "guidance": guidance}
+        )
     lines = result.get("guidance") if isinstance(result, dict) else None
     if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
         raise TypeError(f"{name}: a result needs guidance: list[str]")
     return ToolResult(content=[_text(result)], structured_content=result)
 
 
-def add_tool(mcp: FastMCP, *, output: Mapping[str, Any], name: str | None = None, read_only: bool | None = None,
-             destructive: bool | None = None) -> Callable:
+def add_tool(mcp: FastMCP, *, output: Mapping[str, Any], name: str | None = None, read_only: bool | None = None, destructive: bool | None = None) -> Callable:
     """Adds the function as a tool of `mcp`. `output` names the result's fields and their types, without guidance."""
     if "guidance" in output:
         raise ValueError("output declares guidance; it is added to every tool")
@@ -102,8 +102,15 @@ def add_tool(mcp: FastMCP, *, output: Mapping[str, Any], name: str | None = None
         run.__signature__ = signature.replace(parameters=parameters, return_annotation=inspect.Signature.empty)
         run.__annotations__ = {p.name: p.annotation for p in parameters}
         del run.__wrapped__
-        mcp.add_tool(Tool.from_function(run, name=tool_name, description=inspect.getdoc(fn), output_schema=schema,
-                                        annotations=ToolAnnotations(readOnlyHint=read_only, destructiveHint=destructive)))
+        mcp.add_tool(
+            Tool.from_function(
+                run,
+                name=tool_name,
+                description=inspect.getdoc(fn),
+                output_schema=schema,
+                annotations=ToolAnnotations(readOnlyHint=read_only, destructiveHint=destructive),
+            )
+        )
         return fn
 
     return add

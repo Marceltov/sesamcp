@@ -46,18 +46,19 @@ __all__ = ["MCP_PATH", "build_openapi_app", "build_provider", "build_proxy_app",
 log = logging.getLogger("sesamcp")
 
 
-def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"),
-                    transport: httpx.AsyncBaseTransport | None = None, **provider_overrides):
+def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"), transport: httpx.AsyncBaseTransport | None = None, **provider_overrides):
     """`transport` and `provider_overrides` are for tests (a fake upstream, failed_login_delay=0)."""
     service = config.service
     parts = urlsplit(service.upstream)
     # No total timeout: event streams and long tool calls stay open as long as the upstream keeps them.
-    client = httpx.AsyncClient(base_url=f"{parts.scheme}://{parts.netloc}", transport=transport,
-                               timeout=httpx.Timeout(connect=10, read=None, write=60, pool=10))
+    client = httpx.AsyncClient(
+        base_url=f"{parts.scheme}://{parts.netloc}", transport=transport, timeout=httpx.Timeout(connect=10, read=None, write=60, pool=10)
+    )
     provider = build_provider(config, client, store_dir, **provider_overrides)
     metadata_url = build_resource_metadata_url(AnyHttpUrl(config.base_url + MCP_PATH))
-    forwarder = Forwarder(client, parts.path or "/", lambda grant: headers_for(service, grant),
-                          service.instructions, reissue=provider.reissue if provider.remint else None)
+    forwarder = Forwarder(
+        client, parts.path or "/", lambda grant: headers_for(service, grant), service.instructions, reissue=provider.reissue if provider.remint else None
+    )
     gate = RequireAuthMiddleware(forwarder, provider.required_scopes or [], metadata_url)
 
     async def health(_: Request) -> JSONResponse:
@@ -80,9 +81,16 @@ def build_proxy_app(config: Config, store_dir: Path = Path("/data/oauth"),
         yield
         await client.aclose()
 
-    app = Starlette(routes=[*provider.get_routes(mcp_path=MCP_PATH), Route("/health", health),
-                            Route("/favicon.ico", favicon), Route(MCP_PATH, gate, methods=["GET", "POST", "DELETE"])],
-                    middleware=provider.get_middleware(), lifespan=lifespan)
+    app = Starlette(
+        routes=[
+            *provider.get_routes(mcp_path=MCP_PATH),
+            Route("/health", health),
+            Route("/favicon.ico", favicon),
+            Route(MCP_PATH, gate, methods=["GET", "POST", "DELETE"]),
+        ],
+        middleware=provider.get_middleware(),
+        lifespan=lifespan,
+    )
     return OriginMiddleware(BearerPrefixMiddleware(app), config.base_url, MCP_PATH)
 
 
@@ -108,6 +116,7 @@ def spec_values(header: str | SpecHeader, spec: dict) -> str:
         if pattern and not part:
             raise ConfigError(f"openapi.headers: {m.group(1)} is {found!r}, which {pattern} does not match")
         return part.group(1) if part else found
+
     return re.sub(r"\{spec\.([\w.-]+)\}", value, text)
 
 
@@ -148,10 +157,16 @@ def _slug(text: str) -> str:
     return re.sub(r"_+", "_", re.sub(r"[^a-zA-Z0-9_]", "", re.sub(r"[\s\-.]+", "_", text))).strip("_")
 
 
-def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, env: dict | None = None,
-                      api_transport: httpx2.AsyncBaseTransport | None = None,
-                      spec_transport: httpx2.BaseTransport | None = None,
-                      http_app_args: dict | None = None, **provider_overrides):
+def build_openapi_app(
+    config: Config,
+    store_dir: Path = Path("/data/oauth"),
+    *,
+    env: dict | None = None,
+    api_transport: httpx2.AsyncBaseTransport | None = None,
+    spec_transport: httpx2.BaseTransport | None = None,
+    http_app_args: dict | None = None,
+    **provider_overrides,
+):
     """Tools generated from the app's spec, behind the config's sign-in. A spec that can't be loaded
     gives the error server instead, which says why over a live connection."""
     service, openapi = config.service, config.service.openapi
@@ -185,19 +200,33 @@ def build_openapi_app(config: Config, store_dir: Path = Path("/data/oauth"), *, 
     if provider.remint:  # login.oidc.credential.renew
         transport = Reissuing(api_transport or httpx2.AsyncHTTPTransport(), headers, provider.reissue)
     try:
-        mcp = build_server(name=name, service_name=service.service_name, spec=spec, headers_for=headers,
-                           toolsets=toolsets, auth=provider, static_variable=service.static_tokens,
-                           never_exposed=tuple(openapi.never_exposed), toolset_prefix=openapi.toolset_prefix,
-                           max_file_bytes=openapi.max_file_bytes, max_upload_bytes=openapi.max_upload_bytes, uploads_dir=store_dir / "uploads",
-                           fetch_hosts=openapi.fetch_hosts, fetch_private=openapi.fetch_private,
-                           discovery=openapi.discovery, direct=openapi.direct, redact=openapi.redact.remove,
-                           mask={k: (m.first, m.last) for k, m in openapi.redact.mask.items()},
-                           guides=openapi.guides, annotation_sets=openapi.annotation_sets,
-                           instructions=service.instructions, permission_hint=service.permission_hint,
-                           icons=[Icon(src=str(i.src), mime_type=i.mime_type, sizes=i.sizes) for i in service.icons] or None,
-                           favicon=str(service.favicon) if service.favicon else None,
-                           client=httpx2.AsyncClient(base_url=openapi.api_url, transport=transport, timeout=60,
-                                                     headers=static_headers))
+        mcp = build_server(
+            name=name,
+            service_name=service.service_name,
+            spec=spec,
+            headers_for=headers,
+            toolsets=toolsets,
+            auth=provider,
+            static_variable=service.static_tokens,
+            never_exposed=tuple(openapi.never_exposed),
+            toolset_prefix=openapi.toolset_prefix,
+            max_file_bytes=openapi.max_file_bytes,
+            max_upload_bytes=openapi.max_upload_bytes,
+            uploads_dir=store_dir / "uploads",
+            fetch_hosts=openapi.fetch_hosts,
+            fetch_private=openapi.fetch_private,
+            discovery=openapi.discovery,
+            direct=openapi.direct,
+            redact=openapi.redact.remove,
+            mask={k: (m.first, m.last) for k, m in openapi.redact.mask.items()},
+            guides=openapi.guides,
+            annotation_sets=openapi.annotation_sets,
+            instructions=service.instructions,
+            permission_hint=service.permission_hint,
+            icons=[Icon(src=str(i.src), mime_type=i.mime_type, sizes=i.sizes) for i in service.icons] or None,
+            favicon=str(service.favicon) if service.favicon else None,
+            client=httpx2.AsyncClient(base_url=openapi.api_url, transport=transport, timeout=60, headers=static_headers),
+        )
     except Exception as e:  # noqa: BLE001 — the spec may hold what no tool can be made of
         return failed(e)
     return build_http_app(mcp, "both", path=MCP_PATH, allowed_hosts=allowed_hosts(env or {}) or None, **http_app_args)

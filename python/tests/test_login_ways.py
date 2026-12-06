@@ -51,9 +51,12 @@ class App:
         self.seen.append(request)
         name = request.url.path.strip("/").split("/")[0]
         status, body = self.status.get(name, (200, None))
-        return httpx.Response(status, json=body if body is not None else {
-            "me": {}, "login": {"data": [{"token": {"token": "sess"}}]},
-            "tokens": {"data": {"token": "minted", "id": 7}}}[name])
+        return httpx.Response(
+            status,
+            json=body
+            if body is not None
+            else {"me": {}, "login": {"data": [{"token": {"token": "sess"}}]}, "tokens": {"data": {"token": "minted", "id": 7}}}[name],
+        )
 
 
 def load(tmp_path, text=CONFIG):
@@ -99,10 +102,16 @@ async def test_half_a_password_login_is_refused_and_nothing_is_sent(tmp_path, mi
     assert not app.seen
 
 
-@pytest.mark.parametrize("status,expected", [
-    ({"tokens": (500, {})}, "HTTP 500"), ({"login": (429, {})}, "Too many attempts."),
-    ({"login": (401, {"error": {"code": "WRONG"}})}, "Wrong email or password."),
-    ({"tokens": (200, {"data": {}})}, "holds no"), ({"login": (200, [1])}, "holds no")])
+@pytest.mark.parametrize(
+    "status,expected",
+    [
+        ({"tokens": (500, {})}, "HTTP 500"),
+        ({"login": (429, {})}, "Too many attempts."),
+        ({"login": (401, {"error": {"code": "WRONG"}})}, "Wrong email or password."),
+        ({"tokens": (200, {"data": {}})}, "holds no"),
+        ({"login": (200, [1])}, "holds no"),
+    ],
+)
 async def test_a_failing_step_gives_no_grant(tmp_path, status, expected):
     with pytest.raises(LoginRejected, match=expected):
         await hooks(tmp_path, App(**status)).check_login({**EMPTY, "email": "a", "password": "p"}, WHO)
@@ -127,10 +136,16 @@ def test_a_revoke_that_would_hit_a_pasted_key_is_refused(tmp_path):
         load(tmp_path, CONFIG.replace("tokens/{key_id}", "tokens/current"))
 
 
-@pytest.mark.parametrize("old,new,match", [
-    ("    fields: [api_key]\n", "", "fields"), ("fields: [api_key]", "fields: [api_key, email]", "email"),
-    ("fields: [api_key]", "fields: [nope]", "nope"), ("{session}", "{key_id}", "key_id"),
-    ("take: {api_key: data.token, key_id: data.id}", "take: {key_id: data.id}", "api_key")])
+@pytest.mark.parametrize(
+    "old,new,match",
+    [
+        ("    fields: [api_key]\n", "", "fields"),
+        ("fields: [api_key]", "fields: [api_key, email]", "email"),
+        ("fields: [api_key]", "fields: [nope]", "nope"),
+        ("{session}", "{key_id}", "key_id"),
+        ("take: {api_key: data.token, key_id: data.id}", "take: {key_id: data.id}", "api_key"),
+    ],
+)
 def test_a_config_that_cannot_work_is_refused(tmp_path, old, new, match):
     with pytest.raises(ConfigError, match=match):
         load(tmp_path, CONFIG.replace(old, new))
@@ -146,6 +161,7 @@ def test_pick_follows_names_and_list_positions():
 
 async def test_an_account_is_kept_as_a_hash_of_this_deployment(tmp_path):
     from sesamcp.login import _account
+
     one, again, other = _account("s1", [" A@b.c"]), _account("s1", ["a@B.C "]), _account("s2", ["a@b.c"])
     assert one == again != other and "a@b.c" not in str(one)
     assert _account("s1", ["", " "]) == {}

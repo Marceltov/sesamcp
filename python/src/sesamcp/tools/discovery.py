@@ -22,14 +22,17 @@ from sesamcp.tools.select import toolset_of
 SEARCH, READ, WRITE, DESTROY = "search_tools", "call_read", "call_write", "call_destructive"
 NAMES = (SEARCH, READ, WRITE, DESTROY)
 # The same texts as typescript/src/service/discovery.ts.
-SEARCH_TEXT = ("Finds this server's tools by words of their names and descriptions, in every toolset or in one. Each comes "
-               "with its description, annotations (readOnlyHint, destructiveHint, idempotentHint, openWorldHint), input "
-               "schema, and `call`: the tool that calls it (call_read, call_write or call_destructive). Without a query, "
-               "every tool of the toolset; without a query and a toolset, the toolsets with their tools' names.")
-CALL_TEXT = ("Calls a tool {what}, by its name from search_tools, with the arguments its input schema describes. Other "
-             "tools are refused: search_tools says which call tool each takes.")
-WHAT = {READ: "that only reads", WRITE: "that changes something but destroys nothing",
-        DESTROY: "that destroys or replaces something, or can't be taken back"}
+SEARCH_TEXT = (
+    "Finds this server's tools by words of their names and descriptions, in every toolset or in one. Each comes "
+    "with its description, annotations (readOnlyHint, destructiveHint, idempotentHint, openWorldHint), input "
+    "schema, and `call`: the tool that calls it (call_read, call_write or call_destructive). Without a query, "
+    "every tool of the toolset; without a query and a toolset, the toolsets with their tools' names."
+)
+CALL_TEXT = (
+    "Calls a tool {what}, by its name from search_tools, with the arguments its input schema describes. Other "
+    "tools are refused: search_tools says which call tool each takes."
+)
+WHAT = {READ: "that only reads", WRITE: "that changes something but destroys nothing", DESTROY: "that destroys or replaces something, or can't be taken back"}
 QUERY = "Words of the tool's name or description; empty for every tool."
 TOOLSET = "Only tools of this toolset."
 LIMIT = "How many tools at most."
@@ -45,8 +48,15 @@ class Entry:
 
     def found(self) -> dict:
         hints = self.tool.annotations.model_dump(by_alias=True, exclude_none=True)
-        return {"name": self.name, "toolset": self.toolset, "description": self.tool.description or "",
-                "annotations": hints, "inputSchema": self.tool.parameters, "call": self.call, "direct": self.direct}
+        return {
+            "name": self.name,
+            "toolset": self.toolset,
+            "description": self.tool.description or "",
+            "annotations": hints,
+            "inputSchema": self.tool.parameters,
+            "call": self.call,
+            "direct": self.direct,
+        }
 
 
 def words(text: str) -> list[str]:
@@ -72,8 +82,12 @@ def _answer(result: dict) -> ToolResult:
 
 
 def _hints(call: str, entries: list[Entry]) -> ToolAnnotations:
-    return ToolAnnotations(read_only_hint=call == READ, destructive_hint=call == DESTROY, idempotent_hint=call == READ,
-                           open_world_hint=any(e.tool.annotations.open_world_hint for e in entries if e.call == call))
+    return ToolAnnotations(
+        read_only_hint=call == READ,
+        destructive_hint=call == DESTROY,
+        idempotent_hint=call == READ,
+        open_world_hint=any(e.tool.annotations.open_world_hint for e in entries if e.call == call),
+    )
 
 
 def add_discovery(mcp, generated: list[tuple[Any, str, str | None]], prefix: str, direct: Collection[str] = ()) -> None:
@@ -86,14 +100,15 @@ def add_discovery(mcp, generated: list[tuple[Any, str, str | None]], prefix: str
     mcp.disable(names={e.name for e in entries if not e.direct}, components={"tool"})
     toolsets = sorted({e.toolset for e in entries})
 
-    async def search_tools(query: Annotated[str, Field(description=QUERY)] = "",
-                           toolset: Annotated[str | None, Field(description=TOOLSET)] = None,
-                           limit: Annotated[int, Field(ge=1, le=50, description=LIMIT)] = 10) -> ToolResult:
+    async def search_tools(
+        query: Annotated[str, Field(description=QUERY)] = "",
+        toolset: Annotated[str | None, Field(description=TOOLSET)] = None,
+        limit: Annotated[int, Field(ge=1, le=50, description=LIMIT)] = 10,
+    ) -> ToolResult:
         if toolset is not None and toolset.lower() not in toolsets:
             raise ToolError(f"No toolset {toolset!r}: there are {', '.join(toolsets)}.")
         if not words(query) and toolset is None:
-            return _answer({"toolsets": [{"name": t, "tools": sorted(e.name for e in entries if e.toolset == t)}
-                                         for t in toolsets]})
+            return _answer({"toolsets": [{"name": t, "tools": sorted(e.name for e in entries if e.toolset == t)} for t in toolsets]})
         return _answer(search(entries, query, toolset, limit))
 
     async def call(how: str, name: str, arguments: dict | None) -> ToolResult:
@@ -106,9 +121,11 @@ def add_discovery(mcp, generated: list[tuple[Any, str, str | None]], prefix: str
         return entry.tool._apply_result_transforms(result)
 
     def caller(how: str):
-        async def call_one(name: Annotated[str, Field(description=NAME)],
-                           arguments: Annotated[dict[str, Any] | None, Field(description=ARGUMENTS)] = None) -> ToolResult:
+        async def call_one(
+            name: Annotated[str, Field(description=NAME)], arguments: Annotated[dict[str, Any] | None, Field(description=ARGUMENTS)] = None
+        ) -> ToolResult:
             return await call(how, name, arguments)
+
         call_one.__name__ = how
         return call_one
 
@@ -116,5 +133,6 @@ def add_discovery(mcp, generated: list[tuple[Any, str, str | None]], prefix: str
     mcp.add_tool(Tool.from_function(search_tools, description=SEARCH_TEXT, output_schema=None, annotations=found))
     for how in (READ, WRITE, DESTROY):
         if any(e.call == how for e in entries):
-            mcp.add_tool(Tool.from_function(caller(how), name=how, description=CALL_TEXT.format(what=WHAT[how]),
-                                            output_schema=None, annotations=_hints(how, entries)))
+            mcp.add_tool(
+                Tool.from_function(caller(how), name=how, description=CALL_TEXT.format(what=WHAT[how]), output_schema=None, annotations=_hints(how, entries))
+            )

@@ -7,8 +7,7 @@ SPEC = json.loads((Path(__file__).parent.parent / "specs" / "petstore.json").rea
 
 
 def ops(spec):
-    return {op["operationId"] for item in spec["paths"].values() for op in item.values()
-            if isinstance(op, dict) and "operationId" in op}
+    return {op["operationId"] for item in spec["paths"].values() for op in item.values() if isinstance(op, dict) and "operationId" in op}
 
 
 def test_toolset_of():
@@ -53,6 +52,7 @@ def test_json_is_preferred_over_other_bodies():
     body = {"content": {"multipart/form-data": {"schema": {}}, "application/json": {"schema": {"type": "object"}}}}
     spec = {"paths": {"/a": {"post": {"operationId": "a", "requestBody": body}}}}
     from sesamcp.tools.select import select_operations
+
     out = select_operations(spec, toolsets=None)
     assert list(out["paths"]["/a"]["post"]["requestBody"]["content"]) == ["application/json"]
     assert len(body["content"]) == 2

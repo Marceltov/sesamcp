@@ -20,8 +20,7 @@ from sesamcp.proxy.inject import inject_instructions
 log = logging.getLogger("sesamcp")
 
 # RFC 9110 hop-by-hop headers, plus what httpx sets itself or we replace.
-HOP_BY_HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade",
-              "proxy-authorization", "proxy-authenticate", "proxy-connection"}
+HOP_BY_HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-authenticate", "proxy-connection"}
 REQUEST_DROP = HOP_BY_HOP | {"host", "authorization", "content-length"}
 
 
@@ -66,8 +65,9 @@ def _is_initialize(body: bytes) -> bool:
 
 async def _json(send, status: int, obj: dict) -> None:
     body = json.dumps(obj).encode()
-    await send({"type": "http.response.start", "status": status,
-                "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+    await send(
+        {"type": "http.response.start", "status": status, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]}
+    )
     await send({"type": "http.response.body", "body": body})
 
 
@@ -75,9 +75,14 @@ class Forwarder:
     """Pure ASGI app for /mcp. Expects scope["user"] from the auth middleware, carrying the grant in its
     access token's claims (mcp-login-oauth); `headers_for(grant)` says what to add upstream."""
 
-    def __init__(self, upstream: httpx.AsyncClient, path: str,
-                 headers_for: Callable[[dict], list[tuple[bytes, bytes]]], instructions: str | None = None,
-                 reissue: Callable[[str, dict], Awaitable[dict | None]] | None = None):
+    def __init__(
+        self,
+        upstream: httpx.AsyncClient,
+        path: str,
+        headers_for: Callable[[dict], list[tuple[bytes, bytes]]],
+        instructions: str | None = None,
+        reissue: Callable[[str, dict], Awaitable[dict | None]] | None = None,
+    ):
         self.upstream = upstream
         self.path = path
         self.headers_for = headers_for
@@ -117,8 +122,7 @@ class Forwarder:
         drop = REQUEST_DROP | _connection_listed(scope["headers"]) | {k.decode("latin-1") for k, _ in added}
         headers = [(k, v) for k, v in scope["headers"] if k.decode("latin-1").lower() not in drop] + added
         query = scope.get("query_string", b"").decode("latin-1")
-        request = self.upstream.build_request(scope["method"], self.path + (f"?{query}" if query else ""),
-                                              headers=headers, content=body)
+        request = self.upstream.build_request(scope["method"], self.path + (f"?{query}" if query else ""), headers=headers, content=body)
         return await self.upstream.send(request, stream=True)
 
     async def _rewritten(self, response: httpx.Response, send) -> None:
@@ -129,15 +133,18 @@ class Forwarder:
     async def _send_whole(self, response: httpx.Response, body: bytes, send) -> None:
         drop = HOP_BY_HOP | _connection_listed(response.headers.raw) | {"content-length", "content-encoding"}
         headers = [(k, v) for k, v in response.headers.raw if k.decode("latin-1").lower() not in drop]
-        await send({"type": "http.response.start", "status": response.status_code,
-                    "headers": [*headers, (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.start", "status": response.status_code, "headers": [*headers, (b"content-length", str(len(body)).encode())]})
         await send({"type": "http.response.body", "body": body})
 
     async def _stream(self, response: httpx.Response, receive, send) -> None:
         resp_drop = HOP_BY_HOP | _connection_listed(response.headers.raw)
-        await send({"type": "http.response.start", "status": response.status_code,
-                    "headers": [(k, v) for k, v in response.headers.raw
-                                if k.decode("latin-1").lower() not in resp_drop]})
+        await send(
+            {
+                "type": "http.response.start",
+                "status": response.status_code,
+                "headers": [(k, v) for k, v in response.headers.raw if k.decode("latin-1").lower() not in resp_drop],
+            }
+        )
 
         async def pump():
             async for chunk in response.aiter_raw():

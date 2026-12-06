@@ -22,6 +22,7 @@ def out():
 def access(out):
     async def allowed(person):
         return person not in out
+
     return Access(MemoryStore(), token_prefix="t_", allowed=allowed)
 
 
@@ -37,6 +38,7 @@ async def test_an_expired_token_is_refused(access, monkeypatch):
         @classmethod
         def now(cls, tz=None):
             return datetime.now(UTC) + timedelta(days=1, seconds=1)
+
     monkeypatch.setattr(module, "datetime", Later)
     assert await call(access, made["token"]) is None
 
@@ -72,6 +74,7 @@ async def test_a_result_without_guidance_is_an_error(caplog):
     @add_tool(mcp, output={})
     async def bad(who: Who):
         return {}
+
     with pytest.MonkeyPatch.context() as m:
         m.setattr("sesamcp.toolkit.caller", lambda: Who("p", "P", "P via C", "c"))
         async with Client(mcp) as client:
@@ -84,10 +87,13 @@ def test_a_tool_wired_wrong_is_refused_at_start():
     with pytest.raises(ValueError, match="guidance"):
         add_tool(mcp, output={"guidance": list[str]})
     with pytest.raises(TypeError, match="first parameter"):
+
         @add_tool(mcp, output={})
         async def no_who(text: str):
             return {"guidance": []}
+
     with pytest.raises(TypeError, match="async"):
+
         @add_tool(mcp, output={})
         def sync(who: Who):
             return {"guidance": []}

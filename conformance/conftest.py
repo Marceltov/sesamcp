@@ -44,17 +44,18 @@ class TypescriptTarget:
         base = f"{url.scheme}://{url.netloc.decode()}"
         query, mail = url.query.decode(), self.data / f"{person}.code"
         mail.unlink(missing_ok=True)
-        browser.post(f"{base}/api/auth/email-otp/send-verification-otp", headers={"origin": base},
-                     json={"email": person, "type": "sign-in", "oauth_query": query})
+        browser.post(
+            f"{base}/api/auth/email-otp/send-verification-otp", headers={"origin": base}, json={"email": person, "type": "sign-in", "oauth_query": query}
+        )
         if not mail.exists():
             return None
-        signed = browser.post(f"{base}/api/auth/sign-in/email-otp", headers={"origin": base},
-                              json={"email": person, "otp": mail.read_text(), "oauth_query": query})
+        signed = browser.post(
+            f"{base}/api/auth/sign-in/email-otp", headers={"origin": base}, json={"email": person, "otp": mail.read_text(), "oauth_query": query}
+        )
         consent = httpx.URL(base).join(signed.json()["url"])
         if consent.path != "/consent":
             return str(consent)  # this person allowed this client before
-        agreed = browser.post(f"{base}/api/auth/oauth2/consent", headers={"origin": base},
-                              json={"accept": True, "oauth_query": consent.query.decode()})
+        agreed = browser.post(f"{base}/api/auth/oauth2/consent", headers={"origin": base}, json={"accept": True, "oauth_query": consent.query.decode()})
         return agreed.json()["url"]
 
 
@@ -70,8 +71,9 @@ def server(request, tmp_path_factory):
         port = s.getsockname()[1]
     base = f"http://localhost:{port}"
     log = (data / "server.log").open("w")
-    proc = subprocess.Popen(target.command, stdout=log, stderr=subprocess.STDOUT,
-                            env={**os.environ, "PORT": str(port), "PUBLIC_URL": base, "DATA_DIR": str(data)})
+    proc = subprocess.Popen(
+        target.command, stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "PORT": str(port), "PUBLIC_URL": base, "DATA_DIR": str(data)}
+    )
     try:
         for _ in range(300):
             with contextlib.suppress(httpx.HTTPError):

@@ -74,8 +74,7 @@ class Access:
             record = await self._record(person)
             found = record["connections"].get(client_id)
             if found is None:
-                found = {"id": secrets.token_urlsafe(12), "client_id": client_id, "client_name": client_name,
-                         "created_at": _iso(datetime.now(UTC))}
+                found = {"id": secrets.token_urlsafe(12), "client_id": client_id, "client_name": client_name, "created_at": _iso(datetime.now(UTC))}
                 record["connections"][client_id] = found
                 await self._save(person, record)
         return {**grant, "connection": found["id"], "client_name": client_name}
@@ -102,8 +101,7 @@ class Access:
 
     # -- API tokens -------------------------------------------------------------------------
 
-    async def create_api_token(self, person: str, label: str, *, name: str, scope: str,
-                               expires_in_days: int | None = API_TOKEN_DAYS.default) -> dict:
+    async def create_api_token(self, person: str, label: str, *, name: str, scope: str, expires_in_days: int | None = API_TOKEN_DAYS.default) -> dict:
         """The new token (`token`, in this answer only) and what is known of it, or `{"error": why}`. None: it never expires."""
         name = name.strip()
         if not name or len(name) > 60:
@@ -114,9 +112,15 @@ class Access:
             return {"error": f"a token lives 1 to {API_TOKEN_DAYS.max} days, or has no expiry when chosen explicitly"}
         token = self.token_prefix + secrets.token_urlsafe(32)
         now = datetime.now(UTC)
-        view = {"id": secrets.token_urlsafe(12), "name": name, "scope": scope, "start": token[:len(self.token_prefix) + 4],
-                "created_at": _iso(now), "last_used_at": None,
-                "expires_at": None if expires_in_days is None else _iso(now + timedelta(days=expires_in_days))}
+        view = {
+            "id": secrets.token_urlsafe(12),
+            "name": name,
+            "scope": scope,
+            "start": token[: len(self.token_prefix) + 4],
+            "created_at": _iso(now),
+            "last_used_at": None,
+            "expires_at": None if expires_in_days is None else _iso(now + timedelta(days=expires_in_days)),
+        }
         async with self._lock:
             record = await self._record(person)
             record["tokens"][view["id"]] = {**view, "hash": _hash(token)}

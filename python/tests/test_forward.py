@@ -28,10 +28,19 @@ async def test_authorization_is_replaced_with_grant_token(trilium, upstream):
 
 
 async def test_host_and_hop_by_hop_headers_dropped(trilium, upstream):
-    r = await call(fwd_for(upstream), grant=GRANT,
-                   headers=[("Host", "proxy.example"), ("Connection", "keep-alive, x-secret"),
-                            ("Keep-Alive", "timeout=5"), ("Proxy-Authorization", "x"), ("X-Kept", "1"),
-                            ("Mcp-Session-Id", "s1"), ("Accept", "application/json, text/event-stream")])
+    r = await call(
+        fwd_for(upstream),
+        grant=GRANT,
+        headers=[
+            ("Host", "proxy.example"),
+            ("Connection", "keep-alive, x-secret"),
+            ("Keep-Alive", "timeout=5"),
+            ("Proxy-Authorization", "x"),
+            ("X-Kept", "1"),
+            ("Mcp-Session-Id", "s1"),
+            ("Accept", "application/json, text/event-stream"),
+        ],
+    )
     seen = json.loads(r.body)["headers"]
     assert seen["host"].startswith("127.0.0.1")
     assert "keep-alive" not in seen and "proxy-authorization" not in seen
@@ -54,8 +63,7 @@ async def test_stream_arrives_in_chunks(trilium, upstream):
 
 async def test_client_disconnect_closes_upstream(trilium, upstream):
     _, state = trilium
-    await asyncio.wait_for(call(fwd_for(upstream), method="GET", query=b"stream=50", grant=GRANT,
-                                disconnect_after=1), timeout=5)
+    await asyncio.wait_for(call(fwd_for(upstream), method="GET", query=b"stream=50", grant=GRANT, disconnect_after=1), timeout=5)
     for _ in range(50):
         if state.stream_closed:
             break

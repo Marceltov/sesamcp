@@ -15,7 +15,7 @@ from sesamcp.tools.files import _in_route, _in_tool, _is_text
 def masked(text: str, first: int, last: int) -> str:
     if len(text) <= first + last:
         return "*" * len(text)
-    return text[:first] + "*" * (len(text) - first - last) + text[len(text) - last:]
+    return text[:first] + "*" * (len(text) - first - last) + text[len(text) - last :]
 
 
 def redacted(value, remove: Collection[str], mask: Mapping[str, tuple[int, int]]):
@@ -51,4 +51,5 @@ def redact_hook(remove: Collection[str], mask: Mapping[str, tuple[int, int]]):
             return
         if isinstance(body, (dict, list)) and (clean := redacted(body, remove, mask)) != body:
             response._content = json.dumps(clean, ensure_ascii=False, separators=(",", ":")).encode()
+
     return redact

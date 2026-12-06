@@ -65,16 +65,26 @@ class FormField(_Strict):
         return self
 
     def to_login_field(self) -> LoginField:
-        return LoginField(self.name, self.label, type=self.type, required=self.required,
-                          autocomplete=self.autocomplete, hint=self.hint, icon=self.icon,
-                          link=(self.link.text, self.link.url) if self.link else None, path=tuple(self.path),
-                          bullets=(self.bullets.label, tuple(self.bullets.items)) if self.bullets else None,
-                          group=self.group, inputmode=self.inputmode)
+        return LoginField(
+            self.name,
+            self.label,
+            type=self.type,
+            required=self.required,
+            autocomplete=self.autocomplete,
+            hint=self.hint,
+            icon=self.icon,
+            link=(self.link.text, self.link.url) if self.link else None,
+            path=tuple(self.path),
+            bullets=(self.bullets.label, tuple(self.bullets.items)) if self.bullets else None,
+            group=self.group,
+            inputmode=self.inputmode,
+        )
 
 
 class Theme(_Strict):
     """The upstream's design on the login pages (mcp-login-oauth's PageTheme). `logo` is the path of an
     image file in the container, read once at startup and inlined."""
+
     light: dict[str, str] = {}
     dark: dict[str, str] = {}
     logo: Path | None = None
@@ -94,8 +104,9 @@ class Theme(_Strict):
                 logo = f"data:{kind};base64,{base64.b64encode(self.logo.read_bytes()).decode()}"
             except OSError as e:
                 raise ValueError(f"can't read the logo {self.logo}: {e.strerror}") from None
-        self._page_theme = PageTheme(light=self.light, dark=self.dark, logo=logo, logo_ratio=self.logo_ratio,
-                                     logo_tint=self.logo_tint, logo_name=self.logo_name)
+        self._page_theme = PageTheme(
+            light=self.light, dark=self.dark, logo=logo, logo_ratio=self.logo_ratio, logo_tint=self.logo_tint, logo_name=self.logo_name
+        )
         return self
 
     @property
@@ -112,6 +123,7 @@ class HttpRequest(_Strict):
 
 class Step(_Strict):
     """One request of an exchange, and what its JSON answer gives: variable -> dotted path."""
+
     request: HttpRequest
     take: dict[str, str]
 
@@ -119,6 +131,7 @@ class Step(_Strict):
 class Exchange(_Strict):
     """The form's values are traded for a credential in one or more requests; each step's variables are
     there for the next one. `fields` is this way's part of the form when verify has the other."""
+
     steps: list[Step] = Field(min_length=1)
     fields: list[str] = []
     optional: list[str] = []  # of `fields`: may stay empty (a two-factor code)
@@ -133,6 +146,7 @@ class Exchange(_Strict):
 class Verify(_Strict):
     """A pasted credential is checked with one request: the form's values fill it, a 2xx accepts, and
     the values become the grant (e.g. GET /api/me with `Authorization: Bearer {api_key}`)."""
+
     request: HttpRequest
     fields: list[str] = []  # this way's part of the form when exchange has the other
     error: str | None = None  # the dotted path of a refusal's code, looked up in `messages`
@@ -151,6 +165,7 @@ class Verify(_Strict):
 class Credential(_Strict):
     """After the sign-in, one request with the provider's access token ({access_token}) and the user name
     ({user}) whose JSON answer holds the upstream's credential, e.g. an app token."""
+
     request: HttpRequest
     token: str  # the JSON field of the answer that holds the credential
     variable: str = "token"  # the variable it becomes, e.g. {token}
@@ -176,6 +191,7 @@ class Oidc(_Strict):
 
 class AppToken(_Strict):
     """The app's token endpoint: a JSON body, or a form as RFC 6749 has it."""
+
     url: str
     style: Literal["json", "form"] = "form"
 
@@ -183,6 +199,7 @@ class AppToken(_Strict):
 class App(_Strict):
     """The app is its own authorization server: the person signs in on the app's own page (authorization code
     with PKCE), and the app's answer at its token endpoint holds a credential, which every call carries."""
+
     authorize_url: str  # the app's page the browser goes to
     token: AppToken
     client_id: str
@@ -213,6 +230,7 @@ class App(_Strict):
 
 class Email(_Strict):
     """A code by email, typed into the browser that asked for it."""
+
     allowed: list[str]  # addresses, or @domain for everyone at it
     sender: str = Field(alias="from")
     smtp: str = Field(repr=False)  # smtp://user:password@host (STARTTLS) or smtps://
@@ -261,8 +279,7 @@ class Login(_Strict):
     def _ways_in(self):
         forms = {k for k in FORM_KINDS if getattr(self, k) is not None}
         if len(forms) > 1 and forms != {"verify", "exchange"}:
-            raise ValueError("login takes at most one of users, upstream, exchange or verify (plus oidc); only "
-                             "verify and exchange go together")
+            raise ValueError("login takes at most one of users, upstream, exchange or verify (plus oidc); only verify and exchange go together")
         if len(forms) == 2 and not (self.verify.fields and self.exchange.fields):
             raise ValueError("verify and exchange share the form: each needs its fields")
         if not forms and self.oidc is None and self.app is None and self.email is None:
@@ -286,6 +303,7 @@ class SpecSource(_Strict):
     """Where the OpenAPI spec comes from: a URL (the app's own, e.g. /api/schema/), a file in the
     container, or the app's version (`version_url`, its `version_field`) filled into `template`.
     `bundled` is a file used when the download fails; a `file` needs no fallback."""
+
     url: str | None = None
     file: Path | None = None
     version_url: str | None = None
@@ -306,6 +324,7 @@ class SpecSource(_Strict):
 
 class SpecHeader(_Strict):
     """A header with part of a spec value: the group `match` captures replaces each `{spec.…}`."""
+
     value: str
     match: str
 
@@ -322,12 +341,14 @@ class SpecHeader(_Strict):
 
 class Mask(_Strict):
     """How much of a masked text stays readable: its first and last characters."""
+
     first: int = Field(0, ge=0)
     last: int = Field(0, ge=0)
 
 
 class Redact(_Strict):
     """Field names taken out of the app's JSON answers, at any depth: removed, or masked but for a few characters."""
+
     remove: list[str] = []
     mask: dict[str, Mask] = {}
 
@@ -340,6 +361,7 @@ class Redact(_Strict):
 
 class OpenApi(_Strict):
     """An API to turn into tools: its spec, where calls go, and which operations become tools."""
+
     spec: SpecSource
     api_url: str  # the base URL the spec's paths are relative to
     name: str | None = None  # the MCP server's name; default "<service_name> MCP"
@@ -378,12 +400,12 @@ class OpenApi(_Strict):
 
     @property
     def annotation_sets(self) -> dict[str, list[str]]:
-        return {"read_only": self.read_only, "destructive": self.destructive,
-                "not_destructive": self.not_destructive, "open_world": self.open_world}
+        return {"read_only": self.read_only, "destructive": self.destructive, "not_destructive": self.not_destructive, "open_world": self.open_world}
 
 
 class IconRef(_Strict):
     """An icon clients show for the connector."""
+
     src: AnyHttpUrl
     mime_type: str | None = None
     sizes: list[str] | None = None
@@ -425,7 +447,6 @@ class Config:
     proxy_hops: int = 1
 
 
-
 def parse_users(raw: str) -> dict[str, str]:
     """`name:hash` entries separated by whitespace (argon2 hashes contain commas, never spaces)."""
     users = {}
@@ -452,7 +473,7 @@ def _substitute(text: str, env: Mapping[str, str]) -> str:
     reference). A value from the environment is inserted as it is, never expanded again."""
     out, at = [], 0
     while m := _ENV_REF.search(text, at):
-        out.append(text[at:m.start()])
+        out.append(text[at : m.start()])
         name, at = m.group(1), m.end()
         if m.group(2) == "}":
             if name not in env:
@@ -465,7 +486,7 @@ def _substitute(text: str, env: Mapping[str, str]) -> str:
             end += 1
         if depth:
             raise ConfigError(f"the config file's ${{{name}:-… has no closing brace")
-        out.append(env.get(name) or _substitute(text[at:end - 1], env))
+        out.append(env.get(name) or _substitute(text[at : end - 1], env))
         at = end
     return "".join(out) + text[at:]
 
@@ -518,52 +539,46 @@ def _check(proxy: ServiceConfig) -> None:
     if login.oidc:
         oidc = login.oidc
         if not oidc.allowed_groups and not oidc.allowed_users:
-            raise ConfigError("login.oidc needs allowed_groups or allowed_users: otherwise everyone with an "
-                              "account at the provider would get in")
+            raise ConfigError("login.oidc needs allowed_groups or allowed_users: otherwise everyone with an account at the provider would get in")
         if oidc.link and not login.form_kind:
-            raise ConfigError("login.oidc.link needs a form check (verify, exchange or users): the form is how "
-                              "a key is linked once")
+            raise ConfigError("login.oidc.link needs a form check (verify, exchange or users): the form is how a key is linked once")
         if oidc.link and oidc.credential:
-            raise ConfigError("login.oidc: link and credential exclude each other (the credential comes from "
-                              "the provider, or is linked once)")
+            raise ConfigError("login.oidc: link and credential exclude each other (the credential comes from the provider, or is linked once)")
     if login.app and not login.app.allowed_groups and not login.app.allowed_users:
-        raise ConfigError("login.app needs allowed_groups or allowed_users: otherwise everyone with an account "
-                          "at the app would get in")
+        raise ConfigError("login.app needs allowed_groups or allowed_users: otherwise everyone with an account at the app would get in")
     if login.app and login.app.allowed_groups and not login.app.groups:
         raise ConfigError("login.app.allowed_groups needs groups: where the answer names the person's groups")
     if login.email:
         if login.email.link and not login.form_kind:
-            raise ConfigError("login.email.link needs a form check (verify, exchange or users): the form is how "
-                              "a key is linked once")
+            raise ConfigError("login.email.link needs a form check (verify, exchange or users): the form is how a key is linked once")
         if not login.email.link and any(f.name == "email" for f in proxy.fields):
-            raise ConfigError("with login.email no field may be called email: what somebody typed there would reach "
-                              "the app as the address they proved")
+            raise ConfigError("with login.email no field may be called email: what somebody typed there would reach the app as the address they proved")
     if not login.form_kind:
         way = "oidc" if login.oidc else "app" if login.app else "email"
         if proxy.fields:
-            raise ConfigError({"oidc": "fields can't be used with login.oidc alone: the provider asks who you are",
-                               "app": "fields can't be used with login.app alone: the app asks who you are",
-                               "email": "fields can't be used with login.email alone: the code says who you are"}[way])
+            raise ConfigError(
+                {
+                    "oidc": "fields can't be used with login.oidc alone: the provider asks who you are",
+                    "app": "fields can't be used with login.app alone: the app asks who you are",
+                    "email": "fields can't be used with login.email alone: the code says who you are",
+                }[way]
+            )
         if proxy.static_tokens:
-            who = {"oidc": "someone the provider signed in", "app": "someone the app signed in",
-                   "email": "someone with a code"}[way]
+            who = {"oidc": "someone the provider signed in", "app": "someone the app signed in", "email": "someone with a code"}[way]
             raise ConfigError(f"static_tokens can't be used with login.{way} alone: only {who} may get through")
     elif not proxy.fields:
         raise ConfigError("fields is empty: the login form needs at least one field")
     if proxy.openapi and login.form_kind == "upstream":
-        raise ConfigError("login.upstream checks a login with the upstream MCP server; with openapi use "
-                          "login.verify")
+        raise ConfigError("login.upstream checks a login with the upstream MCP server; with openapi use login.verify")
     if proxy.login.kind == "users":
         if proxy.static_tokens:
-            raise ConfigError("static_tokens can't be used with login.users: the upstream has no login of its "
-                              "own, so a raw token would let anyone in")
+            raise ConfigError("static_tokens can't be used with login.users: the upstream has no login of its own, so a raw token would let anyone in")
         users = parse_users(proxy.login.users or "")
         if not users:
             raise ConfigError("login.users holds no users")
         for name, hashed in users.items():
             if not hashed.startswith("$argon2id$"):
-                raise ConfigError(f"login.users: the hash for {name!r} is not argon2id "
-                                  "(make one with `sesamcp hash`)")
+                raise ConfigError(f"login.users: the hash for {name!r} is not argon2id (make one with `sesamcp hash`)")
     every = {f.name for f in proxy.fields}
     parts = {k: getattr(login, k).fields for k in ("verify", "exchange") if getattr(login, k)}
     for way, names in parts.items():
@@ -571,8 +586,7 @@ def _check(proxy: ServiceConfig) -> None:
             raise ConfigError(f"login.{way}.fields names {', '.join(unknown)}, which is no field of the form")
     if len(parts) == 2:
         if shared := sorted(set(parts["verify"]) & set(parts["exchange"])):
-            raise ConfigError(f"login.verify and login.exchange both use {', '.join(shared)}: which one the person "
-                              "meant must show in the fields they filled")
+            raise ConfigError(f"login.verify and login.exchange both use {', '.join(shared)}: which one the person meant must show in the fields they filled")
     if proxy.openapi:
         clash = {h.lower() for h in proxy.openapi.headers} & ({h.lower() for h in proxy.upstream_headers} | {"authorization"})
         if clash:
@@ -580,8 +594,7 @@ def _check(proxy: ServiceConfig) -> None:
     known = grant_names(proxy)
     for name, definition in proxy.vars.items():
         if len(definition) != 1 or next(iter(definition)) not in VAR_FUNCTIONS:
-            raise ConfigError(f"vars.{name}: one of {sorted(VAR_FUNCTIONS)} expected, e.g. "
-                              '{base64: "{user}:{token}"}')
+            raise ConfigError(f'vars.{name}: one of {sorted(VAR_FUNCTIONS)} expected, e.g. {{base64: "{{user}}:{{token}}"}}')
         _known(f"vars.{name}", definition, known)
         known = known | {name}
     _known("upstream_headers", proxy.upstream_headers, known)
@@ -591,14 +604,15 @@ def _check(proxy: ServiceConfig) -> None:
         if login.verify:
             minted = login.exchange.taken - form_ways(proxy)[0] if login.exchange else set()
             if not placeholders(proxy.revoke.model_dump()) & minted:
-                raise ConfigError("revoke would also revoke a key the person pasted: use a variable only "
-                                  "login.exchange takes, e.g. the new key's id")
+                raise ConfigError("revoke would also revoke a key the person pasted: use a variable only login.exchange takes, e.g. the new key's id")
     if proxy.login.oidc and (credential := proxy.login.oidc.credential):
         _known("login.oidc.credential.request", credential.request.model_dump(), CREDENTIAL_INPUTS)
         if credential.renew and "access_token" in placeholders(credential.request.model_dump()):
-            raise ConfigError("login.oidc.credential.renew: the request uses {access_token}, and the provider's access "
-                              "token is never kept, so the credential can only be made at the sign-in; renew needs a "
-                              "request with only {user}, the environment and literals")
+            raise ConfigError(
+                "login.oidc.credential.renew: the request uses {access_token}, and the provider's access "
+                "token is never kept, so the credential can only be made at the sign-in; renew needs a "
+                "request with only {user}, the environment and literals"
+            )
     if login.exchange:
         have = (set(login.exchange.fields) or every) | LOGIN_INPUTS
         for n, step in enumerate(login.exchange.steps):
@@ -618,12 +632,14 @@ def _known(where: str, value: Any, known: set[str]) -> None:
     except ValueError as e:
         raise ConfigError(f"{where}: {e}") from None
     if unknown := names - known:
-        raise ConfigError(f"{where} uses {', '.join('{' + n + '}' for n in sorted(unknown))}, which is "
-                          f"not defined here (known: {', '.join(sorted(known)) or 'none'})")
+        raise ConfigError(
+            f"{where} uses {', '.join('{' + n + '}' for n in sorted(unknown))}, which is not defined here (known: {', '.join(sorted(known)) or 'none'})"
+        )
 
 
 def _resolve_paths(data: Any, base: Path) -> None:
     """Files the config names are relative to it, wherever the process was started."""
+
     def at(*keys: str) -> Any:
         node = data
         for key in keys:
@@ -665,20 +681,16 @@ def load_proxy_hops(env: Mapping[str, str]) -> int:
 
 
 def load_config(env: Mapping[str, str] = os.environ) -> Config:
-    base_url = _required(env, "MCP_BASE_URL", "the proxy's public URL, which is also the OAuth issuer, "
-                         "e.g. https://mcp.example.com").rstrip("/")
+    base_url = _required(env, "MCP_BASE_URL", "the proxy's public URL, which is also the OAuth issuer, e.g. https://mcp.example.com").rstrip("/")
     try:
         validate_issuer_url(AnyHttpUrl(base_url))
     except ValueError as e:
-        raise ConfigError(f"MCP_BASE_URL={base_url!r} is not a valid OAuth issuer "
-                          f"(https, no query or fragment; plain http only for localhost): {e}") from None
-    secret = _required(env, "MCP_OAUTH_SECRET", "it encrypts the stored logins; generate one with "
-                       "`openssl rand -hex 32`")
+        raise ConfigError(f"MCP_BASE_URL={base_url!r} is not a valid OAuth issuer (https, no query or fragment; plain http only for localhost): {e}") from None
+    secret = _required(env, "MCP_OAUTH_SECRET", "it encrypts the stored logins; generate one with `openssl rand -hex 32`")
     raw_port = env.get("MCP_PORT", "").strip() or "8081"
     try:
         port = int(raw_port)
     except ValueError:
         raise ConfigError(f"MCP_PORT must be an integer, got {raw_port!r}") from None
     path = Path(env.get("SESAMCP_CONFIG", "").strip() or "/config/sesamcp.yaml")
-    return Config(service=load_service_config(path, env), base_url=base_url, oauth_secret=secret, port=port,
-                  proxy_hops=load_proxy_hops(env))
+    return Config(service=load_service_config(path, env), base_url=base_url, oauth_secret=secret, port=port, proxy_hops=load_proxy_hops(env))

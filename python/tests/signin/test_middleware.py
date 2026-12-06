@@ -6,6 +6,7 @@ async def run(scope):
 
     async def app(scope, receive, send):
         seen["scope"] = scope
+
     await BearerPrefixMiddleware(app)(scope, None, None)
     return seen["scope"]
 

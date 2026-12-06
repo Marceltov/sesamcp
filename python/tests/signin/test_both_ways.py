@@ -33,8 +33,7 @@ def idp():
 def both(app_factory, idp, monkeypatch):
     CALLS.clear()
     real_init = OidcClient.__init__
-    monkeypatch.setattr(OidcClient, "__init__",
-                        lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
+    monkeypatch.setattr(OidcClient, "__init__", lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
     with app_factory(fields=FIELDS, check_login=check_form, oidc=LOGIN, check_identity=check_identity) as c:
         yield c
 
@@ -77,8 +76,7 @@ def test_form_only_unchanged(client):
 
 def test_oidc_only_unchanged(app_factory, idp, monkeypatch):
     real_init = OidcClient.__init__
-    monkeypatch.setattr(OidcClient, "__init__",
-                        lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
+    monkeypatch.setattr(OidcClient, "__init__", lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
     with app_factory(fields=[], oidc=LOGIN, check_login=check_identity) as c:
         page = c.get("/login", params={"id": pending(c)}).text
         assert "Continue with Authentik" in page and 'name="password"' not in page

@@ -12,11 +12,21 @@ from test_service import config, guesses, key, proxy, startup_error
 from wire import body_of
 
 PATH_ID = {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}
-SPEC = {"openapi": "3.1.0", "info": {"title": "T", "version": "1"}, "paths": {
-    "/pets/{id}": {"delete": {"operationId": "deletePet", "parameters": [PATH_ID], "responses": {"200": {"description": "ok"}}}},
-    "/tags/{ids}": {"get": {"operationId": "listTags", "responses": {"200": {"description": "ok"}}, "parameters": [
-        {"name": "ids", "in": "path", "required": True, "schema": {"type": "array", "items": {"type": "string"}}}]}},
-    "/Search": {"post": {"operationId": "search-pets", "responses": {"200": {"description": "ok"}}}}}}
+SPEC = {
+    "openapi": "3.1.0",
+    "info": {"title": "T", "version": "1"},
+    "paths": {
+        "/pets/{id}": {"delete": {"operationId": "deletePet", "parameters": [PATH_ID], "responses": {"200": {"description": "ok"}}}},
+        "/tags/{ids}": {
+            "get": {
+                "operationId": "listTags",
+                "responses": {"200": {"description": "ok"}},
+                "parameters": [{"name": "ids", "in": "path", "required": True, "schema": {"type": "array", "items": {"type": "string"}}}],
+            }
+        },
+        "/Search": {"post": {"operationId": "search-pets", "responses": {"200": {"description": "ok"}}}},
+    },
+}
 
 
 @pytest.fixture(scope="module")
@@ -115,8 +125,10 @@ def test_the_page_may_load_nothing_and_is_not_kept(small):
 
 @pytest.mark.parametrize("name", ["a‮b", "x" * 101, "a\nb"])
 def test_a_client_name_is_short_and_printable(small, name):
-    r = httpx.post(small.metadata()["registration_endpoint"], json={"client_name": name, "redirect_uris": ["https://client.example/cb"],
-                                                                     "token_endpoint_auth_method": "none"})
+    r = httpx.post(
+        small.metadata()["registration_endpoint"],
+        json={"client_name": name, "redirect_uris": ["https://client.example/cb"], "token_endpoint_auth_method": "none"},
+    )
     assert r.status_code == 400
 
 
@@ -128,13 +140,18 @@ def test_a_malformed_upload_name_is_not_found(target, backend, tmp_path):
 @pytest.mark.parametrize("make", [proxy, config])
 def test_a_request_has_a_limit(target, backend, tmp_path, make):
     with running(target, make(backend.url), backend, tmp_path) as s:
+
         def chunks():
             for _ in range(65):
                 yield b"a" * (1 << 20)
+
         try:
-            status = httpx.post(f"{s.base}/mcp", content=chunks(), timeout=60,
-                                headers={"authorization": "Bearer x", "content-type": "application/json",
-                                         "accept": "application/json, text/event-stream"}).status_code
+            status = httpx.post(
+                f"{s.base}/mcp",
+                content=chunks(),
+                timeout=60,
+                headers={"authorization": "Bearer x", "content-type": "application/json", "accept": "application/json, text/event-stream"},
+            ).status_code
         except httpx.TransportError:  # refused before the whole body was sent
             status = 413
         assert status == 413 and not backend.to("/mcp")
@@ -161,12 +178,14 @@ def test_hops_that_fit_are_not_warned_about(target, backend, tmp_path, header):
 
 # -- the review's smaller findings ---------------------------------------------------------------------
 
+
 class App:
     """An app that answers every path with what a test put there."""
 
     def __init__(self):
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
         answers = self.answers = {}
 
         class Handler(BaseHTTPRequestHandler):
@@ -184,6 +203,7 @@ class App:
                     self.wfile.write(body)
                 except OSError:
                     pass  # the service had enough
+
             do_POST = do_GET
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -191,11 +211,17 @@ class App:
         self.url = f"http://127.0.0.1:{self.server.server_port}"
 
 
-FILE_BODY = {"content": {"multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {
-    "file": {"type": "string", "format": "binary"}}}}}}
-ANSWERS = {"openapi": "3.1.0", "info": {"title": "T", "version": "1"}, "paths": {
-    "/answer": {"get": {"operationId": "answer", "responses": {"200": {"description": "ok"}}}},
-    "/send": {"post": {"operationId": "send", "requestBody": FILE_BODY, "responses": {"200": {"description": "ok"}}}}}}
+FILE_BODY = {
+    "content": {"multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {"file": {"type": "string", "format": "binary"}}}}}
+}
+ANSWERS = {
+    "openapi": "3.1.0",
+    "info": {"title": "T", "version": "1"},
+    "paths": {
+        "/answer": {"get": {"operationId": "answer", "responses": {"200": {"description": "ok"}}}},
+        "/send": {"post": {"operationId": "send", "requestBody": FILE_BODY, "responses": {"200": {"description": "ok"}}}},
+    },
+}
 
 
 @pytest.fixture
@@ -249,10 +275,22 @@ def test_a_guide_for_no_operation_is_refused(target, backend, tmp_path, name, fi
             assert "openapi.guides names serch-pets" in startup_error(s)
 
 
-URLS = ["http://localhost:1/hunter2/openapi.json", "http://localhost:1/a?k=hunter2", "http://u:hunter2@localhost:1/a",
-        "http://localhost:1/a#hunter2", "http://u:p@localhost:1/hunter2@x",
-        "http://u:x hunter2@localhost:1/a", "http://u:'hunter2@localhost:1/a", 'http://u:"hunter2@localhost:1/a', "http://localhost:1/a?k='hunter2'",
-        "http://localhost:1/x y/hunter2", "http:/u:hunter2@localhost:1/a", "//u:hunter2@localhost:1/a", "u:hunter2@localhost:1/a", "http://localhost:1/a\nhunter2"]
+URLS = [
+    "http://localhost:1/hunter2/openapi.json",
+    "http://localhost:1/a?k=hunter2",
+    "http://u:hunter2@localhost:1/a",
+    "http://localhost:1/a#hunter2",
+    "http://u:p@localhost:1/hunter2@x",
+    "http://u:x hunter2@localhost:1/a",
+    "http://u:'hunter2@localhost:1/a",
+    'http://u:"hunter2@localhost:1/a',
+    "http://localhost:1/a?k='hunter2'",
+    "http://localhost:1/x y/hunter2",
+    "http:/u:hunter2@localhost:1/a",
+    "//u:hunter2@localhost:1/a",
+    "u:hunter2@localhost:1/a",
+    "http://localhost:1/a\nhunter2",
+]
 
 
 @pytest.mark.parametrize("url", URLS)
@@ -270,8 +308,10 @@ def test_nor_of_one_that_answers(target, backend, tmp_path, answer):
     app = App()
     app.answers["/hunter2/spec?k=hunter2"] = answer
     c = bundled(backend, tmp_path)
-    for spec in ({"url": f"{app.url}/hunter2/spec?k=hunter2", "wait": 0},
-                 {"version_url": f"{app.url}/hunter2/spec?k=hunter2", "template": "http://localhost:1/{version}", "wait": 0}):
+    for spec in (
+        {"url": f"{app.url}/hunter2/spec?k=hunter2", "wait": 0},
+        {"version_url": f"{app.url}/hunter2/spec?k=hunter2", "template": "http://localhost:1/{version}", "wait": 0},
+    ):
         c["openapi"]["spec"] = spec
         with running(target, c, backend, tmp_path) as s:
             assert "hunter2" not in startup_error(s) + (tmp_path / "server.log").read_text()
@@ -304,9 +344,11 @@ def test_signing_in_again_makes_no_new_person(target, backend, tmp_path):
     c["login"]["exchange"]["steps"][-1]["request"] = {"method": "GET", "url": f"{app.url}/key"}
     c["login"]["exchange"]["steps"][-1]["take"] = {"api_key": "key", "key_id": "key"}
     with running(target, c, backend, tmp_path) as s:
+
         def login(n, email):  # a new key each time
             app.answers["/key"] = (200, "application/json", json.dumps({"key": f"key-{n}"}).encode())
             return s.connect(email=email, password="pw").access
+
         assert [upload(s, login(n, e)) for n, e in enumerate(("ada@example.com", " ADA@example.com", "ada@example.com"))] == [201, 201, 503]
     app.server.shutdown()
 

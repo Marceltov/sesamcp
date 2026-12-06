@@ -56,16 +56,23 @@ class AppClient:
 
     async def authorize_url(self, *, state: str, nonce: str, challenge: str, redirect_uri: str) -> str:
         """The app's page; `nonce` belongs to OpenID Connect and is not sent."""
-        query = {"response_type": "code", "client_id": self.login.client_id, "redirect_uri": redirect_uri,
-                 "state": state, "code_challenge": challenge, "code_challenge_method": "S256"}
+        query = {
+            "response_type": "code",
+            "client_id": self.login.client_id,
+            "redirect_uri": redirect_uri,
+            "state": state,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        }
         if self.login.scopes:
             query["scope"] = " ".join(self.login.scopes)
         sep = "&" if "?" in self.login.authorize_url else "?"
         return f"{self.login.authorize_url}{sep}{urlencode(query)}"
 
     async def exchange(self, *, code: str, verifier: str, redirect_uri: str) -> dict:
-        return await self._token({"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri,
-                                  "code_verifier": verifier}, "refused the sign-in")
+        return await self._token(
+            {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri, "code_verifier": verifier}, "refused the sign-in"
+        )
 
     async def refresh(self, refresh_token: str) -> dict:
         return await self._token({"grant_type": "refresh_token", "refresh_token": refresh_token}, "refused the refresh")

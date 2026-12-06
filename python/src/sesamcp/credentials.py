@@ -75,5 +75,4 @@ def compute_vars(defs: Mapping[str, Mapping[str, str]], variables: Mapping[str, 
 def headers_for(service, grant: dict) -> list[tuple[bytes, bytes]]:
     """The headers every request to the app carries for this grant: `upstream_headers` with `vars` derived."""
     variables = compute_vars(service.vars, grant)
-    return [(name.lower().encode("latin-1"), render(value, variables).encode("latin-1"))
-            for name, value in service.upstream_headers.items()]
+    return [(name.lower().encode("latin-1"), render(value, variables).encode("latin-1")) for name, value in service.upstream_headers.items()]

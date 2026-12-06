@@ -46,9 +46,12 @@ def test_unknown_var_function_raises():
 def test_headers_for_renders_the_grant(tmp_path):
     from sesamcp.config import load_service_config
     from sesamcp.credentials import headers_for
+
     path = tmp_path / "c.yaml"
-    path.write_text("service_name: A\nupstream: http://x/mcp\nfields: [{name: key, label: Key}]\n"
-                    "login: {upstream: {}}\nvars: {basic: {base64: 'u:{key}'}}\n"
-                    "upstream_headers: {Authorization: 'Basic {basic}', X-Key: '{key}'}\n")
+    path.write_text(
+        "service_name: A\nupstream: http://x/mcp\nfields: [{name: key, label: Key}]\n"
+        "login: {upstream: {}}\nvars: {basic: {base64: 'u:{key}'}}\n"
+        "upstream_headers: {Authorization: 'Basic {basic}', X-Key: '{key}'}\n"
+    )
     service = load_service_config(path, {})
     assert headers_for(service, {"key": "k"}) == [(b"authorization", b"Basic dTpr"), (b"x-key", b"k")]

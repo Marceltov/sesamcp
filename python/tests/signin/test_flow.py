@@ -22,13 +22,11 @@ def test_login_grant_reaches_the_tool(client):
 
 def test_refresh_rotates_and_old_access_dies(client):
     tokens = login(client)
-    r = client.post("/token", data={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"],
-                                    "client_id": tokens["client_id"]})
+    r = client.post("/token", data={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"], "client_id": tokens["client_id"]})
     assert r.status_code == 200
     assert whoami(client, r.json()["access_token"]) == {"credential": "minted-1"}
     assert call_whoami(client, tokens["access_token"]).status_code == 401
-    reuse = client.post("/token", data={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"],
-                                        "client_id": tokens["client_id"]})
+    reuse = client.post("/token", data={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"], "client_id": tokens["client_id"]})
     assert reuse.status_code in (400, 401) and reuse.json()["error"] in ("invalid_grant", "invalid_token"), reuse.text
 
 
@@ -59,6 +57,5 @@ def test_token_for_another_server_is_refused(client):
     """RFC 8707: a token bound to some other resource neither works here nor refreshes."""
     tokens = login(client, resource="https://elsewhere.example/mcp")
     assert call_whoami(client, tokens["access_token"]).status_code == 401
-    r = client.post("/token", data={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"],
-                                    "client_id": tokens["client_id"]})
+    r = client.post("/token", data={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"], "client_id": tokens["client_id"]})
     assert r.status_code in (400, 401) and r.json()["error"] == "invalid_grant", r.text

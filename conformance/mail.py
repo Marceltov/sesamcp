@@ -53,6 +53,7 @@ class MailServer:
 
         class Server(socketserver.ThreadingTCPServer):
             daemon_threads = True
+
         self._server = Server(("127.0.0.1", 0), Handler)
         self.port = self._server.server_address[1]
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
