@@ -2,19 +2,23 @@ package signin
 
 import (
 	"context"
+	"crypto"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-jose/go-jose/v4"
 	"golang.org/x/oauth2"
 )
 
@@ -80,6 +84,7 @@ type OidcClient struct {
 	mu       sync.Mutex
 	meta     map[string]any
 	provider *oidc.Provider
+	keys     map[string]jose.JSONWebKey // the provider's signing keys by kid, read again only for a kid not among them
 }
 
 // NewOidcClient makes the client of one provider.
@@ -197,25 +202,6 @@ func (c *OidcClient) AuthorizeURL(ctx context.Context, state, nonce, challenge, 
 		oauth2.SetAuthURLParam("code_challenge_method", "S256")), nil
 }
 
-func postForm(ctx context.Context, h *http.Client, u string, form [][2]string, user, password string) (*http.Response, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(query(form...)))
-	if err != nil {
-		return nil, nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	if user != "" {
-		req.SetBasicAuth(user, password)
-	}
-	r, err := h.Do(req)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer r.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
-	return r, body, err
-}
-
 func decodeObject(body []byte) (map[string]any, bool) {
 	var v any
 	d := json.NewDecoder(strings.NewReader(string(body)))
@@ -324,6 +310,56 @@ func sameJSON(a, b any) bool {
 	return string(x) == string(y)
 }
 
+var algorithms = []string{"RS256", "ES256", "PS256"}
+
+// key is the provider's key of that kid, as oidc.py's _key finds it: the keys are read again only for a kid not among them
+// (the provider may have rotated its keys), never because a signature failed with a known one.
+func (c *OidcClient) key(ctx context.Context, meta map[string]any, kid string, hasKid bool) (any, error) {
+	c.mu.Lock()
+	keys := c.keys
+	c.mu.Unlock()
+	if _, ok := keys[kid]; !ok || !hasKid {
+		v, _, err := getJSON(ctx, c.http, meta["jwks_uri"].(string), nil)
+		if err != nil {
+			return nil, oidcErr("%s's signing keys could not be read (%s).", c.login.Label, kind(err))
+		}
+		raw, _ := json.Marshal(v)
+		var set jose.JSONWebKeySet
+		if json.Unmarshal(raw, &set) != nil {
+			return nil, oidcErr("%s's signing keys could not be read (PyJWKSetError).", c.login.Label)
+		}
+		keys = map[string]jose.JSONWebKey{}
+		for _, k := range set.Keys {
+			keys[k.KeyID] = k
+		}
+		c.mu.Lock()
+		c.keys = keys
+		c.mu.Unlock()
+	}
+	if k, ok := keys[kid]; ok && hasKid {
+		return k.Key, nil
+	}
+	if !hasKid && len(keys) == 1 {
+		for _, k := range keys {
+			return k.Key, nil
+		}
+	}
+	return nil, oidcErr("%s signed the sign-in with an unknown key.", c.login.Label)
+}
+
+// header is the ID token's JOSE header, unverified.
+func header(token string) (map[string]any, bool) {
+	part, _, found := strings.Cut(token, ".")
+	if !found {
+		return nil, false
+	}
+	data, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(part, "="))
+	if err != nil {
+		return nil, false
+	}
+	return decodeObject(data)
+}
+
 // verify checks the ID token with go-oidc (signature, issuer, audience, expiry), then what the Python service also asks of it:
 // every registered claim, an iat and nbf that aren't ahead, and the nonce of this sign-in.
 func (c *OidcClient) verify(ctx context.Context, token, nonce string) (map[string]any, error) {
@@ -335,8 +371,21 @@ func (c *OidcClient) verify(ctx context.Context, token, nonce string) (map[strin
 	failed := func(kind string) error {
 		return oidcErr("The sign-in at %s could not be verified (%s).", name, kind)
 	}
-	verifier := c.provider.Verifier(&oidc.Config{ClientID: c.login.ClientID, SupportedSigningAlgs: []string{"RS256", "ES256", "PS256"},
-		Now: func() time.Time { return time.Now().Add(-leeway * time.Second) }})
+	head, ok := header(token)
+	if !ok {
+		return nil, oidcErr("%s sent an unreadable ID token.", name)
+	}
+	if alg, _ := head["alg"].(string); !slices.Contains(algorithms, alg) {
+		return nil, oidcErr("%s signed the sign-in with an unsupported algorithm.", name)
+	}
+	kid, hasKid := head["kid"].(string)
+	key, err := c.key(ctx, meta, kid, hasKid)
+	if err != nil {
+		return nil, err
+	}
+	verifier := oidc.NewVerifier(meta["issuer"].(string), &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{key}},
+		&oidc.Config{ClientID: c.login.ClientID, SupportedSigningAlgs: algorithms,
+			Now: func() time.Time { return time.Now().Add(-leeway * time.Second) }})
 	id, err := verifier.Verify(oidc.ClientContext(ctx, c.http), token)
 	if err != nil {
 		var expired *oidc.TokenExpiredError
@@ -348,8 +397,6 @@ func (c *OidcClient) verify(ctx context.Context, token, nonce string) (map[strin
 			return nil, oidcErr("%s sent an unreadable ID token.", name)
 		case strings.Contains(text, "unsupported algorithm") || strings.Contains(text, "signed with unexpected"):
 			return nil, oidcErr("%s signed the sign-in with an unsupported algorithm.", name)
-		case strings.Contains(text, "fetching keys"):
-			return nil, oidcErr("%s's signing keys could not be read (%s).", name, errName(err))
 		case strings.Contains(text, "verify signature"):
 			return nil, failed("InvalidSignatureError")
 		case strings.Contains(text, "audience"):

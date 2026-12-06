@@ -25,9 +25,25 @@ Outside CI, the tools of the Karakeep, Paperless-ngx and InvoiceNinja specs are 
 
 ## Libraries
 
-- **MCP: `github.com/modelcontextprotocol/go-sdk`** for the MCP side of OpenAPI mode (the server, Streamable HTTP, stateless, protocol versions up to 2026-07-28). The maintainer's decision: no hand-written JSON-RPC. Its own dependencies come along (`google/jsonschema-go`, `segmentio/encoding`, `yosida95/uritemplate`, `golang.org/x/oauth2`, …).
-- **Proxy mode** stays a byte-for-byte forwarder: `conformance/test_service.py` pins it as one (a non-MCP method, the raw body, the query, the upstream's session id, its stream chunks and its own 401 body pass as they are), which a proxy that ends MCP in an SDK server and starts it again in an SDK client cannot give. Open question for the maintainer, see the pull request.
-- **OAuth**: to be moved to established libraries where they keep the rules of ADR 0004 and `docs/values.md` (opaque tokens in Sesamcp's encrypted store, an hour, a refresh token dead once used, bound to its connection, revoked gone at once, ADR 0001's redirect and registration rules): the SDK's `auth` package for the bearer gate and `oauthex` for the protected resource document, `golang.org/x/oauth2` and `github.com/coreos/go-oidc/v3` for signing in at a provider, `github.com/ory/fosite` for the authorization server. Each is checked against those rules first; one that can't keep a rule without bending it is not taken, and the pull request says which rule.
+Decided during this phase ([ADR 0011](../adr/0011-the-service-in-go.md), approach 4): established libraries for the critical parts. `go/go.mod`, and why each module is there:
+
+| Module | Why |
+|---|---|
+| `github.com/modelcontextprotocol/go-sdk` | the MCP server of OpenAPI mode (tools, JSON-RPC, Streamable HTTP, stateless, the protocol versions), the bearer check (`auth.RequireBearerToken`, with Sesamcp's store lookup as its verifier), the protected-resource document (`oauthex`), and the JSON-RPC and types the proxy reads `initialize` with |
+| `golang.org/x/oauth2` | the token request of an OpenID Connect sign-in (code, PKCE verifier, client authentication); also a dependency of the SDK |
+| `github.com/coreos/go-oidc/v3` | the provider's discovery document, its keys, and the ID token's signature, issuer, audience and expiry; the userinfo request |
+| `go.yaml.in/yaml/v3` | the configuration file and YAML specs and overlays (phase 1) |
+| `golang.org/x/crypto` | `argon2`, the key the store's encryption derives from the secret, as the Python service does (phase 1) |
+| `golang.org/x/sys` | turning echo off for `sesamcp login`'s password prompt (phase 1) |
+| indirect | `go-jose/v4` (go-oidc's JOSE), `google/jsonschema-go`, `segmentio/encoding` and `segmentio/asm`, `yosida95/uritemplate/v3`, `x/sync`, `x/time` (the SDK's) |
+
+Not taken: `github.com/ory/fosite` for the authorization server. An empty program importing `fosite`, `handler/oauth2` and `handler/pkce` (v0.49.0) is 15.1 MB stripped and 248 packages (through `ory/x`: gRPC, OpenTelemetry, protobuf, `gobuffalo/pop`, logrus), against a 20 MB image for all of Sesamcp. And it doesn't have what Sesamcp's server is made of: dynamic client registration and the metadata documents (Hydra's, not fosite's), RFC 8707's `resource` binding, an authorize request that waits through the person's sign-in (it would have to be serialized and parsed again by hand); a reused refresh token revokes the whole family unless the storage adapter fakes deletion, and its error descriptions differ from Python's, which the suite pins. The authorization server stays the hand-written one of phase 1.
+
+**Proxy mode** stays a byte forwarder (option c): `conformance/test_service.py` and the Python contract pin it as one (a method it doesn't know, the raw body, the query, the upstream's session id, its stream chunks and its own 401 body pass as they are); a transparent proxy must not drop what it doesn't re-implement. Where it reads or changes MCP, the SDK: `jsonrpc.DecodeMessage` recognizes an `initialize` request and its answer, `mcp.InitializeResult` reads that answer, and only `instructions` is changed in the message as it came.
+
+## Parity with Python outside CI
+
+`/tmp`-only script, not in the repository: both services started with the conformance suite's sign-in configuration and the `openapi` section of each project's own `sesamcp.yaml` (the spec as a local file, environment values filled in, no `direct`): Karakeep, Paperless-ngx, and InvoiceNinja's spec alone; each with the default toolsets and with `MCP_TOOLSETS=all` and discovery. `tools/list` of both, compared as parsed JSON without `_meta`, and the order of the names; then a `search_tools` call. Result: Karakeep 41 and 51 tools, Paperless-ngx 82 and 141, InvoiceNinja 380, 572 in all, every one equal and in the same order. The one difference is a `search_tools` result's `inputSchema` (ADR 0001).
 
 ## Measured
 
