@@ -7,7 +7,7 @@ export const PER_ACCOUNT = 50; // higher: one who knows a name must not lock its
 const MAX_KEYS = 20_000;
 
 /** Whom a request came from, as the socket says; httpServer fills it in. */
-export const peers = new WeakMap<Request, string>();
+export const PEERS = new WeakMap<Request, string>();
 
 // Who may say in X-Forwarded-For whom it speaks for: a proxy on this machine or network.
 const PRIVATE = new BlockList();
@@ -56,7 +56,7 @@ function network(v6: string): string {
 /** Who sent a request. A proxy appends whom it got the request from, so the entry that many `hops` from the end is the first a proxy
  * wrote; what stands before it is the client's own claim. An IPv6 network counts as one. */
 export function address(req: Request, hops: number): string | null {
-  let who = ip(peers.get(req) ?? "");
+  let who = ip(PEERS.get(req) ?? "");
   if (!who) {
     return null;
   }
@@ -75,7 +75,7 @@ const isPrivate = (who: string) => PRIVATE.check(who, isIP(who) === 4 ? "ipv4" :
 
 /** Whether the entry chosen is a proxy's: private, with another before it. */
 export function tooFewHops(req: Request, hops: number): boolean {
-  const peer = ip(peers.get(req) ?? "");
+  const peer = ip(PEERS.get(req) ?? "");
   const chain = req.headers.get("x-forwarded-for")?.split(",") ?? [];
   if (!peer || !isPrivate(peer) || chain.length <= hops) {
     return false;

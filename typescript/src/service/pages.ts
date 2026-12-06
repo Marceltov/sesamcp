@@ -92,10 +92,10 @@ function inputs(fields: FormField[]): string {
   return [...plain, ...folded].join("");
 }
 
-const field = { required: true, path: [] } as const;
-const EMAIL_FIELD = { ...field, name: "email", label: "Email address", type: "email", autocomplete: "email", icon: "mail" } as unknown as FormField;
+const FIELD = { required: true, path: [] } as const;
+const EMAIL_FIELD = { ...FIELD, name: "email", label: "Email address", type: "email", autocomplete: "email", icon: "mail" } as unknown as FormField;
 const CODE_FIELD = {
-  ...field,
+  ...FIELD,
   name: "code",
   label: "Code from the mail",
   type: "text",

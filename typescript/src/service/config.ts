@@ -14,11 +14,11 @@ export class ConfigError extends Error {}
 
 export type Env = Record<string, string | undefined>;
 
-const strings = z.record(z.string(), z.string());
-const list = z.array(z.string()).default([]);
+const STRINGS = z.record(z.string(), z.string());
+const LIST = z.array(z.string()).default([]);
 const optional = <T extends z.ZodType>(t: T) => t.nullish().transform(v => v ?? undefined);
 
-const FormField = z
+const FORM_FIELD = z
   .strictObject({
     name: z.string(),
     label: z.string(),
@@ -28,18 +28,18 @@ const FormField = z
     hint: optional(z.string()),
     icon: optional(z.enum(["key", "lock", "user", "mail"])),
     link: optional(z.strictObject({ text: z.string(), url: z.string() })),
-    path: list,
+    path: LIST,
     bullets: optional(z.strictObject({ label: z.string(), items: z.array(z.string()) })),
     inputmode: optional(z.string()),
     group: optional(z.string()),
     trim: optional(z.boolean()),
   })
   .refine(f => !f.link || /^https?:/i.test(f.link.url), "link must be an http(s) URL");
-export type FormField = z.infer<typeof FormField>;
+export type FormField = z.infer<typeof FORM_FIELD>;
 
 // Colours, lengths and font lists; no ";", braces or angle brackets that could end the rule, and no url().
 const SAFE_VALUE = /^[A-Za-z0-9#\s.,%()"'+\-/]+$/;
-const scheme = strings.default({}).superRefine((vars, ctx) => {
+const SCHEME = STRINGS.default({}).superRefine((vars, ctx) => {
   for (const [name, value] of Object.entries(vars)) {
     if (!THEME_VARIABLES.includes(name)) {
       ctx.addIssue({ code: "custom", message: `unknown variable '${name}'; known: ${THEME_VARIABLES.join(", ")}` });
@@ -50,10 +50,10 @@ const scheme = strings.default({}).superRefine((vars, ctx) => {
 });
 
 /** The upstream's design on the login pages. `logo` is the path of an image file, read once at startup and inlined. */
-const Theme = z
+const THEME = z
   .strictObject({
-    light: scheme,
-    dark: scheme,
+    light: SCHEME,
+    dark: SCHEME,
     logo: optional(z.string()),
     logo_ratio: optional(z.number()),
     logo_tint: z.boolean().default(true),
@@ -80,63 +80,63 @@ const Theme = z
       return bad(`can't read the logo ${t.logo}: ${(e as NodeJS.ErrnoException).code}`);
     }
   });
-export type Theme = z.infer<typeof Theme>;
+export type Theme = z.infer<typeof THEME>;
 
-const HttpRequest = z.strictObject({
+const HTTP_REQUEST = z.strictObject({
   method: z.string().default("POST"),
   url: z.string(),
-  headers: strings.default({}),
+  headers: STRINGS.default({}),
   json: optional(z.record(z.string(), z.custom<Json>())),
 });
-export type HttpRequest = z.infer<typeof HttpRequest>;
+export type HttpRequest = z.infer<typeof HTTP_REQUEST>;
 
 /** The form's values are traded for a credential in one or more requests; each step's variables are there for the next one. */
-const Exchange = z.strictObject({
-  steps: z.array(z.strictObject({ request: HttpRequest, take: strings })).min(1),
-  fields: list,
-  optional: list,
+const EXCHANGE = z.strictObject({
+  steps: z.array(z.strictObject({ request: HTTP_REQUEST, take: STRINGS })).min(1),
+  fields: LIST,
+  optional: LIST,
   error: optional(z.string()),
-  reason: list,
+  reason: LIST,
 });
 /** A pasted credential is checked with one request: a 2xx accepts it, and the form's values become the grant. */
-const Verify = z.strictObject({
+const VERIFY = z.strictObject({
   // checking a key reads (GET /api/me); exchange's POST default would be wrong here
-  request: z.preprocess(r => (isObject(r) && !has(r, "method") ? { ...r, method: "GET" } : r), HttpRequest),
-  fields: list,
+  request: z.preprocess(r => (isObject(r) && !has(r, "method") ? { ...r, method: "GET" } : r), HTTP_REQUEST),
+  fields: LIST,
   error: optional(z.string()),
-  reason: list,
+  reason: LIST,
 });
 export type Way = { error?: string | undefined; reason: string[] };
 
 /** One request with the provider's access token and the user name, whose JSON answer holds the upstream's credential. */
-const Credential = z.strictObject({ request: HttpRequest, token: z.string(), variable: z.string().default("token"), renew: z.boolean().default(false) });
-const Oidc = z.strictObject({
+const CREDENTIAL = z.strictObject({ request: HTTP_REQUEST, token: z.string(), variable: z.string().default("token"), renew: z.boolean().default(false) });
+const OIDC = z.strictObject({
   issuer: z.string(),
   client_id: z.string(),
   client_secret: optional(z.string()),
   name: z.string().default("single sign-on"),
   scopes: z.array(z.string()).default(["openid", "profile", "email"]),
   user_claim: z.string().default("preferred_username"),
-  allowed_groups: list,
-  allowed_users: list,
+  allowed_groups: LIST,
+  allowed_users: LIST,
   verify_tls: z.boolean().default(true),
-  credential: optional(Credential),
+  credential: optional(CREDENTIAL),
   link: z.boolean().default(false),
 });
-export type Oidc = z.infer<typeof Oidc>;
+export type Oidc = z.infer<typeof OIDC>;
 
 /**
  * The app is its own authorization server: the person signs in on the app's own page (authorization code with PKCE), and the app's answer
  * at its token endpoint holds a credential, which every call carries. `take`: variable -> dotted path; `user` is who it is, the rest the
  * credential.
  */
-const App = z.strictObject({
+const APP = z.strictObject({
   authorize_url: z.string(),
   token: z.strictObject({ url: z.string(), style: z.enum(["json", "form"]).default("form") }),
   client_id: z.string(),
   client_secret: optional(z.string()),
   name: z.string().default("the app"),
-  scopes: list,
+  scopes: LIST,
   take: z.record(z.string(), z.string()).superRefine((take, ctx) => {
     const add = (message: string) => ctx.addIssue({ code: "custom", message });
     if (!has(take, "user")) {
@@ -152,14 +152,14 @@ const App = z.strictObject({
     }
   }),
   groups: optional(z.string()),
-  allowed_groups: list,
-  allowed_users: list,
+  allowed_groups: LIST,
+  allowed_users: LIST,
   verify_tls: z.boolean().default(true),
 });
-export type App = z.infer<typeof App>;
+export type App = z.infer<typeof APP>;
 
 /** A code by email, typed into the browser that asked for it. */
-const Email = z
+const EMAIL = z
   .strictObject({
     // `${ALLOWED}` is a comma-separated text
     allowed: z.preprocess(v => (v === null || typeof v === "string" ? (v ?? "").split(",").filter(a => a.trim()) : v), z.array(z.string())),
@@ -190,16 +190,16 @@ const Email = z
 export const FORM_KINDS = ["users", "upstream", "exchange", "verify"] as const;
 export type FormKind = (typeof FORM_KINDS)[number];
 
-const Login = z
+const LOGIN = z
   .strictObject({
     // `users: ${USERS}` with an empty variable is YAML null; it's an empty list, not a missing key.
     users: z.preprocess(v => (v === null ? "" : v), z.string().optional()),
     upstream: optional(z.record(z.string(), z.unknown())),
-    exchange: optional(Exchange),
-    verify: optional(Verify),
-    oidc: optional(Oidc),
-    app: optional(App),
-    email: optional(Email),
+    exchange: optional(EXCHANGE),
+    verify: optional(VERIFY),
+    oidc: optional(OIDC),
+    app: optional(APP),
+    email: optional(EMAIL),
   })
   .superRefine((l, ctx) => {
     const forms = FORM_KINDS.filter(k => l[k] !== undefined);
@@ -215,9 +215,9 @@ const Login = z
       add("login takes one of oidc, app or email, not two");
     }
   });
-export const formKind = (l: z.infer<typeof Login>): FormKind | undefined => FORM_KINDS.find(k => l[k] !== undefined);
+export const formKind = (l: z.infer<typeof LOGIN>): FormKind | undefined => FORM_KINDS.find(k => l[k] !== undefined);
 
-const SpecSource = z
+const SPEC_SOURCE = z
   .strictObject({
     url: optional(z.string()),
     file: optional(z.string()),
@@ -236,7 +236,7 @@ const SpecSource = z
       ctx.addIssue({ code: "custom", message: "spec.version_url and spec.template go together" });
     }
   });
-export type SpecSource = z.infer<typeof SpecSource>;
+export type SpecSource = z.infer<typeof SPEC_SOURCE>;
 
 function groups(pattern: string): number | undefined {
   try {
@@ -246,7 +246,7 @@ function groups(pattern: string): number | undefined {
   }
 }
 /** A header with part of a spec value: the group `match` captures replaces each `{spec.…}`. */
-const SpecHeader = z.strictObject({ value: z.string(), match: z.string() }).superRefine((h, ctx) => {
+const SPEC_HEADER = z.strictObject({ value: z.string(), match: z.string() }).superRefine((h, ctx) => {
   const n = groups(h.match);
   if (n !== 1) {
     ctx.addIssue({ code: "custom", message: n === undefined ? "match is not a regular expression" : "match needs exactly one group" });
@@ -254,27 +254,27 @@ const SpecHeader = z.strictObject({ value: z.string(), match: z.string() }).supe
 });
 
 /** How much of a masked text stays readable: its first and last characters. */
-const Mask = z.strictObject({ first: z.int().nonnegative().default(0), last: z.int().nonnegative().default(0) });
+const MASK = z.strictObject({ first: z.int().nonnegative().default(0), last: z.int().nonnegative().default(0) });
 /** Field names taken out of the app's JSON answers, at any depth: removed, or masked but for a few characters. */
-const Redact = z.strictObject({ remove: list, mask: z.record(z.string(), Mask).default({}) }).superRefine((r, ctx) => {
+const REDACT = z.strictObject({ remove: LIST, mask: z.record(z.string(), MASK).default({}) }).superRefine((r, ctx) => {
   const both = r.remove.filter(k => Object.hasOwn(r.mask, k)).sort();
   if (both.length) {
     ctx.addIssue({ code: "custom", message: `${both.join(", ")} is both to remove and to mask` });
   }
 });
-export type Redact = z.infer<typeof Redact>;
+export type Redact = z.infer<typeof REDACT>;
 
-const OpenApi = z
+const OPEN_API = z
   .strictObject({
-    spec: SpecSource,
+    spec: SPEC_SOURCE,
     api_url: z.string(),
     name: optional(z.string()),
     toolsets: optional(z.array(z.string())),
     toolset_prefix: z.string().default(""),
-    never_exposed: list,
-    guides: strings.default({}),
-    overlays: list,
-    headers: z.record(z.string(), z.union([z.string(), SpecHeader])).default({}),
+    never_exposed: LIST,
+    guides: STRINGS.default({}),
+    overlays: LIST,
+    headers: z.record(z.string(), z.union([z.string(), SPEC_HEADER])).default({}),
     max_file_bytes: z
       .int()
       .positive()
@@ -289,15 +289,15 @@ const OpenApi = z
       z.array(z.string()).transform(hosts => hosts.map(h => h.trim().toLowerCase()).filter(Boolean)),
     ),
     fetch_private: z.boolean().default(false),
-    read_only: list,
-    destructive: list,
-    not_destructive: list,
-    open_world: list,
+    read_only: LIST,
+    destructive: LIST,
+    not_destructive: LIST,
+    open_world: LIST,
     // list a few tools that find and call the operations, instead of every operation (ADR 0008)
     discovery: z.boolean().default(false),
     // with discovery: operations also listed as tools of their own
-    direct: list,
-    redact: Redact.default({ remove: [], mask: {} }),
+    direct: LIST,
+    redact: REDACT.default({ remove: [], mask: {} }),
   })
   .superRefine((o, ctx) => {
     if (o.direct.length && !o.discovery) {
@@ -308,26 +308,26 @@ const OpenApi = z
       ctx.addIssue({ code: "custom", path: ["direct"], message: `openapi.direct names ${clash.join(", ")}, which is the name of a discovery tool` });
     }
   });
-export type OpenApi = z.infer<typeof OpenApi>;
+export type OpenApi = z.infer<typeof OPEN_API>;
 
-const webUrl = z.url({ protocol: /^https?$/ });
-const Service = z
+const WEB_URL = z.url({ protocol: /^https?$/ });
+const SERVICE = z
   .strictObject({
     service_name: z.string(),
     upstream: optional(z.string()),
-    openapi: optional(OpenApi),
+    openapi: optional(OPEN_API),
     instructions: optional(z.string()),
-    fields: z.array(FormField).default([]),
-    theme: optional(Theme),
-    favicon: optional(webUrl),
-    icons: z.array(z.strictObject({ src: webUrl, mime_type: optional(z.string()), sizes: optional(z.array(z.string())) })).default([]),
+    fields: z.array(FORM_FIELD).default([]),
+    theme: optional(THEME),
+    favicon: optional(WEB_URL),
+    icons: z.array(z.strictObject({ src: WEB_URL, mime_type: optional(z.string()), sizes: optional(z.array(z.string())) })).default([]),
     permission_hint: optional(z.string()),
-    login: Login,
-    messages: strings.default({}),
-    revoke: optional(HttpRequest),
+    login: LOGIN,
+    messages: STRINGS.default({}),
+    revoke: optional(HTTP_REQUEST),
     static_tokens: optional(z.string()),
-    vars: z.record(z.string(), strings).default({}),
-    upstream_headers: strings.default({}),
+    vars: z.record(z.string(), STRINGS).default({}),
+    upstream_headers: STRINGS.default({}),
     health: optional(z.string()),
   })
   .superRefine((s, ctx) => {
@@ -337,7 +337,7 @@ const Service = z
       ctx.addIssue({ code: "custom", message: "icons and permission_hint need openapi: a proxied server answers for itself" });
     }
   });
-export type Service = z.infer<typeof Service>;
+export type Service = z.infer<typeof SERVICE>;
 
 export type Config = {
   service: Service;
@@ -642,7 +642,7 @@ export function loadServiceConfig(path: string, env: Env): Service {
     throw new ConfigError(`${path} is not valid YAML${yamlWhere(e)}`);
   }
   resolvePaths(data, dirname(resolve(path)));
-  const parsed = Service.safeParse(data ?? {});
+  const parsed = SERVICE.safeParse(data ?? {});
   if (!parsed.success) {
     throw new ConfigError(`${path}: ${problems(parsed.error.issues).join("; ")}`);
   }

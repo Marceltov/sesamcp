@@ -14,7 +14,7 @@ import { refusalGuidanceOf, refusalOf } from "./tools.js";
 const V = "2026-07-28";
 const META = { "io.modelcontextprotocol/clientInfo": { name: "t", version: "0" }, "io.modelcontextprotocol/clientCapabilities": {} };
 
-const whoami = defineTool({
+const WHOAMI = defineTool({
   name: "whoami",
   description: "Who this call acts for.",
   input: z.object({ shout: z.boolean().default(false) }),
@@ -27,7 +27,7 @@ const whoami = defineTool({
   }),
 });
 
-const echo = defineTool({
+const ECHO = defineTool({
   name: "echo",
   description: "Says the text back; refuses an empty one, and a lone question mark with guidance.",
   input: z.object({ text: z.string() }),
@@ -42,17 +42,17 @@ const echo = defineTool({
 
 let h: Harness;
 let ctx: McpContext;
-const logged: string[] = [];
+const LOGGED: string[] = [];
 
 beforeAll(async () => {
   h = await startHarness(["ada@example.com", "anna@example.com", "leaver@example.com", "gone@example.com"]);
   ctx = {
     auth: h.auth,
     signIn: h.settings,
-    tools: [whoami, echo],
+    tools: [WHOAMI, ECHO],
     serverInfo: { name: "test-app", version: "0.0.1" },
     instructions: "A test app.",
-    log: line => void logged.push(line),
+    log: line => void LOGGED.push(line),
   };
 });
 
@@ -263,18 +263,18 @@ test("toolErrorLoggedNotLeaked", async () => {
   });
   const ada = await client();
   const withBoom: McpContext = { ...ctx, tools: [boom, ...ctx.tools] };
-  logged.length = 0;
+  LOGGED.length = 0;
   const r = await rpc("tools/call", { name: "boom", arguments: {} }, ada.auth, withBoom);
   expect(r.status).toBe(200);
   const result = ((await r.json()) as { result: Result }).result;
   // The client learns only that it failed; the log holds why, once, naming the tool.
   expect(result.isError).toBe(true);
   expect(result.content).toEqual([{ type: "text", text: "internal error" }]);
-  expect(logged).toEqual(["mcp boom: SQLITE_CORRUPT at /data/secret.sqlite"]);
+  expect(LOGGED).toEqual(["mcp boom: SQLITE_CORRUPT at /data/secret.sqlite"]);
   // A refusal is no error: its message reaches the client and nothing is logged.
-  logged.length = 0;
+  LOGGED.length = 0;
   expect((await ada.call("echo", { text: "" })).result!.content[0]!.text).toBe("nothing to say");
-  expect(logged).toEqual([]);
+  expect(LOGGED).toEqual([]);
 });
 
 test("callToolRunsAsWho", async () => {
@@ -297,7 +297,7 @@ test("inputIsAnObject: a tool's input schema is an object, as MCP's inputSchema 
       handle: async () => ({ guidance: [] }),
     });
   expect(scalar).toThrow("scalar: the input schema must be a z.object");
-  const tool: Tool = whoami;
+  const tool: Tool = WHOAMI;
   expect(tool.inputSchema).toBeInstanceOf(z.ZodObject);
 });
 

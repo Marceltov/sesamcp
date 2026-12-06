@@ -78,12 +78,12 @@ function serverFor(ctx: McpContext, who: Who): McpServer {
 type WhoAuth = AuthInfo & { extra: Who };
 
 // One handler per context: an app passes the same context object on every request. The server itself is built per request, for its caller.
-const handlers = new WeakMap<McpContext, ReturnType<typeof createMcpHandler>>();
+const HANDLERS = new WeakMap<McpContext, ReturnType<typeof createMcpHandler>>();
 function handlerFor(ctx: McpContext) {
-  let h = handlers.get(ctx);
+  let h = HANDLERS.get(ctx);
   if (!h) {
     h = createMcpHandler(({ authInfo }) => serverFor(ctx, (authInfo as WhoAuth).extra), { legacy: "reject", maxRequestBodySize: ctx.maxBytes ?? 1024 * 1024 });
-    handlers.set(ctx, h);
+    HANDLERS.set(ctx, h);
   }
   return h;
 }

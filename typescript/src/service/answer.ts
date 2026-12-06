@@ -58,8 +58,8 @@ export function filenameOf(disposition: string): string | null {
   } else {
     return null;
   }
-  // eslint-disable-next-line no-control-regex
-  name = name.split(/[/\\]/).at(-1)!.replace(/[\x00-\x1f]/g, "").trim(); // prettier-ignore
+  // control characters (below a space) are taken out
+  name = Array.from(name.split(/[/\\]/).at(-1)!, c => (c < " " ? "" : c)).join("").trim(); // prettier-ignore
   return ["", ".", ".."].includes(name) ? null : name;
 }
 

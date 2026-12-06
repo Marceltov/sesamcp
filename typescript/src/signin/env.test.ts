@@ -4,28 +4,28 @@ import { signInFromEnv, signInMethods } from "./accounts.js";
 
 const quiet = () => {};
 const opts = (prefix = "TEST") => ({ prefix, file: "/data/auth.sqlite", appName: "Test App", log: quiet });
-const env = { TEST_SECRET: "s".repeat(40), PUBLIC_URL: "https://app.example/", TEST_ALLOWED_EMAILS: "A@b.c, @team.example" };
+const ENV = { TEST_SECRET: "s".repeat(40), PUBLIC_URL: "https://app.example/", TEST_ALLOWED_EMAILS: "A@b.c, @team.example" };
 
 test("refusesDevUserInProductionAndNoWayIn", () => {
-  expect(() => signInFromEnv({ ...env, TEST_DEV_USER: "dev", NODE_ENV: "production" }, opts())).toThrow(/TEST_DEV_USER/);
-  expect(() => signInFromEnv(env, opts())).toThrow(/no way to sign in.*TEST_SMTP_URL/);
-  expect(() => signInFromEnv({ ...env, TEST_OIDC_AUTHENTIK_CLIENT_ID: "x" }, opts())).toThrow(/TEST_OIDC_AUTHENTIK_ISSUER/);
-  expect(() => signInFromEnv({ ...env, TEST_OIDC_GITHUB_CLIENT_ID: "x" }, opts())).toThrow(/TEST_OIDC_GITHUB_CLIENT_SECRET/);
-  expect(() => signInFromEnv({ ...env, TEST_SMTP_URL: "smtp://m", PUBLIC_URL: "" }, opts())).toThrow(/PUBLIC_URL/);
+  expect(() => signInFromEnv({ ...ENV, TEST_DEV_USER: "dev", NODE_ENV: "production" }, opts())).toThrow(/TEST_DEV_USER/);
+  expect(() => signInFromEnv(ENV, opts())).toThrow(/no way to sign in.*TEST_SMTP_URL/);
+  expect(() => signInFromEnv({ ...ENV, TEST_OIDC_AUTHENTIK_CLIENT_ID: "x" }, opts())).toThrow(/TEST_OIDC_AUTHENTIK_ISSUER/);
+  expect(() => signInFromEnv({ ...ENV, TEST_OIDC_GITHUB_CLIENT_ID: "x" }, opts())).toThrow(/TEST_OIDC_GITHUB_CLIENT_SECRET/);
+  expect(() => signInFromEnv({ ...ENV, TEST_SMTP_URL: "smtp://m", PUBLIC_URL: "" }, opts())).toThrow(/PUBLIC_URL/);
 });
 
 test("missingSecretNamed", () => {
   const smtp = { TEST_SMTP_URL: "smtp://m", UPLOAD_SMTP_URL: "smtp://m" };
-  expect(() => signInFromEnv({ ...env, ...smtp, TEST_SECRET: undefined }, opts())).toThrow(/^TEST_SECRET must be set/);
-  expect(() => signInFromEnv({ ...env, ...smtp, TEST_SECRET: "short" }, opts())).toThrow(/^TEST_SECRET must be set/);
+  expect(() => signInFromEnv({ ...ENV, ...smtp, TEST_SECRET: undefined }, opts())).toThrow(/^TEST_SECRET must be set/);
+  expect(() => signInFromEnv({ ...ENV, ...smtp, TEST_SECRET: "short" }, opts())).toThrow(/^TEST_SECRET must be set/);
   // Another app's prefix names its own variable, and a secret under a different prefix doesn't count.
-  expect(() => signInFromEnv({ ...env, ...smtp }, opts("UPLOAD"))).toThrow(/^UPLOAD_SECRET must be set/);
+  expect(() => signInFromEnv({ ...ENV, ...smtp }, opts("UPLOAD"))).toThrow(/^UPLOAD_SECRET must be set/);
 });
 
 test("settingsFromEnv", () => {
   const logs: string[] = [];
   const s = signInFromEnv(
-    { ...env, PORT: "4000", TEST_SMTP_URL: "smtp://mail.example", TEST_SMTP_FROM: "app@example.org", OTHERAPP_OIDC_X_CLIENT_ID: "other app's" },
+    { ...ENV, PORT: "4000", TEST_SMTP_URL: "smtp://mail.example", TEST_SMTP_FROM: "app@example.org", OTHERAPP_OIDC_X_CLIENT_ID: "other app's" },
     { ...opts(), log: l => void logs.push(l) },
   );
   expect(s).toMatchObject({
@@ -43,7 +43,7 @@ test("settingsFromEnv", () => {
   expect(logs).toEqual([]);
   expect(signInMethods(s)).toEqual({ email: true, passkey: true, providers: [] });
 
-  const defaults = signInFromEnv({ ...env, TEST_SMTP_URL: "smtp://m", TEST_ALLOWED_EMAILS: "" }, { ...opts(), log: l => void logs.push(l) });
+  const defaults = signInFromEnv({ ...ENV, TEST_SMTP_URL: "smtp://m", TEST_ALLOWED_EMAILS: "" }, { ...opts(), log: l => void logs.push(l) });
   expect(defaults.smtp!.from).toBe("Test App <noreply@localhost>");
   expect(logs).toEqual(["warning: TEST_ALLOWED_EMAILS is empty, so nobody can sign in"]);
 });
@@ -51,7 +51,7 @@ test("settingsFromEnv", () => {
 test("providersFromEnv", () => {
   const s = signInFromEnv(
     {
-      ...env,
+      ...ENV,
       TEST_OIDC_GITHUB_CLIENT_ID: "gh",
       TEST_OIDC_GITHUB_CLIENT_SECRET: "ghs",
       TEST_OIDC_APPLE_CLIENT_ID: "ap",

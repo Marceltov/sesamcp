@@ -9,7 +9,7 @@ import { readUpTo } from "./answer.js";
 import { allowedHosts, type Config, type Env } from "./config.js";
 import { headersFor } from "./credentials.js";
 import { loginHooks, type Grant, type Log } from "./login.js";
-import { peers } from "./limit.js";
+import { PEERS } from "./limit.js";
 import { OAuth } from "./oauth.js";
 import { Forwarder } from "./proxy.js";
 import { Login } from "./signin.js";
@@ -198,7 +198,7 @@ export function httpServer(handler: Handler, base: string, log: Log): Server {
         return;
       }
       if (r.socket.remoteAddress) {
-        peers.set(req, r.socket.remoteAddress);
+        PEERS.set(req, r.socket.remoteAddress);
       }
       await outgoing(await handler(req), res);
     } catch (e) {

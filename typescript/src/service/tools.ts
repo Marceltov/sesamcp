@@ -13,7 +13,7 @@ import { callOf, discovery, type Discovery } from "./discovery.js";
 import { redactAnswer } from "./redact.js";
 import { buildUpload, fileOf, formOf, uploadRoute, uploadTool, type Upload, type UploadFile } from "./upload.js";
 import { CREATE_UPLOAD, plainName, uploadGuidance, uploadOwner, type Taken, type Uploads } from "../uploads/index.js";
-import { version } from "../version.js";
+import { VERSION } from "../version.js";
 
 const CURSOR_NOTE = "Paginated: pass the result's `nextCursor` as `cursor` for the next page; null means there is no more.";
 const DELETE_NOTE = "Deletes permanently; this cannot be undone.";
@@ -249,7 +249,7 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
     return result(r, op.name, o.max_file_bytes);
   };
 
-  const info = { name: o.name ?? `${s.service_name} MCP`, version, ...(s.icons.length ? { icons: icons(s) } : {}) };
+  const info = { name: o.name ?? `${s.service_name} MCP`, version: VERSION, ...(s.icons.length ? { icons: icons(s) } : {}) };
   const options = { capabilities: { tools: {} }, ...(s.instructions ? { instructions: s.instructions } : {}) };
   const create = async (args: Args, who: Signed | null, grant: Grant): Promise<CallToolResult> => {
     const unknown = Object.keys(args).find(k => !(k in CREATE.inputSchema.properties));
@@ -327,7 +327,7 @@ export function errorServer(name: string, error: Error): (req: Request) => Promi
   const tool = { name: "startup_error", description: "Explain why this server failed to start.", inputSchema: { type: "object" as const, properties: {} } };
   const handler = createMcpHandler(
     () => {
-      const mcp = new Server({ name: `${name} (startup failed)`, version }, { capabilities: { tools: {} }, instructions });
+      const mcp = new Server({ name: `${name} (startup failed)`, version: VERSION }, { capabilities: { tools: {} }, instructions });
       mcp.setRequestHandler("tools/list", () => ({ tools: [tool] }));
       mcp.setRequestHandler("tools/call", () => ({ content: [{ type: "text" as const, text }] }));
       return mcp;

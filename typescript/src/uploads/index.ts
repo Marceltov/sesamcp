@@ -52,8 +52,10 @@ const answer = (status: number, body: object) => Response.json(body, { status, h
 
 /** A file's name without any directory or control character; empty when nothing is left. */
 export function plainName(name: string): string {
-  // eslint-disable-next-line no-control-regex -- control characters are what is taken out
-  const plain = (name.split(/[/\\]/).at(-1) ?? "").replace(/[\x00-\x1f\x7f]/g, "").trim();
+  // control characters (below a space, and DEL) are taken out
+  const plain = Array.from(name.split(/[/\\]/).at(-1) ?? "", c => (c < " " || c === "\x7f" ? "" : c))
+    .join("")
+    .trim();
   return plain === "." || plain === ".." ? "" : plain;
 }
 

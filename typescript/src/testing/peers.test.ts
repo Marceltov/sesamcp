@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { checkPeers } from "./index.js";
 
-const kit = JSON.parse(readFileSync(join(import.meta.dirname, "../../package.json"), "utf8")) as {
+const KIT = JSON.parse(readFileSync(join(import.meta.dirname, "../../package.json"), "utf8")) as {
   peerDependencies: Record<string, string>;
   dependencies: Record<string, string>;
 };
@@ -18,8 +18,8 @@ function install(dir: string, name: string, pkg: Record<string, unknown>) {
 
 /** An app directory with Sesamcp and every peer at Sesamcp's version, then `changes` (a version, or null for not installed). */
 function app(changes: Record<string, string | null> = {}, dir = mkdtempSync(join(process.env.DATA_DIR!, "app-"))): string {
-  install(dir, "sesamcp", kit);
-  for (const [name, version] of Object.entries({ ...kit.peerDependencies, ...changes })) {
+  install(dir, "sesamcp", KIT);
+  for (const [name, version] of Object.entries({ ...KIT.peerDependencies, ...changes })) {
     if (version !== null) {
       install(dir, name, { version });
     }
@@ -39,18 +39,18 @@ test("peerMismatchNamed: every mismatch and every missing peer is named, in one 
   } catch (e) {
     message = (e as Error).message;
   }
-  expect(message).toContain(`zod 4.6.6 is installed, sesamcp needs ${kit.peerDependencies.zod}`);
-  expect(message).toContain(`better-auth 1.8.0 is installed, sesamcp needs ${kit.peerDependencies["better-auth"]}`);
-  expect(message).toContain(`better-sqlite3 is not installed, sesamcp needs ${kit.peerDependencies["better-sqlite3"]}`);
+  expect(message).toContain(`zod 4.6.6 is installed, sesamcp needs ${KIT.peerDependencies.zod}`);
+  expect(message).toContain(`better-auth 1.8.0 is installed, sesamcp needs ${KIT.peerDependencies["better-auth"]}`);
+  expect(message).toContain(`better-sqlite3 is not installed, sesamcp needs ${KIT.peerDependencies["better-sqlite3"]}`);
   expect(message).toContain("legacy-peer-deps");
   expect(message).not.toContain("kysely");
 });
 
 test("pluginMismatchNamed: a Better Auth plugin comes with Sesamcp, and an app that has its own must have the same version", () => {
   expect(() => checkPeers(app({ "@better-auth/api-key": "1.8.0" }))).toThrow(
-    `@better-auth/api-key 1.8.0 is installed, sesamcp needs ${kit.dependencies["@better-auth/api-key"]}`,
+    `@better-auth/api-key 1.8.0 is installed, sesamcp needs ${KIT.dependencies["@better-auth/api-key"]}`,
   );
-  expect(() => checkPeers(app({ "@better-auth/api-key": kit.dependencies["@better-auth/api-key"]! }))).not.toThrow();
+  expect(() => checkPeers(app({ "@better-auth/api-key": KIT.dependencies["@better-auth/api-key"]! }))).not.toThrow();
   expect(() => checkPeers(app({ yaml: "1.0.0" }))).not.toThrow();
 });
 
@@ -68,7 +68,7 @@ test("peersResolvedAsNodeDoes: a peer hoisted to a parent directory's node_modul
   const nested = join(root, "apps", "web");
   mkdirSync(nested, { recursive: true });
   // The nested app finds Sesamcp and its peers in the parent's node_modules, and its own zod first.
-  install(nested, "zod", { version: kit.peerDependencies.zod! });
+  install(nested, "zod", { version: KIT.peerDependencies.zod! });
   expect(() => checkPeers(nested)).not.toThrow();
   expect(() => checkPeers(root)).toThrow("zod 4.0.0 is installed");
 });

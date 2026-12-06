@@ -130,7 +130,7 @@ export function safeNext(next: unknown): string {
 
 // Whether this request comes from a sign-in page an MCP client sent the browser to: its signed query comes along (the browser client
 // adds it to every request from that page). The body the endpoints see has it stripped, so a hook notes it.
-const oauthSignIn = defineRequestState(() => false);
+const OAUTH_SIGN_IN = defineRequestState(() => false);
 
 /**
  * Why Sesamcp refused a sign-in, in place of Better Auth's "unable to create user": the sign-in page tells the person (and whoever sets
@@ -138,7 +138,7 @@ const oauthSignIn = defineRequestState(() => false);
  * `email_verified: true` signs nobody in.
  */
 export type Refusal = "email_not_verified" | "email_not_allowed";
-const refusal = defineRequestState((): Refusal | null => null);
+const REFUSAL = defineRequestState((): Refusal | null => null);
 
 /**
  * Whether the sign-in mail of this request went out. Better Auth awaits the mail but swallows its failure and answers `{success: true}`,
@@ -146,13 +146,13 @@ const refusal = defineRequestState((): Refusal | null => null);
  * instead (502 `MAIL_NOT_SENT`; 400 `EMAIL_SIGN_IN_OFF` when this instance mails nothing). Until a mail goes out again, an address not on the
  * list is answered MAIL_NOT_SENT too; one whose mailer can check its server (`Mailer.verify`) is answered by that check.
  */
-const mailProblem = defineRequestState((): "failed" | "off" | null => null);
+const MAIL_PROBLEM = defineRequestState((): "failed" | "off" | null => null);
 
 /** What a sign-in page is told when its code was not mailed: `code` is what it tells the cases apart by. */
 export const MAIL_NOT_SENT = { status: 502, code: "MAIL_NOT_SENT", message: "The sign-in mail could not be sent" } as const;
 
 async function refuse(s: SignInSettings, why: Refusal, what: string): Promise<false> {
-  await refusal.set(why).catch(() => {});
+  await REFUSAL.set(why).catch(() => {});
   s.log(
     why === "email_not_verified"
       ? `sign-in: refused ${what}: the provider did not send email_verified: true for the address (in Authentik: the email scope mapping)`
@@ -172,7 +172,7 @@ async function stateOr<T>(state: { get(): Promise<T> }, fallback: T): Promise<T>
 
 // A sign-in link is made only while a code mail is being written, and goes into that mail: the link plugin's own endpoint, called from
 // anywhere else, mails nothing.
-const linkFor = new AsyncLocalStorage<{ url?: string }>();
+const LINK_FOR = new AsyncLocalStorage<{ url?: string }>();
 
 const UNTRACKED = { ipAddress: "", userAgent: "" };
 
@@ -219,7 +219,7 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
       // No Referer, or not a URL: the link opens the app's start page.
     }
     const slot: { url?: string } = {};
-    await linkFor.run(slot, () =>
+    await LINK_FOR.run(slot, () =>
       self().api.signInMagicLink({
         body: { email, callbackURL: next, errorCallbackURL: `${signInPage}?${new URLSearchParams({ next })}` },
         headers: headers ?? new Headers(),
@@ -266,7 +266,7 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
           throw new APIError("NOT_FOUND");
         }
         if ((ctx.body as { oauth_query?: unknown } | undefined)?.oauth_query) {
-          await oauthSignIn.set(true);
+          await OAUTH_SIGN_IN.set(true);
         }
         // A provider that refused the sign-in says so at the callback; Better Auth sends that on to the sign-in page as `?error=`, and the
         // log gets one line naming the provider, so a misconfigured provider shows here, not only in the provider's own logs. Only the
@@ -282,7 +282,7 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
       }),
       after: createAuthMiddleware(async ctx => {
         if (ctx.path === "/email-otp/send-verification-otp") {
-          const problem = await stateOr(mailProblem, null);
+          const problem = await stateOr(MAIL_PROBLEM, null);
           if (problem === "failed") {
             throw new APIError("BAD_GATEWAY", { message: MAIL_NOT_SENT.message, code: MAIL_NOT_SENT.code });
           }
@@ -302,7 +302,7 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
           }
         }
         // A provider's callback that a hook below refused goes back to the sign-in page with the reason as its error code.
-        const why = await stateOr(refusal, null);
+        const why = await stateOr(REFUSAL, null);
         if (!why) {
           return undefined;
         }
@@ -383,7 +383,7 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
             return;
           }
           if (!mail) {
-            await mailProblem.set("off").catch(() => {});
+            await MAIL_PROBLEM.set("off").catch(() => {});
             return;
           }
           // No mail to an address that may not sign in: nobody can use the app to send mail to strangers. Its answer is the one a listed
@@ -400,14 +400,14 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
               }
             }
             if (mailFailing) {
-              await mailProblem.set("failed").catch(() => {});
+              await MAIL_PROBLEM.set("failed").catch(() => {});
             }
             return;
           }
           const headers = ctx?.request?.headers;
           // During an MCP or script sign-in (the sign-in page's signed query came along) the mail holds only the code: a link would sign
           // in whichever browser opens it, not the one the authorization waits in.
-          const link = (await stateOr(oauthSignIn, false)) ? undefined : await signInLink(email, headers);
+          const link = (await stateOr(OAUTH_SIGN_IN, false)) ? undefined : await signInLink(email, headers);
           try {
             await mail({ to: email, code: otp, link, language: languageOf(headers) });
             mailFailing = false;
@@ -415,14 +415,14 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
             mailFailing = true;
             // The error may name the address: only its code is logged.
             s.log(`error: sign-in mail could not be sent (${(e as NodeJS.ErrnoException).code ?? "unknown"})`);
-            await mailProblem.set("failed").catch(() => {});
+            await MAIL_PROBLEM.set("failed").catch(() => {});
           }
         },
       }),
       magicLink({
         storeToken: "hashed",
         sendMagicLink: ({ url }: { url: string }) => {
-          const slot = linkFor.getStore();
+          const slot = LINK_FOR.getStore();
           if (slot) {
             slot.url = url;
           }
@@ -479,10 +479,10 @@ function sweepRemoved(s: SignInSettings, database: BetterSqlite3.Database): void
   }
 }
 
-const opened = new WeakMap<object, { apiTokenPrefix: string; settings: SignInSettings }>();
+const OPENED = new WeakMap<object, { apiTokenPrefix: string; settings: SignInSettings }>();
 
 function openedBy(auth: Auth) {
-  const found = opened.get(auth);
+  const found = OPENED.get(auth);
   if (!found) {
     throw new Error("this Auth was not made by openAuth");
   }
@@ -517,7 +517,7 @@ export async function openAuth<const F extends UserFields = NoUserFields>(s: Sig
     await runMigrations();
     sweepRemoved(s, database);
     started.auth = betterAuth(opts);
-    opened.set(started.auth, { apiTokenPrefix: o.apiTokenPrefix, settings: s });
+    OPENED.set(started.auth, { apiTokenPrefix: o.apiTokenPrefix, settings: s });
     return started.auth;
   } catch (e) {
     database.close();

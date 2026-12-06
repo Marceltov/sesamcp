@@ -6,7 +6,7 @@ const isFunction = node => /Function/.test(node.type);
  * cqse-dont-use-ternary-operator, with "Allow non-nested simple ternary operators" and "Allow single-line non-nested ternary
  * expressions": a ternary inside another one is flagged, and so is one over several lines or one that shares its line with another.
  */
-const ternary = {
+const TERNARY = {
   meta: {
     type: "suggestion",
     docs: { description: "Allow a ternary only non-nested, on one line and alone there (Teamscale cqse-dont-use-ternary-operator)" },
@@ -42,7 +42,7 @@ const ternary = {
 };
 
 /** cqse-nested-comment: a block comment that holds the start of another comment (a URL's scheme separator aside). */
-const nestedComment = {
+const NESTED_COMMENT = {
   meta: {
     type: "suggestion",
     docs: { description: "Disallow `//` and `/*` inside block comments (Teamscale cqse-nested-comment)" },
@@ -91,7 +91,7 @@ function names(pattern) {
  * JavaScript/TypeScript naming conventions, as Teamscale tells them apart: a const at module level is a function when its value is
  * a function expression (named like one), and a constant otherwise (in capitals).
  */
-const moduleConst = {
+const MODULE_CONST = {
   meta: {
     type: "suggestion",
     docs: { description: "Name module-level constants in capitals and module-level function values like functions (Teamscale naming)" },
@@ -136,7 +136,7 @@ function outermostFunction(node) {
  * Deep Nesting, as Teamscale measures it: the blocks around a statement within the outermost function, callbacks' bodies included.
  * The option is the deepest allowed; the block one level deeper is reported once.
  */
-const nesting = {
+const NESTING = {
   meta: {
     type: "suggestion",
     docs: { description: "Limit how deeply blocks nest within a function, callbacks included (Teamscale Deep Nesting)" },
@@ -170,7 +170,7 @@ const nesting = {
  * Long Method, as Teamscale measures it: the source lines inside a function's body (not blank, not only a comment). The methods of
  * an object or class inside it count for themselves; callbacks count for the function they sit in.
  */
-const methodLength = {
+const METHOD_LENGTH = {
   meta: {
     type: "suggestion",
     docs: { description: "Limit a function's source lines, nested functions not counted (Teamscale Long Method)" },
@@ -229,7 +229,7 @@ const isStatement = node => /Statement$|Declaration$/.test(node.type);
  * cqse-multiple-statements-per-line, where Prettier leaves it anything to find: Teamscale counts an arrow function in an object literal as a
  * statement of its own, so a one-line statement with one is two statements on a line.
  */
-const statementsPerLine = {
+const STATEMENTS_PER_LINE = {
   meta: {
     type: "suggestion",
     docs: { description: "Put a function inside an object literal on a line of its own (Teamscale cqse-multiple-statements-per-line)" },
@@ -253,5 +253,12 @@ const statementsPerLine = {
 
 export default {
   meta: { name: "teamscale" },
-  rules: { ternary, "nested-comment": nestedComment, "module-const": moduleConst, nesting, "method-length": methodLength, "statements-per-line": statementsPerLine },
+  rules: {
+    ternary: TERNARY,
+    "nested-comment": NESTED_COMMENT,
+    "module-const": MODULE_CONST,
+    nesting: NESTING,
+    "method-length": METHOD_LENGTH,
+    "statements-per-line": STATEMENTS_PER_LINE,
+  },
 };
