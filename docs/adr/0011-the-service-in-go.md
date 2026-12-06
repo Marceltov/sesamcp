@@ -1,6 +1,6 @@
 # 11. The service in Go
 
-Date: 2026-12-06. Status: proposed.
+Date: 2026-12-06. Status: accepted.
 
 ## Intent
 
