@@ -75,8 +75,9 @@ jobs:
       - name: Coverage of the TypeScript server
         if: matrix.target == 'typescript'
         working-directory: typescript
+        # c8 filters the built files (dist/), then maps them back to the .ts sources (src/).
         run: |
-          npx c8 report --temp-directory ../coverage/raw --reporter lcovonly --reports-dir ../coverage/conformance --include 'src/**' --exclude 'src/**/*.test.ts'
+          npx c8 report --temp-directory ../coverage/raw --reporter lcovonly --reports-dir ../coverage/conformance --include 'dist/**'
           sed -i 's#^SF:src/#SF:typescript/src/#' ../coverage/conformance/lcov.info
       - uses: actions/upload-artifact@v4
         with:
