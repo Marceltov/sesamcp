@@ -10,7 +10,8 @@
 // who it is and the credential every call carries; an answer without the credential refuses the login, and a refresh token with
 // `expires_in` keeps the credential fresh. Passwords and tokens from the form are never logged.
 import { createHmac, randomBytes } from "node:crypto";
-import { formKind, formWays, grantNames, parseUsers, type HttpRequest, type Service, type Way } from "./config.js";
+import { parseUsers, type HttpRequest, type Service, type Way } from "./config.js";
+import { formKind, formWays, grantNames } from "./ways.js";
 import { computeVars, headersFor, isObject, pick, placeholders, render, renderJson, type Vars } from "./credentials.js";
 import { hashPassword, passwordMatches } from "./password.js";
 import { EXPIRES, REFRESH } from "./app.js";

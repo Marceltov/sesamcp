@@ -2,21 +2,23 @@
 // /config/sesamcp.yaml). The same file runs in both languages; docs/configuration.md describes it. `${NAME}` in it is replaced from the
 // environment when it's loaded, so secrets stay out of the file.
 import { readFileSync } from "node:fs";
-import { dirname, extname, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { has, isObject, placeholders, VAR_FUNCTIONS, type Json } from "./credentials.js";
 import { yamlWhere } from "./urls.js";
-import { IMAGE_TYPES, THEME_VARIABLES } from "./style.js";
 import { allowedEntry, goodFrom, parseSmtp } from "./email.js";
+import { OPEN_API } from "./openapi.js";
+import { THEME } from "./theme.js";
+import { LIST, STRINGS, optional } from "./zod.js";
+import { FORM_KINDS, formKind, formWays, grantNames } from "./ways.js";
+
+export type { OpenApi, Redact, SpecSource } from "./openapi.js";
+export type { Theme } from "./theme.js";
 
 export class ConfigError extends Error {}
 
 export type Env = Record<string, string | undefined>;
-
-const STRINGS = z.record(z.string(), z.string());
-const LIST = z.array(z.string()).default([]);
-const optional = <T extends z.ZodType>(t: T) => t.nullish().transform(v => v ?? undefined);
 
 const FORM_FIELD = z
   .strictObject({
@@ -36,51 +38,6 @@ const FORM_FIELD = z
   })
   .refine(f => !f.link || /^https?:/i.test(f.link.url), "link must be an http(s) URL");
 export type FormField = z.infer<typeof FORM_FIELD>;
-
-// Colours, lengths and font lists; no ";", braces or angle brackets that could end the rule, and no url().
-const SAFE_VALUE = /^[A-Za-z0-9#\s.,%()"'+\-/]+$/;
-const SCHEME = STRINGS.default({}).superRefine((vars, ctx) => {
-  for (const [name, value] of Object.entries(vars)) {
-    if (!THEME_VARIABLES.includes(name)) {
-      ctx.addIssue({ code: "custom", message: `unknown variable '${name}'; known: ${THEME_VARIABLES.join(", ")}` });
-    } else if (!SAFE_VALUE.test(value) || /url\(/i.test(value)) {
-      ctx.addIssue({ code: "custom", message: `value of '${name}' is not a plain CSS value: '${value}'` });
-    }
-  }
-});
-
-/** The upstream's design on the login pages. `logo` is the path of an image file, read once at startup and inlined. */
-const THEME = z
-  .strictObject({
-    light: SCHEME,
-    dark: SCHEME,
-    logo: optional(z.string()),
-    logo_ratio: optional(z.number()),
-    logo_tint: z.boolean().default(true),
-    logo_name: z.boolean().default(false),
-  })
-  .transform((t, ctx) => {
-    if (!t.logo) {
-      return { ...t, data: undefined as string | undefined };
-    }
-    const kind = IMAGE_TYPES[extname(t.logo).toLowerCase()];
-    const bad = (message: string) => {
-      ctx.addIssue({ code: "custom", message });
-      return z.NEVER;
-    };
-    if (!kind) {
-      return bad(`logo ${t.logo} is not an image file (.svg, .png, …)`);
-    }
-    if (!t.logo_ratio || t.logo_ratio <= 0) {
-      return bad("a logo needs logo_ratio (its width divided by its height)");
-    }
-    try {
-      return { ...t, data: `data:${kind};base64,${readFileSync(t.logo).toString("base64")}` as string | undefined };
-    } catch (e) {
-      return bad(`can't read the logo ${t.logo}: ${(e as NodeJS.ErrnoException).code}`);
-    }
-  });
-export type Theme = z.infer<typeof THEME>;
 
 const HTTP_REQUEST = z.strictObject({
   method: z.string().default("POST"),
@@ -187,9 +144,6 @@ const EMAIL = z
     }
   });
 
-export const FORM_KINDS = ["users", "upstream", "exchange", "verify"] as const;
-export type FormKind = (typeof FORM_KINDS)[number];
-
 const LOGIN = z
   .strictObject({
     // `users: ${USERS}` with an empty variable is YAML null; it's an empty list, not a missing key.
@@ -215,100 +169,6 @@ const LOGIN = z
       add("login takes one of oidc, app or email, not two");
     }
   });
-export const formKind = (l: z.infer<typeof LOGIN>): FormKind | undefined => FORM_KINDS.find(k => l[k] !== undefined);
-
-const SPEC_SOURCE = z
-  .strictObject({
-    url: optional(z.string()),
-    file: optional(z.string()),
-    version_url: optional(z.string()),
-    version_field: z.string().default("version"),
-    version_header: optional(z.string()),
-    template: optional(z.string()),
-    bundled: optional(z.string()),
-    wait: z.number().default(60),
-  })
-  .superRefine((s, ctx) => {
-    if (!(s.url || s.file || (s.version_url && s.template) || s.bundled)) {
-      ctx.addIssue({ code: "custom", message: "spec needs url, file, version_url with template, or bundled" });
-    }
-    if (!s.version_url !== !s.template) {
-      ctx.addIssue({ code: "custom", message: "spec.version_url and spec.template go together" });
-    }
-  });
-export type SpecSource = z.infer<typeof SPEC_SOURCE>;
-
-function groups(pattern: string): number | undefined {
-  try {
-    return new RegExp(`${pattern}|`).exec("")!.length - 1;
-  } catch {
-    return undefined;
-  }
-}
-/** A header with part of a spec value: the group `match` captures replaces each `{spec.…}`. */
-const SPEC_HEADER = z.strictObject({ value: z.string(), match: z.string() }).superRefine((h, ctx) => {
-  const n = groups(h.match);
-  if (n !== 1) {
-    ctx.addIssue({ code: "custom", message: n === undefined ? "match is not a regular expression" : "match needs exactly one group" });
-  }
-});
-
-/** How much of a masked text stays readable: its first and last characters. */
-const MASK = z.strictObject({ first: z.int().nonnegative().default(0), last: z.int().nonnegative().default(0) });
-/** Field names taken out of the app's JSON answers, at any depth: removed, or masked but for a few characters. */
-const REDACT = z.strictObject({ remove: LIST, mask: z.record(z.string(), MASK).default({}) }).superRefine((r, ctx) => {
-  const both = r.remove.filter(k => Object.hasOwn(r.mask, k)).sort();
-  if (both.length) {
-    ctx.addIssue({ code: "custom", message: `${both.join(", ")} is both to remove and to mask` });
-  }
-});
-export type Redact = z.infer<typeof REDACT>;
-
-const OPEN_API = z
-  .strictObject({
-    spec: SPEC_SOURCE,
-    api_url: z.string(),
-    name: optional(z.string()),
-    toolsets: optional(z.array(z.string())),
-    toolset_prefix: z.string().default(""),
-    never_exposed: LIST,
-    guides: STRINGS.default({}),
-    overlays: LIST,
-    headers: z.record(z.string(), z.union([z.string(), SPEC_HEADER])).default({}),
-    max_file_bytes: z
-      .int()
-      .positive()
-      .default(10 * 1024 * 1024),
-    max_upload_bytes: z
-      .int()
-      .positive()
-      .default(50 * 1024 * 1024),
-    // `${HOSTS:-}` is a comma-separated text
-    fetch_hosts: z.preprocess(
-      v => (v === null || v === undefined || typeof v === "string" ? (v ?? "").split(",") : v),
-      z.array(z.string()).transform(hosts => hosts.map(h => h.trim().toLowerCase()).filter(Boolean)),
-    ),
-    fetch_private: z.boolean().default(false),
-    read_only: LIST,
-    destructive: LIST,
-    not_destructive: LIST,
-    open_world: LIST,
-    // list a few tools that find and call the operations, instead of every operation (ADR 0008)
-    discovery: z.boolean().default(false),
-    // with discovery: operations also listed as tools of their own
-    direct: LIST,
-    redact: REDACT.default({ remove: [], mask: {} }),
-  })
-  .superRefine((o, ctx) => {
-    if (o.direct.length && !o.discovery) {
-      ctx.addIssue({ code: "custom", path: ["direct"], message: "openapi.direct needs openapi.discovery: without it every operation is a tool of its own" });
-    }
-    const clash = o.direct.filter(n => ["search_tools", "call_read", "call_write", "call_destructive"].includes(n)).sort();
-    if (clash.length) {
-      ctx.addIssue({ code: "custom", path: ["direct"], message: `openapi.direct names ${clash.join(", ")}, which is the name of a discovery tool` });
-    }
-  });
-export type OpenApi = z.infer<typeof OPEN_API>;
 
 const WEB_URL = z.url({ protocol: /^https?$/ });
 const SERVICE = z
@@ -400,55 +260,6 @@ function substitute(text: string, env: Env): string {
   return out + text.slice(at);
 }
 
-/** The variables each way through the form gives. */
-export function formWays(s: Service): Set<string>[] {
-  const every = s.fields.map(f => f.name);
-  const ways: Set<string>[] = [];
-  const { verify, exchange } = s.login;
-  const of = (fields: string[]) => (fields.length ? fields : every);
-  if (verify) {
-    ways.push(new Set(of(verify.fields)));
-  }
-  if (exchange) {
-    ways.push(new Set([...of(exchange.fields), ...exchange.steps.flatMap(step => Object.keys(step.take))]));
-  }
-  return ways.length ? ways : [new Set(every)];
-}
-
-const inAll = (ways: Set<string>[]): Set<string> => ways.reduce((a, b) => new Set([...a].filter(n => b.has(n))));
-
-// What a login through the form produces; never a password of `users`: the upstream doesn't need it.
-const formGrantNames = (s: Service): Set<string> => (formKind(s.login) === "users" ? new Set(["user"]) : inAll(formWays(s)));
-
-/** The variables every grant holds, before `vars` are derived: with two ways in, only what both give. */
-export function grantNames(s: Service): Set<string> {
-  const ways: Set<string>[] = [];
-  const { oidc, app, email } = s.login;
-  if (formKind(s.login)) {
-    ways.push(formGrantNames(s));
-  }
-  // a raw token is all such a request brings
-  if (s.static_tokens) {
-    ways.push(new Set([s.static_tokens]));
-  }
-  if (oidc) {
-    let linked: Iterable<string> = [];
-    if (oidc.link) {
-      linked = formGrantNames(s);
-    } else if (oidc.credential) {
-      linked = [oidc.credential.variable];
-    }
-    ways.push(new Set(["user", ...linked]));
-  }
-  if (app) {
-    ways.push(new Set(Object.keys(app.take)));
-  }
-  if (email) {
-    ways.push(email.link ? formGrantNames(s) : new Set(["email"]));
-  }
-  return inAll(ways);
-}
-
 // What every exchange may use besides the form: the connecting app's name, today, four random hex digits.
 const LOGIN_INPUTS = ["client_name", "date", "random"];
 
@@ -467,13 +278,22 @@ function known(where: string, value: unknown, names: Set<string>): void {
   }
 }
 
+const fail = (message: string): never => {
+  throw new ConfigError(message);
+};
+
+/** What a config must hold beyond its schema: the ways in fit together, and every placeholder is defined where it is used. */
 function check(s: Service): void {
+  checkWaysIn(s);
+  checkForm(s);
+  checkPlaceholders(s);
+}
+
+/** The provider, the app and the code by email: each lets in only whom it should, and fits the form or its absence. */
+function checkWaysIn(s: Service): void {
   const { login } = s;
   const form = formKind(login);
-  const fail = (message: string): never => {
-    throw new ConfigError(message);
-  };
-  const { oidc, app, email, verify, exchange } = login;
+  const { oidc, app, email } = login;
   if (app && !app.allowed_groups.length && !app.allowed_users.length) {
     fail("login.app needs allowed_groups or allowed_users: otherwise everyone with an account at the app would get in");
   }
@@ -515,6 +335,13 @@ function check(s: Service): void {
   } else if (!s.fields.length) {
     fail("fields is empty: the login form needs at least one field");
   }
+}
+
+/** The form's check, its fields, and the headers that carry what it gives. */
+function checkForm(s: Service): void {
+  const { login } = s;
+  const form = formKind(login);
+  const { verify, exchange } = login;
   if (s.openapi && form === "upstream") {
     fail("login.upstream checks a login with the upstream MCP server; with openapi use login.verify");
   }
@@ -557,6 +384,12 @@ function check(s: Service): void {
       fail(`openapi.headers sets ${clash.sort().join(", ")}, which carries the person's credential`);
     }
   }
+}
+
+/** Every `{name}` a request, a header or a variable uses is one the grant, the form or an earlier step gives. */
+function checkPlaceholders(s: Service): void {
+  const { oidc, verify, exchange } = s.login;
+  const every = new Set(s.fields.map(f => f.name));
   const names = grantNames(s);
   for (const [name, definition] of Object.entries(s.vars)) {
     const fns = Object.keys(definition);

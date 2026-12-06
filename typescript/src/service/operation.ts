@@ -24,7 +24,6 @@ export type Operation = {
   schemas: Record<string, Node>;
 };
 
-
 type Param = Place & { required: boolean; description: string };
 
 function parameters(spec: Spec, op: Node, item: Node): Param[] {
