@@ -104,15 +104,15 @@ func (p *Provider) keys(r *http.Request, values map[string]string) map[string]in
 		keys["address "+who] = perAddress
 	}
 	var named []string
-	any := false
+	someNamed := false
 	for _, f := range p.Fields {
 		if f.Type != "password" {
 			v := strings.ToLower(strings.TrimSpace(values[f.Name]))
 			named = append(named, v)
-			any = any || v != ""
+			someNamed = someNamed || v != ""
 		}
 	}
-	if any {
+	if someNamed {
 		keys["account "+digest(strings.Join(named, "\x00"))] = perAccount
 	}
 	return keys

@@ -251,12 +251,12 @@ func (s *Service) trimmed(values map[string]string) signin.Grant {
 }
 
 func (s *Service) account(names []string) signin.Grant {
-	any := false
+	named := false
 	for i, n := range names {
 		names[i] = strings.ToLower(strings.TrimSpace(n))
-		any = any || names[i] != ""
+		named = named || names[i] != ""
 	}
-	if s.Secret == "" || !any {
+	if s.Secret == "" || !named {
 		return nil
 	}
 	m := hmac.New(sha256.New, []byte(s.Secret))
