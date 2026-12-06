@@ -196,7 +196,7 @@ export class Login {
   }
 
   /** One try of a form: counted, then checked. */
-  private async try(
+  private async checkCounted(
     req: Request,
     form: Vars,
     collection: string,
@@ -260,7 +260,7 @@ export class Login {
       const address = mailAddress(form.email ?? "");
       return address ? this.sendCode(req, key, p, address, form.relink === "1", page) : page("That is no email address.", 400);
     }
-    const r = await this.try(req, form, "pending", key, p.query, (error, status) => this.page(key, p, error, status));
+    const r = await this.checkCounted(req, form, "pending", key, p.query, (error, status) => this.page(key, p, error, status));
     return r instanceof Response ? r : this.complete(key, { grant: r.grant, linked: false });
   }
 
@@ -501,7 +501,7 @@ export class Login {
     if (p instanceof Response) {
       return p;
     }
-    const r = await this.try(req, form, "linking", linking, p.query, (error, status) => this.linkPage(linking, l, p, error, status));
+    const r = await this.checkCounted(req, form, "linking", linking, p.query, (error, status) => this.linkPage(linking, l, p, error, status));
     if (r instanceof Response) {
       return r;
     }

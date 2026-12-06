@@ -20,8 +20,7 @@ import type { MailTexts, SignInMail } from "../signin/mail.js";
 export { mcpAs } from "../mcp/route.js";
 export { checkPeers } from "./peers.js";
 
-/** A Better Auth for a test: its settings, and the mails and log lines it produced. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- as Auth: any fields
+/** A Better Auth for a test: its settings, and the mails and log lines it produced; any user fields by default, as Auth. */
 export type FreshAuth<F extends UserFields = any> = {
   auth: Auth<F>;
   signIn: SignInSettings;

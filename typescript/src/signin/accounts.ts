@@ -512,9 +512,9 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
 
 /**
  * Better Auth as openAuth starts it; `F` are the app's user fields (OpenAuthOptions.userFields), on the user it returns. Plain `Auth` is
- * any of them, whatever its fields: what a function that serves every app's instance takes (personOf, sesamcp/tokens, …).
+ * any of them, whatever its fields (`any`: an Auth with fields is not assignable to one with others): what a function that serves every
+ * app's instance takes (personOf, sesamcp/tokens, …).
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- any fields: an Auth with fields is not assignable to one with others
 export type Auth<F extends UserFields = any> = ReturnType<typeof betterAuth<ReturnType<typeof options<F>>>>;
 
 /**

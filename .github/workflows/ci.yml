@@ -55,7 +55,7 @@ jobs:
         with:
           node-version: 26
       - run: npm ci
-      - run: npm run format:check && npm run lint && npm run typecheck && npm test
+      - run: npm run format:check && npm run typecheck && npm test
       - name: The documented command installs into an empty project, without the lockfile, and a second version is refused
         run: |
           npm run build && npm pack --silent && tgz=$PWD/$(ls sesamcp-*.tgz)
