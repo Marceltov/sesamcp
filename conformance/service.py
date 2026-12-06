@@ -18,7 +18,8 @@ from wire import Server, Tokens, pkce, REDIRECT
 
 ROOT = Path(__file__).parent.parent
 COMMANDS = {"python": ["uv", "run", "--project", str(ROOT / "python"), "--python", "3.12", "sesamcp"],
-            "typescript": ["node", str(ROOT / "typescript" / "dist" / "cli.js")]}
+            "typescript": ["node", str(ROOT / "typescript" / "dist" / "cli.js")],
+            "go": [str(ROOT / "go" / "dist" / "sesamcp")]}
 
 
 @dataclass
@@ -40,6 +41,7 @@ class Page:
 @dataclass
 class Service(Server):
     backend: Backend = field(default=None)
+    mode: str = "openapi"  # or "proxy": what the config's service is
 
     def open(self, client_id: str | None = None, **changed) -> tuple[httpx.Client, Page, str, str]:
         """(the browser, the sign-in page, client id, PKCE verifier)."""
@@ -104,7 +106,7 @@ def running(target: str, config: dict, backend: Backend, where: Path, secret: st
                 time.sleep(0.1)
             else:
                 raise AssertionError("the service did not start:\n" + out.read_text())
-            yield Service(base, None, out, backend)
+            yield Service(base, None, out, backend=backend, mode="openapi" if "openapi" in config else "proxy")
         finally:
             proc.terminate()
             proc.wait(10)

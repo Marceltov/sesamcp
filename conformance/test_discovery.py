@@ -11,6 +11,8 @@ from service import running
 from test_service import config, parts, startup_error
 from wire import body_of
 
+pytestmark = pytest.mark.openapi
+
 
 @pytest.fixture(scope="module")
 def target(request):

@@ -3,6 +3,8 @@
 import httpx
 import pytest
 
+pytestmark = pytest.mark.library
+
 
 def whoami(server, token: str) -> httpx.Response:
     return httpx.get(f"{server.base}/api/v1/whoami", headers={"authorization": f"Bearer {token}"})

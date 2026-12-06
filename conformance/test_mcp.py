@@ -40,8 +40,8 @@ def test_where_to_sign_in_never_comes_from_the_host_header(server):
 
 def test_every_tool_declares_guidance(server, ada):
     tools = {t["name"]: t for t in server.rpc("tools/list", token=ada.access).json()["result"]["tools"]}
-    assert {"whoami", "echo", "boom", "create_api_token", "list_api_tokens", "revoke_api_token", "list_connections",
-            "revoke_connection"} <= set(tools)
+    library = {"create_api_token", "list_api_tokens", "revoke_api_token", "list_connections", "revoke_connection"}
+    assert {"whoami", "echo", "boom"} | (library if server.library else set()) <= set(tools)
     for t in tools.values():
         assert "guidance" in t["outputSchema"]["required"], t["name"]
         assert t["outputSchema"]["properties"]["guidance"]["type"] == "array"
@@ -73,7 +73,8 @@ def test_a_refusal_carries_its_guidance(server, ada):
 def test_a_crash_tells_the_client_nothing_and_the_log_the_reason(server, ada):
     r = server.call(ada.access, "boom")
     assert r["isError"] and [c["text"] for c in r["content"]] == ["internal error"]
-    assert "secret path /etc/boom" in server.log.read_text()
+    if server.library:  # else the reason is in the log of the MCP server the service forwards to
+        assert "secret path /etc/boom" in server.log.read_text()
 
 
 def test_wrong_input_never_reaches_the_handler(server, ada):

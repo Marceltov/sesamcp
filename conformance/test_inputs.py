@@ -10,6 +10,8 @@ from service import running
 from test_service import config
 from wire import body_of
 
+pytestmark = pytest.mark.openapi
+
 REF = "#/components/schemas/"
 
 
