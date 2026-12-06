@@ -118,8 +118,8 @@ export const API_TOKEN_DAYS = { default: 90, max: 365 };
 export const API_TOKEN_RESOURCE = "api";
 
 /**
- * Only a path of this instance: never another host (`//evil`, `/\evil`), so a link can't lead off the app. Control characters are refused
- * too: browsers strip a tab or newline, and `/<TAB>/evil` would become `//evil`.
+ * Only a path of this instance: never another host (two slashes, or a slash and a backslash, before a name), so a link can't lead off
+ * the app. Control characters are refused too: browsers strip a tab or newline, so a slash, a tab and a slash would become two slashes.
  */
 export function safeNext(next: unknown): string {
   if (typeof next !== "string" || /\p{Cc}/u.test(next)) {
@@ -304,16 +304,16 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
         // A provider's callback that a hook below refused goes back to the sign-in page with the reason as its error code.
         const why = await stateOr(refusal, null);
         if (!why) {
-          return;
+          return undefined;
         }
         const returned = ctx.context.returned as { headers?: Headers } | undefined;
         const location = returned?.headers?.get("location") ?? ctx.context.responseHeaders?.get("location");
         if (!location) {
-          return;
+          return undefined;
         }
         const to = new URL(location, s.baseUrl);
         if (!to.searchParams.has("error")) {
-          return;
+          return undefined;
         }
         to.searchParams.set("error", why);
         throw ctx.redirect(to.origin === new URL(s.baseUrl).origin ? to.pathname + to.search : to.toString());
@@ -383,7 +383,8 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
             return;
           }
           if (!mail) {
-            return void (await mailProblem.set("off").catch(() => {}));
+            await mailProblem.set("off").catch(() => {});
+            return;
           }
           // No mail to an address that may not sign in: nobody can use the app to send mail to strangers. Its answer is the one a listed
           // address would get now: a mailer that can check its server is asked (which also takes about as long as a send), so the answer
@@ -534,20 +535,20 @@ const BUILT_IN: Record<string, string> = { GITHUB: "GitHub", GOOGLE: "Google", A
  * production.
  */
 export function signInFromEnv(env: Env, opts: { prefix: string; file: string; appName: string; log: (line: string) => void }): SignInSettings {
-  const { prefix: P, file, appName, log } = opts;
-  const dev = env[`${P}_DEV_USER`] || null;
+  const { prefix, file, appName, log } = opts;
+  const dev = env[`${prefix}_DEV_USER`] || null;
   if (dev && env.NODE_ENV === "production") {
-    throw new Error(`${P}_DEV_USER signs everyone in without a password: it is refused when NODE_ENV=production`);
+    throw new Error(`${prefix}_DEV_USER signs everyone in without a password: it is refused when NODE_ENV=production`);
   }
   const providers: Provider[] = [];
-  const pattern = new RegExp(`^${P}_OIDC_([A-Z0-9_]+?)_CLIENT_ID$`);
+  const pattern = new RegExp(`^${prefix}_OIDC_([A-Z0-9_]+?)_CLIENT_ID$`);
   for (const key of Object.keys(env).sort()) {
     const m = pattern.exec(key);
     if (!m) {
       continue;
     }
     const name = m[1]!;
-    const at = `${P}_OIDC_${name}`;
+    const at = `${prefix}_OIDC_${name}`;
     const builtIn = name in BUILT_IN;
     const issuer = env[`${at}_ISSUER`]?.replace(/\/$/, "") || null;
     if (!builtIn && !issuer) {
@@ -561,15 +562,15 @@ export function signInFromEnv(env: Env, opts: { prefix: string; file: string; ap
     const label = env[`${at}_LABEL`] || BUILT_IN[name] || name.charAt(0) + name.slice(1).toLowerCase();
     providers.push({ id, label, clientId: env[key]!, clientSecret, issuer: builtIn ? null : issuer });
   }
-  const smtpUrl = env[`${P}_SMTP_URL`];
-  const smtp = smtpUrl ? { url: smtpUrl, from: env[`${P}_SMTP_FROM`] || `${appName} <noreply@localhost>` } : null;
+  const smtpUrl = env[`${prefix}_SMTP_URL`];
+  const smtp = smtpUrl ? { url: smtpUrl, from: env[`${prefix}_SMTP_FROM`] || `${appName} <noreply@localhost>` } : null;
   if (!dev && !smtp && providers.length === 0) {
-    throw new Error(`there is no way to sign in: set ${P}_SMTP_URL for sign-in by email, or a provider (${P}_OIDC_<NAME>_CLIENT_ID and the rest)`);
+    throw new Error(`there is no way to sign in: set ${prefix}_SMTP_URL for sign-in by email, or a provider (${prefix}_OIDC_<NAME>_CLIENT_ID and the rest)`);
   }
-  let secret = env[`${P}_SECRET`] ?? "";
+  let secret = env[`${prefix}_SECRET`] ?? "";
   if (secret.length < 32) {
     if (!dev) {
-      throw new Error(`${P}_SECRET must be set, with at least 32 characters (openssl rand -base64 48)`);
+      throw new Error(`${prefix}_SECRET must be set, with at least 32 characters (openssl rand -base64 48)`);
     }
     // Development without a secret: a new one at every start, so sessions don't outlive the process.
     secret = randomBytes(32).toString("hex");
@@ -578,19 +579,19 @@ export function signInFromEnv(env: Env, opts: { prefix: string; file: string; ap
   if (!baseUrl) {
     throw new Error("PUBLIC_URL must be set: the public URL of the app, which sign-in links and MCP tokens name");
   }
-  const allowed = (env[`${P}_ALLOWED_EMAILS`] ?? "")
+  const allowed = (env[`${prefix}_ALLOWED_EMAILS`] ?? "")
     .split(",")
     .map(e => e.trim().toLowerCase())
     .filter(Boolean);
   if (allowed.length === 0 && !dev) {
-    log(`warning: ${P}_ALLOWED_EMAILS is empty, so nobody can sign in`);
+    log(`warning: ${prefix}_ALLOWED_EMAILS is empty, so nobody can sign in`);
   }
   // Not the address itself: logs hold no email address.
   if (dev) {
-    log(`warning: ${P}_DEV_USER is set, so everyone reaching the app is signed in as that person without a password`);
+    log(`warning: ${prefix}_DEV_USER is set, so everyone reaching the app is signed in as that person without a password`);
   }
   return {
-    prefix: P,
+    prefix,
     appName,
     secret,
     baseUrl,

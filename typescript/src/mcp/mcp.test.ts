@@ -3,7 +3,7 @@
 // carries `guidance`. Better Auth runs for real behind the sign-in test server (../signin/testing.ts), and each client signs in through the
 // whole OAuth dance, so the tokens here are the ones an MCP client holds. Two fixture tools stand in for an app's.
 import { afterAll, beforeAll, expect, test } from "vitest";
-import * as z from "zod";
+import { z } from "zod";
 import { personOf } from "../signin/person.js";
 import { cookieOf, oauthFor, signIn, startHarness, type Harness } from "../signin/testing.js";
 import { createApiToken } from "../tokens/index.js";

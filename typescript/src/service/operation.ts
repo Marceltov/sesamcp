@@ -25,13 +25,13 @@ export type Operation = {
 
 const COMPONENT = "#/components/schemas/";
 const DEF = "#/$defs/";
-const unescape = (s: string) => s.replaceAll("~1", "/").replaceAll("~0", "~");
+const unescapePointer = (s: string) => s.replaceAll("~1", "/").replaceAll("~0", "~");
 
 /** What a pointer reaches; undefined when it isn't there. */
 export function at(root: unknown, pointer: string): unknown {
   let node = root;
   for (const part of pointer.split("/")) {
-    const key = unescape(part);
+    const key = unescapePointer(part);
     if (Array.isArray(node) && /^\d+$/.test(key)) {
       node = node[Number(key)];
     } else if (isObject(node) && has(node, key)) {
@@ -45,11 +45,13 @@ export function at(root: unknown, pointer: string): unknown {
 
 /** The thing behind its `$ref`s, which must be in this document. */
 function resolved(spec: Spec, node: unknown): Node {
-  for (let hops = 0; isObject(node) && typeof node.$ref === "string"; hops++) {
+  let hops = 0;
+  while (isObject(node) && typeof node.$ref === "string") {
     if (!node.$ref.startsWith("#/")) {
       throw new Error(`External or non-local reference not supported: ${node.$ref}.`);
     }
     node = hops < 32 ? at(spec, node.$ref.slice(2)) : undefined;
+    hops++;
   }
   return isObject(node) ? node : {};
 }
@@ -295,7 +297,7 @@ function reached(from: unknown, defs: Record<string, Node>): Record<string, Node
       node.forEach(look);
     } else if (isObject(node)) {
       const name = refTo(node.$ref).split("/")[0]!;
-      const key = unescape(name);
+      const key = unescapePointer(name);
       if (name && !names.has(key) && has(defs, key)) {
         names.add(key);
         look(defs[key]);
@@ -534,12 +536,12 @@ export function operation(spec: Spec, name: string, method: string, path: string
     }
   }
   const taken = new Set([...Object.keys(fields), ...(whole ? [whole] : [])]);
-  const twice = new Set(params.map(p => p.name).filter((n, i, all) => taken.has(n) || all.indexOf(n) !== all.lastIndexOf(n)));
+  const twice = new Set(params.map(p => p.name).filter((n, _i, all) => taken.has(n) || all.indexOf(n) !== all.lastIndexOf(n)));
 
   const properties: Record<string, Node> = {};
   const places: Record<string, Place> = {};
   const required: string[] = [];
-  const path_args: Record<string, string> = {};
+  const pathArgs: Record<string, string> = {};
   for (const { required: needed, description, ...place } of params) {
     const arg = twice.has(place.name) ? `${place.name}__${place.in}` : place.name;
     let schema = described(place.schema, description);
@@ -553,7 +555,7 @@ export function operation(spec: Spec, name: string, method: string, path: string
       required.push(arg);
     }
     if (place.in === "path") {
-      path_args[place.name] = arg;
+      pathArgs[place.name] = arg;
     }
   }
   for (const [field, schema] of Object.entries(fields)) {
@@ -587,7 +589,7 @@ export function operation(spec: Spec, name: string, method: string, path: string
 
   const text = [op.description, op.summary].find(t => typeof t === "string" && t) ?? `Executes ${method} ${path}`;
   const b = body && { type: body.type, required: body.required, schema: body.schema, encoding: body.encoding, properties: body.properties };
-  return { name, method, path, text: String(text), input: (inlined(input) ?? input) as Operation["input"], places, path_args, body: b, schemas: own };
+  return { name, method, path, text: String(text), input: (inlined(input) ?? input) as Operation["input"], places, path_args: pathArgs, body: b, schemas: own };
 }
 
 export const slug = (s: string) =>

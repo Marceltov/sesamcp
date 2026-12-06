@@ -122,7 +122,9 @@ export class OAuth {
     }
     const o = new OAuth(auth, new Store(db, config.secret), config.baseUrl, hooks, log, config);
     await o.sweep();
-    setInterval(() => void o.sweep().catch((e: Error) => log(`sweep: ${e.message}`)), DAY).unref();
+    setInterval(() => {
+      o.sweep().catch((e: Error) => log(`sweep: ${e.message}`));
+    }, DAY).unref();
     return o;
   }
 

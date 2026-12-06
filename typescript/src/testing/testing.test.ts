@@ -4,7 +4,7 @@
 // production. callTool runs a tool as someone without a token.
 import { existsSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
-import * as z from "zod";
+import { z } from "zod";
 import { defineTool, type McpContext, type Who } from "../mcp/index.js";
 import { openAuth } from "../signin/accounts.js";
 import { personOf } from "../signin/person.js";

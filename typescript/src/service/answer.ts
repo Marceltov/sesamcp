@@ -47,7 +47,7 @@ export function filenameOf(disposition: string): string | null {
   const plain = /filename\s*=\s*(?:"([^"]*)"|([^;\s]+))/i.exec(disposition);
   let name: string;
   if (star) {
-    const bytes = star[2]!.replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+    const bytes = star[2]!.replace(/%([0-9a-f]{2})/gi, (_match, h: string) => String.fromCharCode(parseInt(h, 16)));
     try {
       name = new TextDecoder(star[1]).decode(Buffer.from(bytes, "latin1"));
     } catch {

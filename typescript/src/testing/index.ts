@@ -66,10 +66,14 @@ export async function freshAuth<const F extends UserFields = NoUserFields>(prefi
     allowed: (o.allowed ?? ["@example.com"]).map(a => a.trim().toLowerCase()),
     providers: [],
     smtp: null,
-    mailer: async m => void mail.set(m.to, m),
+    mailer: async m => {
+      mail.set(m.to, m);
+    },
     devUser: null,
     passkey: { rpName: "Test App" },
-    log: line => void logs.push(line),
+    log: line => {
+      logs.push(line);
+    },
   };
   const auth = await openAuth<F>(signIn, { apiTokenPrefix: o.apiTokenPrefix ?? "test_", texts: o.texts ?? TEXTS, userFields: o.userFields });
   return { auth, signIn, mail, logs };
@@ -124,9 +128,8 @@ const setCookie = (c: Cookie) =>
  * GET <route>?email=…&next=/path: the end-to-end tests' way in. Signs the address in (it must be on the allowlist) and sends the browser
  * on to `next` (a path of this instance; `/` otherwise) with the session cookie set. Returns a handler only while `<PREFIX>_E2E=1` and
  * NODE_ENV is not `production`; otherwise `undefined`, so the app's route file exports no GET and the route does not exist. An address
- * the allowlist refuses answers 403; any other failure 500:
+ * the allowlist refuses answers 403; any other failure 500. In the app's app/api/test/sign-in/route.ts:
  *
- *     // app/api/test/sign-in/route.ts
  *     export const GET = testSignInRoute("MYAPP", auth);
  */
 export function testSignInRoute(prefix: string, getAuth: () => Auth | Promise<Auth>): ((req: Request) => Promise<Response>) | undefined {

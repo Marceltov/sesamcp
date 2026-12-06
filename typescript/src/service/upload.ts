@@ -177,7 +177,9 @@ export async function uploadRoute(
   const fields: Record<string, string[]> = {};
   for (const [k, v] of sent) {
     if (typeof v === "string") {
-      (fields[k] ??= []).push(v);
+      const values = fields[k] ?? [];
+      values.push(v);
+      fields[k] = values;
     } else {
       files.push([v.name || "file", Buffer.from(await v.arrayBuffer())]);
     }

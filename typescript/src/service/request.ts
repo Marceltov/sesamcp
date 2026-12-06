@@ -151,6 +151,9 @@ const typeIs = (s: Node, t: string) => s.type === t || (Array.isArray(s.type) &&
 const takesNull = (schema: unknown, schemas: Record<string, Node>) =>
   any(schema, schemas, (s) => s.nullable === true || typeIs(s, "null") || s.const === null || (s.type === undefined && Array.isArray(s.enum) && s.enum.includes(null)) || isFree(s), true); // prettier-ignore
 /** A schema that says nothing about the value. */
+/** The header a request body names its media type in. */
+const CONTENT_TYPE = "content-type";
+
 const isFree = (s: Node) => !["type", "$ref", "anyOf", "oneOf", "allOf", "enum", "const", "not", "if"].some(k => has(s, k));
 const isObjectSchema = (schema: unknown, schemas: Record<string, Node>) =>
   any(schema, schemas, s => typeIs(s, "object") || has(s, "properties") || has(s, "additionalProperties"));
@@ -199,14 +202,14 @@ function encode(op: Operation, body: unknown, headers: Headers): Outgoing["body"
     return form;
   }
   if (media === "application/x-www-form-urlencoded" && isObject(body)) {
-    headers.set("content-type", media);
+    headers.set(CONTENT_TYPE, media);
     return urlencoded(op, body);
   }
   if (isJson(type) || typeof body === "object") {
-    headers.set("content-type", media.includes("json") ? type : "application/json");
+    headers.set(CONTENT_TYPE, media.includes("json") ? type : "application/json");
     return JSON.stringify(body);
   }
-  headers.set("content-type", type);
+  headers.set(CONTENT_TYPE, type);
   return new TextEncoder().encode(scalar(body));
 }
 

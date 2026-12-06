@@ -7,7 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { open, rm } from "node:fs/promises";
 import { join } from "node:path";
-import * as z from "zod";
+import { z } from "zod";
 import { defineTool, refuse, type Tool, type Who } from "../mcp/tools.js";
 
 export type UploadsOptions = {
@@ -224,13 +224,15 @@ export class Uploads {
   private async write(req: Request, u: Upload): Promise<Response | null> {
     const file = await open(this.path(u), "w", 0o600).catch(disk);
     const reader = req.body?.getReader();
-    u.cancel = () => void reader?.cancel().catch(() => {});
+    u.cancel = () => {
+      reader?.cancel().catch(() => {});
+    };
     // A body that never ends must not hold its place longer than the upload stands.
     let cut = false; // cancelled, the body looks like one that ended
     const late = setTimeout(
       () => {
         cut = true;
-        void reader?.cancel().catch(() => {});
+        reader?.cancel().catch(() => {});
       },
       Math.min(2 ** 31 - 1, Math.max(0, u.expires - this.now())), // what a timer can hold
     );
@@ -272,7 +274,7 @@ export class Uploads {
     } finally {
       clearTimeout(late);
       u.cancel = undefined;
-      void reader?.cancel().catch(() => {});
+      reader?.cancel().catch(() => {});
       await file.close();
     }
   }

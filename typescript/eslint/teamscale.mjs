@@ -121,4 +121,137 @@ const moduleConst = {
   },
 };
 
-export default { meta: { name: "teamscale" }, rules: { ternary, "nested-comment": nestedComment, "module-const": moduleConst } };
+/** The function a node sits in at the outermost: a function at module level, or a class's method, with every callback inside. */
+function outermostFunction(node) {
+  let found = null;
+  for (let n = node.parent; n; n = n.parent) {
+    if (isFunction(n)) {
+      found = n;
+    }
+  }
+  return found;
+}
+
+/**
+ * Deep Nesting, as Teamscale measures it: the blocks around a statement within the outermost function, callbacks' bodies included.
+ * The option is the deepest allowed; the block one level deeper is reported once.
+ */
+const nesting = {
+  meta: {
+    type: "suggestion",
+    docs: { description: "Limit how deeply blocks nest within a function, callbacks included (Teamscale Deep Nesting)" },
+    schema: [{ type: "integer", minimum: 1 }],
+    messages: { deep: "Violation of nesting depth threshold of {{max}}: {{depth}}." },
+  },
+  create(context) {
+    const max = context.options[0] ?? 3;
+    const isBlock = n => n.type === "BlockStatement" || n.type === "SwitchStatement";
+    return {
+      "BlockStatement, SwitchStatement"(node) {
+        const top = outermostFunction(node);
+        if (!top || node === top.body) {
+          return;
+        }
+        let depth = 0;
+        for (let n = node; n && n !== top.body; n = n.parent) {
+          if (isBlock(n) && !(isFunction(n.parent) && n.parent === top)) {
+            depth += 1;
+          }
+        }
+        if (depth === max + 1) {
+          context.report({ node, messageId: "deep", data: { max, depth } });
+        }
+      },
+    };
+  },
+};
+
+/**
+ * Long Method, as Teamscale measures it: the source lines inside a function's body (not blank, not only a comment). The methods of
+ * an object or class inside it count for themselves; callbacks count for the function they sit in.
+ */
+const methodLength = {
+  meta: {
+    type: "suggestion",
+    docs: { description: "Limit a function's source lines, nested functions not counted (Teamscale Long Method)" },
+    schema: [{ type: "integer", minimum: 1 }],
+    messages: { long: "Violation of method length threshold (source lines of code) of {{max}}: {{lines}}." },
+  },
+  create(context) {
+    const max = context.options[0] ?? 50;
+    const code = context.sourceCode;
+    const codeLines = new Set();
+    for (const token of code.ast.tokens) {
+      for (let line = token.loc.start.line; line <= token.loc.end.line; line += 1) {
+        codeLines.add(line);
+      }
+    }
+    const stack = [];
+    const enter = node => {
+      if (node.body.type === "BlockStatement") {
+        const lines = new Set();
+        for (let line = node.body.loc.start.line + 1; line < node.body.loc.end.line; line += 1) {
+          if (codeLines.has(line)) {
+            lines.add(line);
+          }
+        }
+        stack.push({ node, lines });
+      } else {
+        stack.push({ node, lines: null });
+      }
+    };
+    const exit = node => {
+      const { lines } = stack.pop();
+      const outer = stack.findLast(f => f.lines);
+      if (!lines) {
+        return;
+      }
+      const isMethod = node.parent.type === "MethodDefinition" || node.parent.type === "Property";
+      if (outer && isMethod) {
+        for (let line = node.body.loc.start.line + 1; line < node.body.loc.end.line; line += 1) {
+          outer.lines.delete(line);
+        }
+      }
+      if (lines.size > max) {
+        context.report({ node, loc: code.getFirstToken(node).loc, messageId: "long", data: { max, lines: lines.size } });
+      }
+    };
+    return {
+      ":function": enter,
+      ":function:exit": exit,
+    };
+  },
+};
+
+const isStatement = node => /Statement$|Declaration$/.test(node.type);
+
+/**
+ * cqse-multiple-statements-per-line, where Prettier leaves it anything to find: Teamscale counts an arrow function in an object literal as a
+ * statement of its own, so a one-line statement with one is two statements on a line.
+ */
+const statementsPerLine = {
+  meta: {
+    type: "suggestion",
+    docs: { description: "Put a function inside an object literal on a line of its own (Teamscale cqse-multiple-statements-per-line)" },
+    schema: [],
+    messages: { many: "Multiple statements in single line: put the object over several lines." },
+  },
+  create(context) {
+    return {
+      "Property > ArrowFunctionExpression[expression=true]"(node) {
+        let statement = node.parent;
+        while (statement && !isStatement(statement)) {
+          statement = statement.parent;
+        }
+        if (statement && statement.loc.start.line === statement.loc.end.line) {
+          context.report({ node, messageId: "many" });
+        }
+      },
+    };
+  },
+};
+
+export default {
+  meta: { name: "teamscale" },
+  rules: { ternary, "nested-comment": nestedComment, "module-const": moduleConst, nesting, "method-length": methodLength, "statements-per-line": statementsPerLine },
+};

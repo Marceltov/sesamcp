@@ -193,7 +193,7 @@ export function patched(spec: Spec, path: string, log: Log): Spec {
 /** `{spec.info.version}` filled from the loaded spec, or the part of it `match` captures. */
 export function specValues(header: OpenApi["headers"][string], spec: Spec): string {
   const [text, pattern] = typeof header === "string" ? [header, null] : [header.value, header.match];
-  return text.replace(/\{spec\.([\w.-]+)\}/g, (_, path: string) => {
+  return text.replace(/\{spec\.([\w.-]+)\}/g, (_match, path: string) => {
     const found = pick(spec, path);
     if (found === undefined) {
       throw new ConfigError(`openapi.headers: the spec holds no {spec.${path}}`);

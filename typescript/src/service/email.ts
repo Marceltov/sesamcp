@@ -115,7 +115,7 @@ export class EmailLogin {
 
   /** Sends in the background: how long it takes, or that it failed, would tell who is allowed. */
   post(address: string, code: string, client: string): void {
-    void this.send(address, code, client).catch((e: { code?: unknown; responseCode?: unknown }) => {
+    this.send(address, code, client).catch((e: { code?: unknown; responseCode?: unknown }) => {
       // its text can hold the address
       this.log(`a sign-in mail could not be sent: ${String(e.code ?? "Error")}${e.responseCode ? ` (${String(e.responseCode)})` : ""}`);
     });

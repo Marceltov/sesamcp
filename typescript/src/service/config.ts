@@ -362,6 +362,9 @@ export function parseUsers(raw: string): Map<string, string> {
   return users;
 }
 
+/** How a character changes the depth of `${…}` braces. */
+const BRACE_DEPTH: Record<string, number> = { "{": 1, "}": -1 };
+
 /**
  * `${NAME}` and, as in a shell, `${NAME:-default}` (for unset or empty; the default may hold another reference). A value from the
  * environment is inserted as it is, never expanded again.
@@ -383,11 +386,13 @@ function substitute(text: string, env: Env): string {
       continue;
     }
     let end = at;
-    for (let depth = 1; depth; end++) {
+    let depth = 1;
+    while (depth) {
       if (end >= text.length) {
         throw new ConfigError(`the config file's \${${name}:-… has no closing brace`);
       }
-      depth += text[end] === "{" ? 1 : text[end] === "}" ? -1 : 0;
+      depth += BRACE_DEPTH[text[end]!] ?? 0;
+      end++;
     }
     out += env[name] || substitute(text.slice(at, end - 1), env);
     ref.lastIndex = at = end;

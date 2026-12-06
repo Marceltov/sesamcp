@@ -2,7 +2,7 @@
 import type { FormField, Theme } from "./config.js";
 import { icon, STYLE } from "./style.js";
 
-export const escape = (s: string): string => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#x27;" })[c]!);
+export const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#x27;" })[c]!);
 
 const css = (vars: Record<string, string>) =>
   Object.entries(vars)
@@ -36,7 +36,7 @@ const HEADERS = {
 };
 
 function page({ service, theme }: Look, eyebrow: string, inner: string, status: number): Response {
-  const name = escape(service);
+  const name = escapeHtml(service);
   let heading = name;
   if (theme?.data) {
     const logo = theme.logo_tint ? '<span class="logo" aria-hidden="true"></span>' : `<img class="logo" src="${theme.data}" alt="">`;
@@ -45,32 +45,34 @@ function page({ service, theme }: Look, eyebrow: string, inner: string, status: 
   const body =
     '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
     `<title>${name} login</title><style>${STYLE}${theme ? themed(theme) : ""}</style></head><body>` +
-    `<main class="card"><p class="eyebrow">${escape(eyebrow)}</p><h1>${heading}</h1>${inner}</main></body></html>`;
+    `<main class="card"><p class="eyebrow">${escapeHtml(eyebrow)}</p><h1>${heading}</h1>${inner}</main></body></html>`;
   return new Response(body, { status, headers: HEADERS });
 }
 
 function input(f: FormField, first: boolean): string {
-  const id = escape(`f-${f.name}`);
+  const id = escapeHtml(`f-${f.name}`);
   const about = [
-    f.hint && `<p class="hint" id="${id}-hint">${escape(f.hint)}</p>`,
+    f.hint && `<p class="hint" id="${id}-hint">${escapeHtml(f.hint)}</p>`,
     f.path.length &&
-      `<p class="path" id="${id}-path">${icon("mouse-pointer-click")}${f.path.map(s => `<span>${escape(s)}</span>`).join(icon("chevron-right"))}</p>`,
+      `<p class="path" id="${id}-path">${icon("mouse-pointer-click")}${f.path.map(s => `<span>${escapeHtml(s)}</span>`).join(icon("chevron-right"))}</p>`,
     f.bullets &&
-      `<div class="bullets" id="${id}-bullets"><p>${icon("shield-check")}${escape(f.bullets.label)}</p><ul>${f.bullets.items.map(i => `<li>${escape(i)}</li>`).join("")}</ul></div>`,
+      `<div class="bullets" id="${id}-bullets"><p>${icon("shield-check")}${escapeHtml(f.bullets.label)}</p><ul>${f.bullets.items.map(i => `<li>${escapeHtml(i)}</li>`).join("")}</ul></div>`,
   ].filter(Boolean);
   const described = [f.hint && "hint", f.path.length && "path", f.bullets && "bullets"].filter(Boolean).map(p => `${id}-${p}`);
   const attrs = [
     `id="${id}"`,
-    `name="${escape(f.name)}"`,
+    `name="${escapeHtml(f.name)}"`,
     `type="${f.type}"`,
     f.required && "required",
-    f.autocomplete && `autocomplete="${escape(f.autocomplete)}"`,
-    f.inputmode && `inputmode="${escape(f.inputmode)}"`,
+    f.autocomplete && `autocomplete="${escapeHtml(f.autocomplete)}"`,
+    f.inputmode && `inputmode="${escapeHtml(f.inputmode)}"`,
     described.length && `aria-describedby="${described.join(" ")}"`,
     first && "autofocus",
   ].filter(Boolean);
-  const link = f.link ? `<a href="${escape(f.link.url)}" target="_blank" rel="noopener noreferrer">${escape(f.link.text)}${icon("arrow-up-right")}</a>` : "";
-  const label = `<label for="${id}">${f.icon ? icon(f.icon) : ""}${escape(f.label)}</label>`;
+  const link = f.link
+    ? `<a href="${escapeHtml(f.link.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(f.link.text)}${icon("arrow-up-right")}</a>`
+    : "";
+  const label = `<label for="${id}">${f.icon ? icon(f.icon) : ""}${escapeHtml(f.label)}</label>`;
   return `<div class="field"><div class="head">${label}${link}</div>${about.join("")}<input ${attrs.join(" ")}></div>`;
 }
 
@@ -84,7 +86,9 @@ function inputs(fields: FormField[]): string {
     f => f.group!,
   );
   const plain = fields.filter(f => !f.group).map((f, i) => input(f, i === 0));
-  const folded = [...groups].map(([title, members]) => `<details><summary>${escape(title)}</summary>${members.map(f => input(f, false)).join("")}</details>`);
+  const folded = [...groups].map(
+    ([title, members]) => `<details><summary>${escapeHtml(title)}</summary>${members.map(f => input(f, false)).join("")}</details>`,
+  );
   return [...plain, ...folded].join("");
 }
 
@@ -122,9 +126,9 @@ const RELINK = '<label class="relink"><input type="checkbox" name="relink" value
 
 /** Who is asking, where the code goes, and the ways in. Each button names its way, so the server takes exactly the one pressed. */
 export function loginPage(look: Look, p: LoginPage): Response {
-  const hidden = `<input type="hidden" name="id" value="${escape(p.id)}">`;
-  const open = `<form method="post" action="${escape(p.action)}">${hidden}`;
-  const button = (way: string, text: string) => `<button name="way" value="${way}">${icon("log-in")}${escape(text)}</button></form>`;
+  const hidden = `<input type="hidden" name="id" value="${escapeHtml(p.id)}">`;
+  const open = `<form method="post" action="${escapeHtml(p.action)}">${hidden}`;
+  const button = (way: string, text: string) => `<button name="way" value="${way}">${icon("log-in")}${escapeHtml(text)}</button></form>`;
   let ways = p.oidcName ? `${open}${p.relink ? RELINK : ""}${button("oidc", `Continue with ${p.oidcName}`)}` : "";
   if (p.email) {
     ways += `${open}${input(EMAIL_FIELD, true)}${p.relink ? RELINK : ""}<button name="way" value="email">${icon("mail")}Send me a code</button></form>`;
@@ -134,22 +138,22 @@ export function loginPage(look: Look, p: LoginPage): Response {
     ways += p.oidcName || p.email ? `<details${p.error ? " open" : ""}><summary>Use an API key or password instead</summary>${form}</details>` : form;
   }
   const inner =
-    (p.error ? `<p class="error" role="alert">${escape(p.error)}</p>` : "") +
-    `<p class="consent"><b>${escape(p.clientName)}</b> wants access to your ${escape(look.service)}. ` +
-    `After login you will be sent to <b class="host">${escape(p.redirectHost)}</b>. ` +
+    (p.error ? `<p class="error" role="alert">${escapeHtml(p.error)}</p>` : "") +
+    `<p class="consent"><b>${escapeHtml(p.clientName)}</b> wants access to your ${escapeHtml(look.service)}. ` +
+    `After login you will be sent to <b class="host">${escapeHtml(p.redirectHost)}</b>. ` +
     '<span class="warn">Only continue if you started this.</span></p>' +
-    (p.note ? `<p class="consent">${escape(p.note)}</p>` : "") +
+    (p.note ? `<p class="consent">${escapeHtml(p.note)}</p>` : "") +
     ways;
   return page(look, "Sign in", inner, p.status ?? 200);
 }
 
 /** Where the code from the mail is typed in. It looks the same for an address that got none. */
 export function codePage(look: Look, p: { id: string; address: string; clientName: string; redirectHost: string; error?: string; status?: number }): Response {
-  const start = `<form method="post" action="/login/code"><input type="hidden" name="id" value="${escape(p.id)}">`;
+  const start = `<form method="post" action="/login/code"><input type="hidden" name="id" value="${escapeHtml(p.id)}">`;
   const inner =
-    (p.error ? `<p class="error" role="alert">${escape(p.error)}</p>` : "") +
-    `<p class="consent">If <b>${escape(p.address)}</b> may sign in, a code is on its way there. Type it in here, in this browser; you can read the mail on any device.</p>` +
-    `<p class="consent">It lets <b>${escape(p.clientName)}</b> use your ${escape(look.service)} and sends you to <b class="host">${escape(p.redirectHost)}</b>. ` +
+    (p.error ? `<p class="error" role="alert">${escapeHtml(p.error)}</p>` : "") +
+    `<p class="consent">If <b>${escapeHtml(p.address)}</b> may sign in, a code is on its way there. Type it in here, in this browser; you can read the mail on any device.</p>` +
+    `<p class="consent">It lets <b>${escapeHtml(p.clientName)}</b> use your ${escapeHtml(look.service)} and sends you to <b class="host">${escapeHtml(p.redirectHost)}</b>. ` +
     '<span class="warn">Only continue if you started this.</span></p>' +
     `${start}${input(CODE_FIELD, true)}<button name="way" value="code">${icon("log-in")}Authorize</button></form>` +
     `${start}<button class="quiet" name="way" value="again">Send a new code</button></form>`;
@@ -165,5 +169,5 @@ export function deadEnd(look: Look, heading: string, what: string, status: numbe
     '<div class="steps"><p><b>Why</b>Your app most likely interrupted its own login, for example by asking you to log in to the app itself ' +
     "partway through, and then lost track of this one. Nothing is wrong with this server.</p><p><b>Fix</b>Go back to your app and use its " +
     "Reconnect button, or remove the connector and add it again. Being logged in to the app first avoids the interruption.</p></div>";
-  return page(look, "Login can't continue", `<h2>${escape(heading)}</h2><p class="consent">${escape(what)}</p>${interrupted ? steps : ""}`, status);
+  return page(look, "Login can't continue", `<h2>${escapeHtml(heading)}</h2><p class="consent">${escapeHtml(what)}</p>${interrupted ? steps : ""}`, status);
 }

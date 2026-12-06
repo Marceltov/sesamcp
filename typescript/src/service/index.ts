@@ -180,7 +180,8 @@ async function outgoing(answer: Response, res: ServerResponse): Promise<void> {
     res.setHeader("set-cookie", cookies);
   }
   if (!answer.body) {
-    return void res.end();
+    res.end();
+    return;
   }
   res.flushHeaders(); // a stream's client sees its answer start, not its first event
   await pipeline(Readable.fromWeb(answer.body as Parameters<typeof Readable.fromWeb>[0]), res);
@@ -212,7 +213,9 @@ export function httpServer(handler: Handler, base: string, log: Log): Server {
       }
     }
   };
-  const server = createServer((r, res) => void answer(r, res));
+  const server = createServer((r, res) => {
+    answer(r, res);
+  });
   server.requestTimeout = 0; // a large upload over a slow line
   return server;
 }

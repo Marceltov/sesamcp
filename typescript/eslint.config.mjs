@@ -185,6 +185,7 @@ const TEAMSCALE = {
   // arrowParens "avoid" (.prettierrc.json) leaves them out, and format:check holds it.
   "teamscale/ternary": "error", // cqse-dont-use-ternary-operator, allowing simple and single-line non-nested ones
   "teamscale/nested-comment": "error", // cqse-nested-comment
+  "teamscale/statements-per-line": "error", // cqse-multiple-statements-per-line (Prettier and curly do the rest)
   "teamscale/module-const": "error", // JavaScript/TypeScript naming conventions: constants and functions at module level
   "@typescript-eslint/naming-convention": ["error", ...NAMES], // JavaScript/TypeScript naming conventions
   "jsdoc/require-jsdoc": docs(), // Interface comment completeness
@@ -205,8 +206,8 @@ const TEAMSCALE = {
   "id-match": ["error", "^[\\w$]*$", { properties: true, classFields: true, onlyDeclarations: true }], // cqse-invalid-character-in-identifier
   // Structure: the profile's yellow thresholds, in source lines (blank lines and comments not counted).
   "max-lines": ["error", { max: 500, skipBlankLines: true, skipComments: true }], // Long File
-  "max-lines-per-function": ["error", { max: 50, skipBlankLines: true, skipComments: true }], // Long Method
-  "max-depth": ["error", 3], // Deep Nesting
+  "teamscale/method-length": ["error", 50], // Long Method
+  "teamscale/nesting": ["error", 3], // Deep Nesting
 };
 
 // What the recommended configurations already turn on stays on in test code, as before.
@@ -234,8 +235,8 @@ export default defineConfig([
       ...TEAMSCALE,
       "jsdoc/require-jsdoc": docs("/^test/"),
       "max-lines": ["error", { max: 1000, skipBlankLines: true, skipComments: true }],
-      "max-lines-per-function": ["error", { max: 100, skipBlankLines: true, skipComments: true }],
-      "max-depth": ["error", 4],
+      "teamscale/method-length": ["error", 100],
+      "teamscale/nesting": ["error", 4],
     },
   },
   // Last, so no ESLint rule argues with Prettier's layout.

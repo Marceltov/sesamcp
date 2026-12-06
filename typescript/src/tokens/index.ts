@@ -13,6 +13,9 @@ import { allowedPerson } from "../signin/person.js";
 
 export type Scope = "read" | "read+write";
 
+/** The scope that may change things too. */
+const READ_WRITE: Scope = "read+write";
+
 export type ApiToken = { id: string; name: string; scope: Scope; start: string; created_at: string; expires_at: string | null; last_used_at: string | null };
 
 /**
@@ -43,7 +46,7 @@ function scopeOf(permissions: unknown): Scope {
     // Unreadable permissions grant nothing beyond reading.
   }
   const granted = p?.[API_TOKEN_RESOURCE];
-  return Array.isArray(granted) && granted.includes("write") ? "read+write" : "read";
+  return Array.isArray(granted) && granted.includes("write") ? READ_WRITE : "read";
 }
 
 const view = (r: Row, prefix: string): ApiToken => ({
@@ -69,7 +72,7 @@ export async function createApiToken(
   if (!name || name.length > 60) {
     return { error: "a token needs a name of up to 60 characters" };
   }
-  if (input.scope !== "read" && input.scope !== "read+write") {
+  if (input.scope !== "read" && input.scope !== READ_WRITE) {
     return { error: 'the scope is "read" or "read+write"' };
   }
   const days = input.expiresInDays === undefined ? API_TOKEN_DAYS.default : input.expiresInDays;
@@ -124,7 +127,7 @@ export async function restCaller(req: Request, auth: Auth, signIn: SignInSetting
   let person: string | null;
   let client: string | null = null;
   let issuedAt: number | undefined;
-  let scope: Scope = "read+write";
+  let scope: Scope = READ_WRITE;
   if (token.startsWith(apiTokenPrefixOf(auth))) {
     const r = (await auth.api.verifyApiKey({ body: { key: token } }).catch(() => null)) as { valid: boolean; key: Row | null } | null;
     if (!r?.valid || !r.key) {

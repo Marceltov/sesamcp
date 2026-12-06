@@ -3,7 +3,7 @@
 // schema, the compiler refuses a handler whose result leaves it out, and a result that reaches run() without it anyway throws instead of
 // going out.
 import type { ContentBlock, ToolAnnotations } from "@modelcontextprotocol/server";
-import * as z from "zod";
+import { z } from "zod";
 
 /** Who an MCP call acts for: the person (Better Auth's user id), what records name them by ("<email> via <client>"), the client they allowed. */
 export type Who = { actor: string; person: string; clientId: string; base: string };

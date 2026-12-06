@@ -4,7 +4,7 @@ import BetterSqlite3 from "better-sqlite3";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { expect, test } from "vitest";
-import * as z from "zod";
+import { z } from "zod";
 import {
   authenticate,
   authenticateApi,
@@ -43,7 +43,7 @@ async function open(person: (id: string) => Promise<{ id: string; email: string 
         description: "Who is asking",
         input: z.object({}),
         output: z.object({ person: z.string() }),
-        handle: async (_, who) => ({ person: who.person, guidance: ["next"] }),
+        handle: async (_input, who) => ({ person: who.person, guidance: ["next"] }),
         content: async () => [{ type: "text" as const, text: "an extra" }],
       }),
     ],
