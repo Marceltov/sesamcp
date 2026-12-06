@@ -1,0 +1,34 @@
+name: go
+
+# The Go service (ADR 0011): format, vet, staticcheck, its unit tests, and the conformance suite against it. Until the switch Go
+# blocks nothing: this check is not required, and only the `:go` image waits for it (publish.yml).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - run: go test ./...
+      - run: go build -o dist/sesamcp ./cmd/sesamcp
+      - uses: astral-sh/setup-uv@v6
+      # The suite compares Go's pages with Python's and hashes a password with Python's sesamcp.
+      - run: uv sync --frozen
+        working-directory: python
+      - run: uv run pytest -q --target go
+        working-directory: conformance

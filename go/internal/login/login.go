@@ -18,6 +18,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -65,8 +66,9 @@ func HashPassword(password string) string {
 		enc.EncodeToString(key))
 }
 
-// checked for an unknown user name, so it takes as long as a wrong password and doesn't reveal names
-var dummyHash = HashPassword("not a password anyone has")
+// checked for an unknown user name, so it takes as long as a wrong password and doesn't reveal names. A fixed one: made at
+// start, it would cost every instance 64 MiB of memory whether or not its config has users.
+const dummyHash = "$argon2id$v=19$m=65536,t=3,p=4$KKGeYFoz6uk4zaY1LzL6GA$ocoA9IyxF3umC4QkNiTBeOdu0t3y0RHdm/u9IgM8ndE"
 
 // VerifyPassword is whether password matches an argon2id hash.
 func VerifyPassword(hash, password string) bool {
@@ -87,6 +89,8 @@ func VerifyPassword(hash, password string) bool {
 	}
 	verifiers <- struct{}{}
 	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want)))
+	// The 64 MiB go back to the system now, not minutes later: an instance stays small between sign-ins.
+	debug.FreeOSMemory()
 	<-verifiers
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
