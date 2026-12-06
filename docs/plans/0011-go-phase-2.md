@@ -47,7 +47,15 @@ Not taken: `github.com/ory/fosite` for the authorization server. An empty progra
 
 ## Measured
 
-Image, idle memory and memory while serving, in both modes, with InvoiceNinja's spec as the large one: in the pull request and below once measured.
+`go/Dockerfile` built for linux/amd64: an image of 11.8 MB (the binary, stripped, 11.7 MB). Memory is the binary's resident set (`VmRSS`, and `VmHWM` for the peak) with the conformance suite's fake app: idle two seconds after start, then 20 sign-ins and 5,000 tool calls from 50 clients at once.
+
+| | idle | serving (peak) | target |
+|---|---|---|---|
+| proxy | 12.4 MB | 22.2 MB | < 20 MB idle, < 40 MB serving |
+| OpenAPI, the suite's spec | 12.8 MB | 24.7 MB | |
+| OpenAPI, InvoiceNinja's spec (380 tools, `tools/list` 561 kB) | 28.8 MB | 47.9 MB; 35.7 MB with `GOMEMLIMIT=28MiB` | |
+
+InvoiceNinja's spec misses both targets. Every operation once kept its own copy of the spec's schemas (380 MB of heap); they share one now, and the heap after startup is 13 MB, which the runtime gives back right away (`debug.FreeOSMemory`). What is left is the spec, its schemas, and every tool's input schema twice (Sesamcp's and the SDK's resolved one for validation), with the room Go's collector leaves. A `GOMEMLIMIT` set in the deployment keeps the serving peak below 40 MB at the cost of more collections; the image doesn't set one.
 
 ## Differences from Python
 
