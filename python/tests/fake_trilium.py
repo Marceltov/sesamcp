@@ -13,6 +13,8 @@ from starlette.routing import Route
 
 @dataclass
 class State:
+    """What the fake Trilium was asked, and how it is to answer; a test reads and sets it."""
+
     minted: int = 0
     logged_out: list[str] = field(default_factory=list)
     stream_times: list[float] = field(default_factory=list)
@@ -28,6 +30,8 @@ class State:
 
 
 def build_fake(state: State) -> Starlette:
+    """The fake Trilium as an ASGI app over this State."""
+
     async def mcp(request: Request) -> Response:
         auth = request.headers.get("authorization", "")
         if auth in state.reject_tokens:
@@ -88,4 +92,5 @@ def build_fake(state: State) -> Starlette:
 
 
 def dumps(obj) -> bytes:
+    """An object as a JSON body."""
     return json.dumps(obj).encode()

@@ -10,11 +10,13 @@ FIELDS = [
 
 
 def page(**kw):
+    """The sign-in page, with these arguments changed."""
     args = dict(service_name="InvoiceNinja", fields=FIELDS, pending_id="p1", client_name="claude.ai", redirect_host="claude.ai")
     return login_page(**{**args, **kw})
 
 
 def inputs(html: str) -> list[str]:
+    """The page's input elements."""
     return re.findall(r"<input [^>]*>", html)
 
 

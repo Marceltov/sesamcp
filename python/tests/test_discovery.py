@@ -10,6 +10,7 @@ from tests.test_server import make
 
 
 def op(name, summary=""):
+    """An operation of the spec."""
     return {"operationId": name, "summary": summary, "responses": {"200": {"description": "ok"}}}
 
 
@@ -35,15 +36,20 @@ SPEC = {
 
 
 class Api:
+    """The app: answers every call with `{"ok": true}` and keeps the requests."""
+
     def __init__(self):
+        """No requests yet."""
         self.seen = []
 
     def handler(self, request):
+        """Keep the request and answer it."""
         self.seen.append(request)
         return httpx2.Response(200, json={"ok": True})
 
 
 def server(api, **kw):
+    """The server with discovery on, in front of this app."""
     client = httpx2.AsyncClient(base_url="http://app", transport=httpx2.MockTransport(api.handler))
     return make(None, spec=SPEC, client=client, discovery=True, toolset_prefix="/api/", annotation_sets={"destructive": ["stop_print"]}, **kw)
 
@@ -105,11 +111,15 @@ async def test_a_direct_operation_named_like_a_discovery_tool_is_refused():
 
 
 class Found:
+    """A found tool, as search_tools ranks it."""
+
     def __init__(self, name, description, toolset="t"):
+        """A tool of this name and description, in toolset `toolset`."""
         self.name, self.toolset, self.call, self.direct = name, toolset, "call_read", False
         self.tool = type("T", (), {"description": description, "annotations": None, "parameters": {}})()
 
     def found(self):
+        """The name it is found by."""
         return self.name
 
 

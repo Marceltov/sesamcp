@@ -18,10 +18,14 @@ ACCEPT = {"Accept": "application/json, text/event-stream"}
 
 
 class FakeApi:
+    """The pets API: refuses the key "revoked", lists Rex for any other, and keeps the requests."""
+
     def __init__(self):
+        """No requests yet."""
         self.seen = []
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
+        """Keep the request and answer it."""
         self.seen.append(request)
         if request.headers.get("x-api-key") == "revoked":
             return httpx2.Response(401, json={"message": "bad key"})
@@ -29,10 +33,12 @@ class FakeApi:
 
 
 def headers_for(grant: dict) -> dict[str, str]:
+    """The API key header of a grant."""
     return {"X-Api-Key": grant["api_key"]}
 
 
 def make(api, **kw):
+    """The Pets server in front of this API, with these settings changed."""
     client = kw.pop("client", None) or httpx2.AsyncClient(base_url="http://app/api", transport=httpx2.MockTransport(api.handler))
     args = dict(
         name="Pets MCP",
@@ -48,6 +54,7 @@ def make(api, **kw):
 
 
 def call(http, tool, token, **arguments):
+    """Call a tool over /mcp with this Authorization."""
     return http.post(
         "/mcp",
         json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}},
@@ -56,12 +63,14 @@ def call(http, tool, token, **arguments):
 
 
 def tools(http, token):
+    """The tools this Authorization sees, by name."""
     r = http.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={**ACCEPT, "Authorization": token})
     return {t["name"]: t for t in r.json()["result"]["tools"]}
 
 
 @pytest.fixture
 def api():
+    """The pets API."""
     return FakeApi()
 
 
@@ -248,12 +257,14 @@ BODY_SPEC = {
 
 @pytest.fixture
 def body_app(api):
+    """The app of a server whose spec has the body operations."""
     from sesamcp.server import app_from_env
 
     return app_from_env(make(api, spec=BODY_SPEC), "token", {})
 
 
 async def run_tool(app, tool, /, **arguments):
+    """Call a tool in-process: its result, errors included."""
     from sesamcp import testing
 
     async with testing.client(app, "Bearer k1") as client:
@@ -341,6 +352,7 @@ def test_open_refuses_a_server_with_a_sign_in(api, tmp_path):
 
 
 async def own_health(request):
+    """A health route of the app's own, that says it is not ready."""
     from starlette.responses import JSONResponse
 
     return JSONResponse({"ready": False})

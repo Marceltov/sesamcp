@@ -31,6 +31,7 @@ SPEC = {
 
 @pytest.fixture(scope="module")
 def backend():
+    """The fake app, closed after the test."""
     b = fake.Backend()
     yield b
     b.close()
@@ -38,15 +39,18 @@ def backend():
 
 @pytest.fixture(autouse=True)
 def fresh(backend):
+    """No requests from an earlier test."""
     backend.requests.clear()
 
 
 @pytest.fixture(scope="module")
 def target(request):
+    """The language under test."""
     return request.config.getoption("--target")
 
 
 def bundled(backend, tmp_path, **openapi):
+    """A config whose spec is the file SPEC, with these `openapi` settings added."""
     (tmp_path / "spec.json").write_text(json.dumps(SPEC))
     c = config(backend.url)
     c["openapi"] = {"spec": {"file": "spec.json"}, "api_url": f"{backend.url}/api", **openapi}
@@ -55,6 +59,7 @@ def bundled(backend, tmp_path, **openapi):
 
 @pytest.fixture
 def small(target, backend, tmp_path):
+    """A service on the bundled spec with one operation marked read-only and given a guide."""
     with running(target, bundled(backend, tmp_path, read_only=["search-pets"], guides={"search-pets": "Search well."}), backend, tmp_path) as s:
         yield s
 
@@ -183,6 +188,7 @@ class App:
     """An app that answers every path with what a test put there."""
 
     def __init__(self):
+        """Start serving on a free port, in a thread of its own; `answers` maps a path to (status, type, body)."""
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -224,6 +230,7 @@ ANSWERS = {
 
 @pytest.fixture
 def limited(target, backend, tmp_path):
+    """A service whose files and uploads are limited to 2000 and 1000 bytes, in front of an app that answers what a test puts there."""
     app = App()
     app.answers["/openapi.json"] = (200, "application/json", json.dumps(ANSWERS).encode())
     c = config(backend.url)
@@ -329,6 +336,7 @@ def test_a_key_no_header_can_hold_is_a_wrong_key(target, backend, tmp_path, make
 
 
 def upload(s, token):
+    """Make an upload and send it 1000 bytes: the status the PUT gets."""
     r = body_of(s.rpc("tools/call", {"name": "create_upload", "arguments": {"filename": "a"}}, token=token))["result"]
     made = r["structuredContent"]
     return httpx.put(made["upload_url"], content=b"x" * 1000).status_code

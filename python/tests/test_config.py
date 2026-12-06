@@ -19,6 +19,8 @@ login:
 
 @pytest.fixture
 def env(tmp_path):
+    """Makes the environment for a config file of this YAML, with these variables added."""
+
     def make(yaml: str, **extra) -> dict:
         path = tmp_path / "proxy.yaml"
         path.write_text(textwrap.dedent(yaml))

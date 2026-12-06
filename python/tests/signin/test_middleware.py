@@ -2,6 +2,7 @@ from sesamcp.signin import BearerPrefixMiddleware
 
 
 async def run(scope):
+    """The scope BearerPrefixMiddleware hands on."""
     seen = {}
 
     async def app(scope, receive, send):
@@ -12,6 +13,7 @@ async def run(scope):
 
 
 def http(*headers):
+    """An HTTP scope with these headers."""
     return {"type": "http", "headers": list(headers)}
 
 

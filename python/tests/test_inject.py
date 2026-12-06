@@ -13,6 +13,7 @@ INIT_REQ = dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
 
 
 def sse_result(body: bytes) -> dict:
+    """The JSON-RPC result in a server-sent events body."""
     line = next(x for x in body.replace(b"\r\n", b"\n").split(b"\n") if x.startswith(b"data:"))
     return json.loads(line[5:])["result"]
 

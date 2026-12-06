@@ -14,6 +14,7 @@ REVOKED = []
 
 
 async def check_form(form):
+    """The form's check, which records the key: a key starting `key-` is accepted."""
     FORM_CALLS.append(form["password"])
     if form["password"].startswith("key-"):
         return {"credential": form["password"]}
@@ -21,20 +22,24 @@ async def check_form(form):
 
 
 async def needs_link(claims):
+    """The provider sign-in's check: no credential, so the person links a key."""
     return None  # the app has no credential to give for an identity: link one
 
 
 async def on_revoke(grant):
+    """Record a revoked grant."""
     REVOKED.append(grant)
 
 
 @pytest.fixture
 def idp():
+    """The fake provider."""
     return FakeProvider()
 
 
 @pytest.fixture
 def make(app_factory, idp, monkeypatch):
+    """Makes a sign-in app whose provider sign-in links an API key, with any of its settings changed."""
     FORM_CALLS.clear()
     REVOKED.clear()
     real_init = OidcClient.__init__
@@ -58,12 +63,14 @@ def sign_in(http, idp, relink=False):
 
 
 def link_id(page: str) -> str:
+    """The link form's id on the page."""
     marker = 'name="id" value="'
     start = page.index(marker) + len(marker)
     return page[start : page.index('"', start)]
 
 
 def link(http, page, key):
+    """Send the link form with this key."""
     return http.post("/login/link", data={"id": link_id(page), "password": key}, follow_redirects=False)
 
 

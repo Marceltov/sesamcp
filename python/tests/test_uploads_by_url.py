@@ -9,15 +9,18 @@ from starlette.requests import Request
 
 @pytest.fixture
 def clock():
+    """The time, which a test moves on."""
     return [1_800_000_000.0]
 
 
 @pytest.fixture
 def uploads(tmp_path, clock):
+    """Uploads of at most 100 bytes for 60 seconds, on the test's clock."""
     return Uploads(tmp_path / "waiting", base_url="https://x.test/", max_bytes=100, ttl=60, now=lambda: clock[0])
 
 
 def put(uploads, made, *messages):
+    """Send an upload's PUT with these ASGI messages; a body of "hello" without any."""
     sent = list(messages or ({"type": "http.request", "body": b"hello"},))
 
     async def receive():
@@ -30,6 +33,7 @@ def put(uploads, made, *messages):
 
 
 def left(uploads):
+    """The files on disk."""
     return [p.name for p in uploads.directory.iterdir()]
 
 
@@ -89,6 +93,7 @@ def test_a_name_only():
 
 
 def big(uploads, owner):
+    """Make an upload of the owner's and send it 100 bytes."""
     return put(uploads, uploads.create(owner, "f"), {"type": "http.request", "body": b"x" * 100})
 
 

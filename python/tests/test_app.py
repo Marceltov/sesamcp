@@ -18,6 +18,7 @@ REDIRECT = "http://localhost:9/cb"
 
 @pytest.fixture
 def make_client(trilium, tmp_path):
+    """Makes a test client of the Trilium example, in front of the fake or another URL."""
     url, _ = trilium
 
     def make(trilium_url=url, transport=None):
@@ -31,11 +32,13 @@ def make_client(trilium, tmp_path):
 
 @pytest.fixture
 def client(make_client):
+    """A test client of the Trilium example in front of the fake."""
     with make_client() as c:
         yield c
 
 
 def start_login(http) -> tuple[str, str, str]:
+    """Register a client and open the sign-in page: the client id, the pending sign-in and the PKCE verifier."""
     client_id = http.post(
         "/register",
         json={
@@ -64,6 +67,7 @@ def start_login(http) -> tuple[str, str, str]:
 
 
 def login(http, password="pw", **extra) -> dict:
+    """Sign in with the form and trade the code: the token answer."""
     client_id, pending, verifier = start_login(http)
     r = http.post("/login", data={"id": pending, "password": password, **extra}, follow_redirects=False)
     code = httpx.URL(r.headers["location"]).params["code"]
@@ -74,6 +78,7 @@ def login(http, password="pw", **extra) -> dict:
 
 
 def mcp(http, authorization, body=None):
+    """A JSON-RPC request to /mcp with this Authorization; tools/list unless `body` says otherwise."""
     return http.post(
         "/mcp",
         json=body or {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},

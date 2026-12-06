@@ -19,10 +19,12 @@ ENV = dict(OIDC_ISSUER=ISSUER, OIDC_CLIENT_ID=CLIENT_ID, OIDC_CLIENT_SECRET=CLIE
 
 
 def authentik(url="http://up"):
+    """The Authentik example, in front of an MCP server at `url`."""
     return example("authentik", OPENBB_MCP_URL=f"{url}/mcp", **ENV)
 
 
 def load(tmp_path, yaml):
+    """The whole config of this YAML."""
     path = tmp_path / "proxy.yaml"
     path.write_text(textwrap.dedent(yaml))
     return load_config({"SESAMCP_CONFIG": str(path), "MCP_BASE_URL": BASE, "MCP_OAUTH_SECRET": "s", **ENV})

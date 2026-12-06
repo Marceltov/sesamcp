@@ -18,6 +18,7 @@ FIELDS = [LoginField("password", "Password", type="password", required=True)]
 
 
 async def check(form):
+    """The test form's check: the password "pw" gives a minted credential."""
     if form["password"] == "pw":
         return {"credential": "minted-1"}
     raise LoginRejected("Wrong password.")
@@ -46,6 +47,8 @@ def make_app(directory, **overrides):
 
 @pytest.fixture
 def app_factory(tmp_path) -> Callable[..., TestClient]:
+    """Makes a test client of the sign-in app, with any of its settings changed."""
+
     def factory(**overrides) -> TestClient:
         return TestClient(make_app(tmp_path / "store", **overrides), base_url=BASE)
 
@@ -54,11 +57,13 @@ def app_factory(tmp_path) -> Callable[..., TestClient]:
 
 @pytest.fixture
 def client(app_factory):
+    """A test client of the sign-in app as it is by default."""
     with app_factory() as c:
         yield c
 
 
 def register(http, name="claude.ai", **extra) -> dict:
+    """Register a client by dynamic registration: its information."""
     r = http.post(
         "/register",
         json={
@@ -118,6 +123,7 @@ def login(http, password="pw", **extra) -> dict:
 
 
 def call_whoami(http, token) -> httpx.Response:
+    """Call the whoami tool with this token: the raw answer."""
     return http.post(
         "/mcp",
         json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "whoami", "arguments": {}}},
@@ -126,6 +132,7 @@ def call_whoami(http, token) -> httpx.Response:
 
 
 def whoami(http, token) -> dict:
+    """The grant the whoami tool sees for this token; the call must succeed."""
     r = call_whoami(http, token)
     assert r.status_code == 200, r.text
     return r.json()["result"]["structuredContent"]

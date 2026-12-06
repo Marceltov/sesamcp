@@ -20,6 +20,7 @@ SPEC = {
 
 
 def overlay(*actions):
+    """An Overlay 1.0 document with these actions."""
     return {"overlay": "1.0.0", "info": {"title": "o", "version": "1"}, "actions": list(actions)}
 
 

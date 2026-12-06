@@ -10,6 +10,7 @@ BASIC_ALICE = "Basic YWxpY2U6dDBr"  # alice:t0k
 
 
 def opencloud_fake() -> httpx.AsyncClient:
+    """A client of a fake OpenCloud that accepts only Alice's Basic credentials, and keeps the requests in `seen`."""
     seen = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -141,4 +142,5 @@ def test_grant_keeps_only_what_is_used():
 
 
 def trilium_config(url):
+    """The Trilium example, in front of the fake at `url`."""
     return trilium(url)

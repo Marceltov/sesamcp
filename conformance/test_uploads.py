@@ -6,26 +6,31 @@ import pytest
 
 @pytest.fixture
 def ada(server):
+    """An access token of Ada's at the example server."""
     return server.tokens().access
 
 
 def create(server, token, **kw):
+    """Make an upload through create_upload, which must not refuse."""
     r = server.call(token, "create_upload", **{"filename": "a.txt", **kw})
     assert not r.get("isError"), r
     return r["structuredContent"]
 
 
 def refused(server, token, tool, **kw):
+    """Call a tool that must refuse: its message."""
     r = server.call(token, tool, **kw)
     assert r["isError"], r
     return r["content"][0]["text"]
 
 
 def put(made, data=b"hello", **kw):
+    """Send the bytes to the upload's URL."""
     return httpx.put(made["upload_url"], content=data, **kw)
 
 
 def read(server, token, *ids, **kw):
+    """Read uploaded files through the example's read_files tool."""
     return server.call(token, "read_files", upload_ids=list(ids), **kw)
 
 

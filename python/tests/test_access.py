@@ -14,11 +14,14 @@ ADA = {"person": "ada", "label": "Ada"}
 
 @pytest.fixture
 def out():
+    """The people no longer allowed in; a test adds to it."""
     return set()
 
 
 @pytest.fixture
 def access(out):
+    """Access over a memory store, for the people not in `out`."""
+
     async def allowed(person):
         return person not in out
 
@@ -26,6 +29,7 @@ def access(out):
 
 
 async def call(access, token):
+    """Who a REST call with this token acts as."""
     return await access.rest_caller({"authorization": f"Bearer {token}"})
 
 

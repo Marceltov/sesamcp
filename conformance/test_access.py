@@ -5,15 +5,18 @@ import pytest
 
 
 def whoami(server, token: str) -> httpx.Response:
+    """Ask the example's REST route who this token acts as."""
     return httpx.get(f"{server.base}/api/v1/whoami", headers={"authorization": f"Bearer {token}"})
 
 
 @pytest.fixture
 def ada(server):
+    """Ada, signed in with a client of her own."""
     return server.tokens()
 
 
 def make(server, t, **kw):
+    """Create an API token through the MCP tool; the tool must not refuse."""
     r = server.call(t.access, "create_api_token", **{"name": "script", "scope": "read", **kw})
     assert not r.get("isError"), r
     return r["structuredContent"]
@@ -75,6 +78,7 @@ def test_only_its_person_revokes_an_api_token(server, ada):
 
 
 def connections(server, t):
+    """The person's connections, as list_connections shows them."""
     return server.call(t.access, "list_connections")["structuredContent"]["connections"]
 
 

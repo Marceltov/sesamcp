@@ -8,6 +8,7 @@ from sesamcp.tools.refusal import refusal_hook
 
 
 def route(method, path, params=()):
+    """A route with this method, path and parameters."""
     return SimpleNamespace(method=method, path=path, parameters=[SimpleNamespace(name=p) for p in params])
 
 
@@ -35,6 +36,7 @@ def test_guide_replaces_spec_text():
 
 
 def response(status, path="/api/pets", body=None):
+    """An answer of the app to a GET of `path`."""
     request = httpx2.Request("GET", f"http://app{path}")
     return httpx2.Response(status, json=body or {"message": "nope"}, request=request)
 

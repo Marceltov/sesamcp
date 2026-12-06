@@ -13,6 +13,7 @@ CALLS = []
 
 
 async def check_form(form):
+    """The form's check, which records the call: the password "pw" gives a credential."""
     CALLS.append(("form", dict(form)))
     if form["password"] == "pw":
         return {"credential": "from-form"}
@@ -20,17 +21,20 @@ async def check_form(form):
 
 
 async def check_identity(claims):
+    """The provider sign-in's check, which records the call: the user is the preferred username."""
     CALLS.append(("identity", claims.get("preferred_username")))
     return {"user": claims["preferred_username"]}
 
 
 @pytest.fixture
 def idp():
+    """The fake provider."""
     return FakeProvider()
 
 
 @pytest.fixture
 def both(app_factory, idp, monkeypatch):
+    """A sign-in app with both ways in, the form and the provider."""
     CALLS.clear()
     real_init = OidcClient.__init__
     monkeypatch.setattr(OidcClient, "__init__", lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
@@ -39,6 +43,7 @@ def both(app_factory, idp, monkeypatch):
 
 
 def pending(http):
+    """A new client's pending sign-in."""
     return authorize(http, register(http)["client_id"])[0]
 
 

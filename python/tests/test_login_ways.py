@@ -43,10 +43,14 @@ WHO = LoginClient(client_id="c", client_name="Claude", redirect_uri="https://cla
 
 
 class App:
+    """The app: each path's first segment answers with the status and body it was given, else 200; the requests are kept."""
+
     def __init__(self, **status):
+        """`status` maps a path segment to (status, body)."""
         self.status, self.seen = status, []
 
     def __call__(self, request):
+        """Keep the request and answer it."""
         self.seen.append(request)
         name = request.url.path.strip("/").split("/")[0]
         status, body = self.status.get(name, (200, None))
@@ -59,12 +63,14 @@ class App:
 
 
 def load(tmp_path, text=CONFIG):
+    """The service config of this YAML text."""
     path = tmp_path / "c.yaml"
     path.write_text(text)
     return load_service_config(path, {})
 
 
 def hooks(tmp_path, app, text=CONFIG):
+    """The hooks of this config, in front of `app`."""
     return build_hooks(load(tmp_path, text), httpx.AsyncClient(transport=httpx.MockTransport(app)))
 
 

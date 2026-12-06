@@ -13,11 +13,13 @@ from wire import body_of
 
 @pytest.fixture(scope="module")
 def target(request):
+    """The language under test."""
     return request.config.getoption("--target")
 
 
 @pytest.fixture(scope="module")
 def backend():
+    """The fake app, closed after the test."""
     b = fake.Backend()
     yield b
     b.close()
@@ -25,6 +27,7 @@ def backend():
 
 @pytest.fixture(scope="module")
 def found(target, backend, tmp_path_factory):
+    """A service with discovery on: search_tools and the call tools in place of the operations."""
     c = config(backend.url)
     c["openapi"] = {**c["openapi"], "discovery": True}
     with running(target, c, backend, tmp_path_factory.mktemp("found")) as s:
@@ -33,10 +36,12 @@ def found(target, backend, tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def ada(found):
+    """An access token of Ada's at the discovery service."""
     return found.connect(api_key="key-ada").access
 
 
 def listed(server, token) -> dict:
+    """The tools the token sees, by name."""
     return {t["name"]: t for t in body_of(server.rpc("tools/list", token=token))["result"]["tools"]}
 
 
@@ -164,6 +169,7 @@ def test_a_wrong_direct_stops_the_start(target, backend, tmp_path, direct, says)
 
 @pytest.fixture(scope="module")
 def hidden(target, backend, tmp_path_factory):
+    """A service that removes ip_address from the app's answers and masks serial_number."""
     c = config(backend.url)
     c["openapi"] = {
         **c["openapi"],

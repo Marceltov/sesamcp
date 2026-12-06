@@ -10,6 +10,8 @@ TEXT = PETSTORE.read_text()
 
 
 def transport(routes):
+    """A transport that answers each URL of `routes`, and 404 for the rest."""
+
     def handler(request):
         answer = routes.get(str(request.url))
         if answer is None:

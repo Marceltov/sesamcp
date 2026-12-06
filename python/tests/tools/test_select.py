@@ -7,6 +7,7 @@ SPEC = json.loads((Path(__file__).parent.parent / "specs" / "petstore.json").rea
 
 
 def ops(spec):
+    """The operationIds of the spec."""
     return {op["operationId"] for item in spec["paths"].values() for op in item.values() if isinstance(op, dict) and "operationId" in op}
 
 

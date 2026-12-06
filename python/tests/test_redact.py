@@ -48,6 +48,8 @@ def test_fields_go_at_any_depth():
 
 
 async def answer(status, body, content_type="application/json"):
+    """What a tool gives back when the app answers with this status and body."""
+
     async def handler(request):
         return httpx2.Response(status, content=body, headers={"content-type": content_type})
 
@@ -74,10 +76,14 @@ async def test_json_sent_as_text_is_redacted_and_text_is_left():
 
 
 class Api:
+    """The app: answers with a serial number to be masked, and keeps the requests."""
+
     def __init__(self):
+        """No requests yet."""
         self.seen = []
 
     def __call__(self, request):
+        """Keep the request and answer it."""
         self.seen.append(request)
         return httpx2.Response(200, json={"ok": True, "serial_number": "01S00A123456"})
 

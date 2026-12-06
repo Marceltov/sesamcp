@@ -13,6 +13,7 @@ LOGIN = OidcLogin(issuer=ISSUER, client_id=CLIENT_ID, client_secret=CLIENT_SECRE
 
 
 async def allow_trading(claims):
+    """The provider sign-in's check: only the trading group may in."""
     if "trading" not in claims.get("groups", []):
         raise LoginRejected(f"{claims.get('preferred_username')} may not use Test.")
     return {"user": claims["preferred_username"]}
@@ -20,11 +21,13 @@ async def allow_trading(claims):
 
 @pytest.fixture
 def idp():
+    """The fake provider."""
     return FakeProvider()
 
 
 @pytest.fixture
 def oidc_client(app_factory, idp, monkeypatch):
+    """A sign-in app whose provider sign-in goes to the fake provider."""
     real_init = OidcClient.__init__
 
     def init(self, login, transport=None):
@@ -50,6 +53,7 @@ def to_provider(http, idp) -> tuple[str, str, httpx.URL]:
 
 
 def back(http, url, **params):
+    """Come back from the provider to the callback with the sign-in's state and these parameters."""
     query = {"code": "the-code", "state": url.params["state"], **params}
     return http.get("/login/callback", params=query, follow_redirects=False)
 

@@ -13,10 +13,12 @@ REF = "#/components/schemas/"
 
 
 def ref(name):
+    """A reference to a schema of the spec's components."""
     return {"$ref": REF + name}
 
 
 def op(body=None, required=True, kind="application/json", **more):
+    """An operation with this JSON body (or another kind of body), and nothing else of note."""
     return {**({"requestBody": {"required": required, "content": {kind: {"schema": body}}}} if body else {}), "responses": {}, **more}
 
 
@@ -134,6 +136,7 @@ PATHS = {
 
 
 def generated(target, spec, tmp_path) -> list[dict]:
+    """The tools a service generates from this spec, as tools/list gives them."""
     backend = fake.Backend()
     try:
         (tmp_path / "spec.json").write_text(json.dumps(spec))

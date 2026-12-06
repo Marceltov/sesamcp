@@ -21,15 +21,18 @@ class Body(httpx2.AsyncByteStream):
     """A body in chunks that counts how many were read."""
 
     def __init__(self, chunks):
+        """`chunks` are sent one by one."""
         self.chunks, self.read = chunks, 0
 
     async def __aiter__(self):
+        """Give the chunks, counting each one read."""
         for chunk in self.chunks:
             self.read += 1
             yield chunk
 
 
 async def get(content, content_type, *, status=200, limit=None, headers=None, spec=SPEC):
+    """A file the app answers with, through the file hook: what the tool gives back."""
     stream = content if isinstance(content, Body) else Body([content])
     head = {**({"content-type": content_type} if content_type else {}), **(headers or {})}
 

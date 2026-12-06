@@ -23,6 +23,7 @@ ANSWER = {
 
 
 def bambuddy():
+    """The Bambuddy example config."""
     return example("bambuddy", **ENV)
 
 
@@ -98,6 +99,7 @@ async def test_a_renewal_keeps_who_and_the_refresh_token_the_app_keeps():
 
 
 def client(handler, **login) -> AppClient:
+    """An AppClient for an app login with these settings changed, its requests answered by `handler`."""
     app = AppLogin(**{"authorize_url": "https://app/connect/authorize?x=1", "token_url": "https://app/token", "client_id": "c", "client_secret": "s", **login})
     return AppClient(app, transport=httpx.MockTransport(handler))
 

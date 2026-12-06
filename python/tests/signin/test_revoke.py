@@ -2,10 +2,12 @@ from tests.signin.conftest import call_whoami, login, register
 
 
 def revoke(http, token, client_id, **extra):
+    """Revoke a token at /revoke."""
     return http.post("/revoke", data={"token": token, "client_id": client_id, **extra})
 
 
 def recorder():
+    """The grants revoked, and the on_revoke hook that records them."""
     calls = []
 
     async def on_revoke(grant):

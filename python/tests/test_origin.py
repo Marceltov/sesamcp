@@ -8,6 +8,7 @@ from tests.test_server import BASE, FakeApi, LoginField, LoginOAuthProvider, bui
 
 
 def provider(tmp_path):
+    """A provider with one form field, for the origin checks."""
     return LoginOAuthProvider(
         base_url=BASE,
         store=build_store(tmp_path, secret="k", salt="t"),

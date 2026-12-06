@@ -14,24 +14,29 @@ PETS = {"key-anna": [{"id": "p1", "name": "Rex"}], "key-bob": [{"id": "p2", "nam
 
 
 def who(request: Request):
+    """The API key of the request, when it is one the fake knows; else None."""
     return request.headers.get("x-api-key") if request.headers.get("x-api-key") in PETS else None
 
 
 async def spec(_: Request):
+    """The fake's OpenAPI spec."""
     return JSONResponse(SPEC)
 
 
 async def me(request: Request):
+    """Which key this is: what a login form's key is checked against."""
     key = who(request)
     return JSONResponse({"key": key}) if key else JSONResponse({"code": "BAD_KEY"}, status_code=401)
 
 
 async def pets(request: Request):
+    """The pets of the key's owner."""
     key = who(request)
     return JSONResponse(PETS[key]) if key else JSONResponse({"message": "bad key"}, status_code=401)
 
 
 async def health(_: Request):
+    """The healthcheck."""
     return Response("ok")
 
 

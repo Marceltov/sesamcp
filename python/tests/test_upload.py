@@ -15,6 +15,7 @@ from tests.test_server import make
 
 
 def op(name, schema, **kw):
+    """A multipart operation with this form schema."""
     return {
         "post": {
             "operationId": name,
@@ -59,16 +60,21 @@ B64 = base64.b64encode(b"%PDF \xff").decode()
 
 
 class Api:
+    """The app: answers with `status` and keeps the requests."""
+
     status = 200
 
     def __init__(self):
+        """No requests yet."""
         self.seen = []
 
     def __call__(self, request):
+        """Keep the request and answer it."""
         self.seen.append(request)
         return httpx2.Response(self.status, json={"ok": True})
 
     def parts(self):
+        """The parts of the last request's form: each one's name, file name and bytes."""
         request = self.seen[-1]
         boundary = re.search(r"boundary=([^;]+)", request.headers["content-type"]).group(1).encode()
         found = []
@@ -83,20 +89,24 @@ class Web:
     """The download host."""
 
     def __init__(self, status=200, body=b"%PDF", headers=None):
+        """It answers every download with this status, body and headers."""
         self.status, self.body, self.headers, self.seen = status, body, headers or {}, []
 
     def __call__(self, request):
+        """Keep the request and answer it."""
         self.seen.append(request)
         return httpx2.Response(self.status, content=self.body, headers=self.headers)
 
 
 @pytest.fixture
 def api():
+    """The app."""
     return Api()
 
 
 @pytest.fixture(autouse=True)
 def addresses(monkeypatch):
+    """Host names resolved from a table, public, private and mixed, instead of DNS."""
     table = {
         "files.example": ["93.184.216.34"],
         "lan.example": ["192.168.1.5"],
@@ -117,16 +127,19 @@ def addresses(monkeypatch):
 
 
 def server(api, web=None, hosts=("files.example",), **kw):
+    """The server in front of this app, downloading from `web` and only from `hosts`."""
     client = httpx2.AsyncClient(base_url="http://app/api", transport=httpx2.MockTransport(api))
     return make(None, spec=SPEC, client=client, fetch_hosts=hosts, fetch_transport=httpx2.MockTransport(web or Web()), **kw)
 
 
 async def call(app, tool, /, **arguments):
+    """Call a tool in-process: its result, errors included."""
     async with testing.client(app_from_env(app, "token", {}), "Bearer k1") as c:
         return await c.call_tool(tool, arguments, raise_on_error=False)
 
 
 async def schema(app, tool):
+    """A tool's input schema, as a client sees it."""
     async with testing.client(app_from_env(app, "token", {}), "Bearer k1") as c:
         return next(t for t in await c.list_tools() if t.name == tool).input_schema
 
@@ -263,6 +276,7 @@ async def test_two_binary_fields_are_left_alone(api):
 
 
 def http(api, mode="token", tmp_path=None, **kw):
+    """A test client of the HTTP app in this mode; the sign-in modes take a form key, and static tokens in "both"."""
     provider = None
     if mode != "token":
 

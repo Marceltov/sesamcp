@@ -20,6 +20,7 @@ upstream_headers: {Authorization: "Bearer {api_key}"}
 
 
 def hooks(tmp_path, handler, text=CONFIG):
+    """The hooks of this config, its requests answered by `handler`."""
     path = tmp_path / "c.yaml"
     path.write_text(text)
     service = load_service_config(path, {})

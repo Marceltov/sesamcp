@@ -24,6 +24,7 @@ CLAIMS = {"preferred_username": "marcel", "groups": ["opencloud-users"], "access
 
 
 def opencloud_oidc(url="http://oc"):
+    """The OpenCloud example that signs in at a provider, for an OpenCloud at `url`."""
     return example("opencloud-oidc", OPENCLOUD_MCP_URL=f"{url}/mcp", OPENCLOUD_URL=url, **ENV)
 
 
@@ -94,6 +95,7 @@ def test_the_provider_is_asked_for_the_access_token(tmp_path):
 
 
 def load(tmp_path, yaml):
+    """The whole config of this YAML."""
     path = tmp_path / "proxy.yaml"
     path.write_text(textwrap.dedent(yaml))
     return load_config({"SESAMCP_CONFIG": str(path), "MCP_BASE_URL": BASE, "MCP_OAUTH_SECRET": "s", **ENV})
@@ -121,9 +123,11 @@ class AppTokensThenReal(httpx.AsyncBaseTransport):
     echoes the headers it got: in-process transports buffer and break the proxy's streaming."""
 
     def __init__(self, seen: list):
+        """`seen` collects the app-token requests."""
         self.tokens, self.real = cloud(seen), httpx.AsyncHTTPTransport()
 
     async def handle_async_request(self, request):
+        """Send /auth-app/tokens to the fake OpenCloud, the rest to the real server."""
         if request.url.path == "/auth-app/tokens":
             return await self.tokens.handle_async_request(request)
         return await self.real.handle_async_request(request)
@@ -167,6 +171,7 @@ MEALIE_ENV = dict(MEALIE_URL="http://mealie:9000", MEALIE_REVERSE_PROXY_SECRET="
 
 
 def mealie():
+    """The Mealie example that signs in at a provider."""
     return example("mealie-oidc", **MEALIE_ENV)
 
 
@@ -235,6 +240,7 @@ def test_renew_is_refused_when_the_request_needs_the_access_token(tmp_path):
 
 
 async def signed_in(tmp_path, transport):
+    """A signed-in token for Mealie, issued without the sign-in pages."""
     provider = build_provider(Config(service=mealie(), base_url=BASE, oauth_secret="s"), httpx.AsyncClient(transport=transport), tmp_path / "oauth")
     hooks = build_hooks(mealie(), httpx.AsyncClient(transport=transport))
     grant = await hooks.check_login({"email": "marcel@example.org", "groups": ["mealie-users"]})

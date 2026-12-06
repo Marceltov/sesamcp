@@ -16,11 +16,13 @@ ACCEPT = {"Accept": "application/json, text/event-stream"}
 
 @pytest.fixture(scope="module")
 def http():
+    """A client for the running service."""
     with httpx.Client(base_url=BASE, timeout=30) as c:
         yield c
 
 
 def session(http, token):
+    """Start an MCP session with this Authorization: the headers every later call of the session sends."""
     r = http.post(
         "/mcp",
         json={
@@ -39,6 +41,7 @@ def session(http, token):
 
 
 def call(http, headers, tool, **arguments):
+    """Call a tool in the session: its JSON-RPC answer, from a JSON or a server-sent events body."""
     r = http.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}, headers=headers)
     r.raise_for_status()
     line = next(x for x in r.text.splitlines() if x.startswith("data:")) if "data:" in r.text else None

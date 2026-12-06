@@ -21,6 +21,7 @@ def _free_port() -> int:
 
 @pytest.fixture(scope="session")
 def fake_server():
+    """The fake Trilium on a free port, for the whole session: its URL, and a box holding the State the current test sees."""
     state_box = {"state": State()}
 
     async def app(scope, receive, send):  # indirection so each test gets a fresh State
@@ -39,6 +40,7 @@ def fake_server():
 
 @pytest.fixture
 def trilium(fake_server):
+    """The fake Trilium with a fresh State: its URL, and the State."""
     url, box = fake_server
     box["state"] = State()
     return url, box["state"]
@@ -48,12 +50,14 @@ class Recorded:
     """The result of one ASGI request: status, headers, body chunks with arrival times."""
 
     def __init__(self):
+        """Nothing received yet."""
         self.status = None
         self.headers: dict[str, str] = {}
         self.chunks: list[tuple[float, bytes]] = []
 
     @property
     def body(self) -> bytes:
+        """The whole body, the chunks put together."""
         return b"".join(c for _, c in self.chunks)
 
 
@@ -107,5 +111,6 @@ async def call(app, method="POST", path="/mcp", body=b"", headers=(), query=b"",
 
 @pytest.fixture
 def upstream(trilium):
+    """A client for the fake Trilium that waits as long as a stream takes."""
     url, _ = trilium
     return httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(connect=10, read=None, write=60, pool=10))

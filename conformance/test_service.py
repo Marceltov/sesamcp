@@ -73,6 +73,7 @@ def config(url: str, **more) -> dict:
 
 
 def proxy(url: str, **more) -> dict:
+    """A config that stands in front of the fake MCP server, with the form and headers of `config` and these settings changed."""
     c = config(url)
     for k in ("openapi", "icons"):
         del c[k]
@@ -87,16 +88,19 @@ def proxy(url: str, **more) -> dict:
 
 
 def oidc(url: str, **more) -> dict:
+    """The `oidc` login at the fake provider, for the pets group, with these settings changed."""
     return {"issuer": f"{url}/oidc/", "client_id": "sesam", "client_secret": "oidc-secret", "name": "Authentik", "allowed_groups": ["pets"], **more}
 
 
 @pytest.fixture(scope="module")
 def target(request):
+    """The language under test."""
     return request.config.getoption("--target")
 
 
 @pytest.fixture(scope="module")
 def backend():
+    """The fake app, for the whole module."""
     b = fake.Backend()
     yield b
     b.close()
@@ -104,6 +108,7 @@ def backend():
 
 @pytest.fixture(autouse=True)
 def fresh(backend):
+    """The fake app as every test starts: no requests, Ada at the provider, every answer as it is by default."""
     backend.requests.clear()
     backend.person = {"sub": "sub-ada", "preferred_username": "ada", "groups": ["pets"]}
     backend.tamper = {}
@@ -115,18 +120,21 @@ def fresh(backend):
 
 @pytest.fixture(scope="module")
 def pets(target, backend, tmp_path_factory):
+    """The OpenAPI service of `config`, for the whole module."""
     with running(target, config(backend.url), backend, tmp_path_factory.mktemp("pets")) as s:
         yield s
 
 
 @pytest.fixture(scope="module")
 def front(target, backend, tmp_path_factory):
+    """The proxy in front of the fake MCP server, for the whole module."""
     with running(target, proxy(backend.url), backend, tmp_path_factory.mktemp("front")) as s:
         yield s
 
 
 @pytest.fixture(scope="module")
 def ada(pets):
+    """An access token of Ada's at the OpenAPI service."""
     return pets.connect(api_key="key-ada").access
 
 
@@ -384,6 +392,7 @@ def test_a_restart_keeps_sign_ins_and_a_new_secret_ends_them(target, backend, tm
 
 @pytest.fixture(scope="module")
 def alone(target, backend, tmp_path_factory):
+    """A proxy whose only way in is the provider, and only for eve."""
     c = proxy(
         backend.url,
         fields=[],
@@ -645,11 +654,13 @@ RENEWED = {
 
 
 def renewed(url: str) -> dict:
+    """The `oidc` login whose API key the service makes itself, through the app's reverse-proxy sign-in, and makes again when it is refused."""
     return {"oidc": oidc(url, credential={**RENEWED, "request": {**RENEWED["request"], "url": f"{url}/api/auth/reverse-proxy"}})}
 
 
 @pytest.fixture(scope="module")
 def renewing(target, backend, tmp_path_factory):
+    """A proxy whose API key comes from the provider sign-in, made again when the app refuses it."""
     c = proxy(backend.url, fields=[], login=renewed(backend.url), revoke=None, static_tokens=None)
     with running(target, c, backend, tmp_path_factory.mktemp("renewing")) as s:
         yield s
@@ -776,11 +787,13 @@ def guesses(s, backend, jobs, width=20):
 
 @pytest.fixture
 def guarded(target, backend, tmp_path):
+    """A service of its own, so its sign-in limits start at zero."""
     with running(target, config(backend.url), backend, tmp_path) as s:
         yield s
 
 
 def key(n):
+    """A wrong API key, a new one each time."""
     return {"api_key": f"nope-{n}"}
 
 
@@ -852,6 +865,7 @@ def test_linking_counts_too(target, backend, tmp_path):
 
 
 def app_login(url: str, style: str = "json", **more) -> dict:
+    """The `app` login at the fake app's own sign-in, with these settings changed."""
     return {
         "authorize_url": f"{url}/app/authorize",
         "token": {"url": f"{url}/app/token", "style": style},
@@ -867,6 +881,7 @@ def app_login(url: str, style: str = "json", **more) -> dict:
 
 @pytest.fixture(scope="module")
 def own(target, backend, tmp_path_factory):
+    """A proxy whose way in is the app's own sign-in."""
     c = proxy(backend.url, fields=[], login={"app": app_login(backend.url)}, revoke=None, static_tokens=None)
     with running(target, c, backend, tmp_path_factory.mktemp("own")) as s:
         yield s
@@ -967,6 +982,7 @@ def test_without_an_end_the_credential_stays_until_the_app_refuses_it(own, backe
 
 
 def rpc(s, token, method, params=None, **headers):
+    """A JSON-RPC request to the MCP endpoint as a plain HTTP client sends it, without the protocol's headers."""
     return httpx.post(
         f"{s.base}/mcp",
         json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
@@ -977,6 +993,7 @@ def rpc(s, token, method, params=None, **headers):
 
 @pytest.fixture(scope="module")
 def through(front):
+    """An access token of Ada's at the proxy."""
     return front.connect(api_key="key-ada").access
 
 
@@ -1039,6 +1056,7 @@ def test_an_unreachable_upstream(target, backend, tmp_path):
 
 @pytest.fixture(scope="module")
 def tools(pets, ada):
+    """Ada's tools at the OpenAPI service, by name."""
     return {t["name"]: t for t in body_of(pets.rpc("tools/list", token=ada))["result"]["tools"]}
 
 
@@ -1095,6 +1113,7 @@ def test_annotations(tools, name, reads, destroys, again, world):
 
 
 def schema(tools, name):
+    """A tool's input schema, and its properties."""
     s = tools[name]["inputSchema"]
     return s, s["properties"]
 
@@ -1119,6 +1138,7 @@ def test_inputs(tools):
 
 
 def sent(pets, backend, ada, tool, **arguments):
+    """Call a tool, which must not refuse: the request the app got."""
     backend.requests.clear()
     r = pets.call(ada, tool, **arguments)
     assert not r.get("isError"), r
@@ -1197,6 +1217,7 @@ def test_calls_that_are_never_sent(pets, backend, ada, tool, arguments, says):
 
 
 def param(name, where, schema, **more):
+    """A parameter of the spec in `where`, of this type; a path parameter is required."""
     return {
         "name": name,
         "in": where,
@@ -1241,6 +1262,7 @@ STYLES = [  # parameter, its value, what arrives (path, query or header)
 
 @pytest.fixture(scope="module")
 def styled(target, backend, tmp_path_factory):
+    """A service whose spec has one operation per parameter style of STYLES."""
     tmp = tmp_path_factory.mktemp("styles")
     paths = {
         f"/styles/{i}" + ("/{p}" if p["in"] == "path" else ""): {"get": {"operationId": f"style{i}", "parameters": [p], "responses": {}}}
@@ -1326,6 +1348,7 @@ def test_overlays(target, backend, tmp_path):
 
 
 def startup_error(s) -> str:
+    """The text of the tool a service shows when it started without its spec."""
     r = body_of(s.rpc("tools/call", {"name": "startup_error", "arguments": {}}, token="x"))["result"]
     return r["content"][0]["text"]
 
@@ -1371,6 +1394,7 @@ def test_allowed_hosts(target, backend, tmp_path):
 
 
 def parts(request) -> list[tuple[str, str | None, bytes]]:
+    """A multipart request's parts: each one's field name, file name and bytes."""
     from email.parser import BytesParser
 
     m = BytesParser().parsebytes(b"content-type: " + request["headers"]["content-type"].encode() + b"\r\n\r\n" + request["raw"])
@@ -1378,6 +1402,7 @@ def parts(request) -> list[tuple[str, str | None, bytes]]:
 
 
 def b64(data: bytes) -> str:
+    """The bytes in base64, as a tool takes them."""
     return base64.b64encode(data).decode()
 
 
@@ -1421,6 +1446,7 @@ def test_without_hosts_there_is_no_url(target, backend, tmp_path):
 
 
 def upload(s, token, operation="addPhoto", params=None, **kw):
+    """Send a file to the upload route of an operation, with its other arguments in the query."""
     headers = {"authorization": f"Bearer {token}"} if token else {}
     return httpx.post(
         f"{s.base}/upload/{operation}",
@@ -1537,6 +1563,8 @@ def test_check_accepts(target, backend, tmp_path):
 
 
 def changed(**at):
+    """A change to a config: each `a__b__0__c=value` sets that place, and a value None removes it."""
+
     def change(c):
         for path, value in at.items():
             *keys, last = path.split("__")

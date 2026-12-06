@@ -16,11 +16,13 @@ ADA = "ada@example.com"
 
 @pytest.fixture(scope="module")
 def target(request):
+    """The language under test."""
     return request.config.getoption("--target")
 
 
 @pytest.fixture(scope="module")
 def backend():
+    """The fake app, closed after the test."""
     b = fake.Backend()
     yield b
     b.close()
@@ -28,6 +30,7 @@ def backend():
 
 @pytest.fixture
 def mail(backend):
+    """A mail server for the codes, and a fake app with no requests from earlier tests."""
     backend.requests.clear()
     m = MailServer()
     yield m
@@ -35,6 +38,7 @@ def mail(backend):
 
 
 def config(url, port, *, form=False, link=False, **more):
+    """A config whose way in is a code by email, for ada and anyone at example.org; with `form` an API key besides, with `link` the key asked for once."""
     login = {
         "email": {
             "allowed": [ADA, "@example.org"],
@@ -53,17 +57,20 @@ def config(url, port, *, form=False, link=False, **more):
 
 @pytest.fixture
 def pets(target, backend, mail, tmp_path):
+    """A service whose only way in is a code by email."""
     with running(target, config(backend.url, mail.port), backend, tmp_path) as s:
         yield s
 
 
 @pytest.fixture
 def linked(target, backend, mail, tmp_path):
+    """A service that asks for the API key once, after the first code."""
     with running(target, config(backend.url, mail.port, link=True), backend, tmp_path) as s:
         yield s
 
 
 def ask(s, address=ADA, client_id=None, forwarded=None, **values):
+    """Open the sign-in page and ask for a code for the address: the browser, the answer, the client id and the PKCE verifier."""
     browser, page, client, verifier = s.open(client_id)
     if forwarded:
         browser.headers["x-forwarded-for"] = forwarded
@@ -330,6 +337,7 @@ def test_beside_a_form_both_ways_work(target, backend, mail, tmp_path):
 
 
 def sent_key(s, backend, client, verifier, back):
+    """Trade the code and list the tools: the API keys the app was sent."""
     backend.requests.clear()
     token = s.trade(client, verifier, httpx.URL(back).params["code"]).json()["access_token"]
     httpx.post(

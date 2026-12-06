@@ -2,6 +2,7 @@ from tests.signin.conftest import call_whoami, whoami
 
 
 async def raw_etapi(token):
+    """A static token's check: only "raw-etapi" is a credential."""
     return {"credential": token} if token == "raw-etapi" else None
 
 

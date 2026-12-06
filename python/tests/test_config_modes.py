@@ -14,6 +14,7 @@ OIDC = "  oidc:\n    issuer: https://idp.example/\n    client_id: c\n    allowed
 
 
 def load(tmp_path, text, env=ENV):
+    """The service config of this YAML text."""
     path = tmp_path / "c.yaml"
     path.write_text(text)
     return load_service_config(path, env)
@@ -137,6 +138,7 @@ async def test_an_unknown_operation_in_a_set_is_named(tmp_path):
 
 
 def openapi_app(tmp_path, extra, transport=None, text=OPENAPI):
+    """The OpenAPI app of a config made from `text` and `extra`, with static tokens."""
     from sesamcp.app import build_openapi_app
     from sesamcp.config import Config
 

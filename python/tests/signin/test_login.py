@@ -6,10 +6,12 @@ from tests.signin.conftest import FIELDS, REDIRECT, authorize, login, register, 
 
 
 def start(http):
+    """A new client's pending sign-in."""
     return authorize(http, register(http)["client_id"])[0]
 
 
 def post(http, pending, **form):
+    """Send the sign-in form of this pending sign-in."""
     return http.post("/login", data={"id": pending, **form}, follow_redirects=False)
 
 

@@ -10,6 +10,7 @@ GRANT = {"etapi_token": "etapi-1"}
 
 
 def fwd_for(upstream, instructions=None):
+    """A Forwarder to `upstream` that sends the grant's ETAPI token as the Authorization."""
     return Forwarder(upstream, "/mcp", lambda g: [(b"authorization", g["etapi_token"].encode())], instructions)
 
 
