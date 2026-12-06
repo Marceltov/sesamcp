@@ -40,7 +40,7 @@ func HostOf(url string) string {
 // Source is where the spec comes from (config `openapi.spec`).
 type Source struct {
 	URL, File, VersionURL, VersionField, VersionHeader, Template, Bundled string
-	Wait                                                                   float64
+	Wait                                                                  float64
 }
 
 // Spec is a loaded spec: a JSON object with `paths`.

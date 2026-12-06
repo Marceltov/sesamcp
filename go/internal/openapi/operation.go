@@ -51,7 +51,9 @@ const (
 	defPrefix = "#/$defs/"
 )
 
-func unescape(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, "~1", "/"), "~0", "~") }
+func unescape(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "~1", "/"), "~0", "~")
+}
 
 // at is what a JSON pointer reaches.
 func at(root any, pointer string) (any, bool) {
