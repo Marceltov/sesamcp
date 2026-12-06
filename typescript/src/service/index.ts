@@ -55,29 +55,47 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
   const oauth = await OAuth.open(config, dir, hooks, log);
   const login = new Login(s, oauth, hooks, log, config.proxyHops);
   const forwarder = s.upstream ? new Forwarder(new URL(s.upstream), s.instructions, log) : null;
-  const hosts = s.openapi ? allowedHosts(env) : [];
-  const renews = !!s.login.oidc?.credential?.renew;
-  const challenged = () => json(401, { error: "invalid_token", error_description: "sign in" }, { "www-authenticate": oauth.challenge() });
+  const routes = new Routes({ s, base, tools, files, oauth, login, forwarder, hosts: s.openapi ? allowedHosts(env) : [] });
+  return req => routes.handle(req);
+}
 
-  const health = async () => {
-    if (s.openapi) {
-      return new Response("ok");
-    }
-    if (!s.health) {
-      return json(200, { status: "ok" });
-    }
-    const ok = await fetch(s.health, { signal: AbortSignal.timeout(5000), redirect: "manual" }).then(
-      r => r.ok,
-      () => false,
-    );
-    return json(200, { status: "ok", upstream: ok ? "ok" : "unreachable" });
-  };
+/** The health check's answer: with a health URL in the config, whether the app behind answers it. */
+async function health(s: Config["service"]): Promise<Response> {
+  if (s.openapi) {
+    return new Response("ok");
+  }
+  if (!s.health) {
+    return json(200, { status: "ok" });
+  }
+  const ok = await fetch(s.health, { signal: AbortSignal.timeout(5000), redirect: "manual" }).then(
+    r => r.ok,
+    () => false,
+  );
+  return json(200, { status: "ok", upstream: ok ? "ok" : "unreachable" });
+}
 
-  return async req => {
+/** What a running service is made of. */
+type Parts = {
+  s: Config["service"];
+  base: string;
+  tools: ToolServer | null;
+  files: Uploads | null;
+  oauth: OAuth;
+  login: Login;
+  forwarder: Forwarder | null;
+  hosts: string[];
+};
+
+/** The service's routes: health, the files sent to an upload URL, /mcp and /upload, then the OAuth server and the sign-in pages. */
+class Routes {
+  constructor(private readonly p: Parts) {}
+
+  async handle(req: Request): Promise<Response> {
+    const { s, files, tools, hosts, oauth, login } = this.p;
     const { pathname } = new URL(req.url);
     // a container's health check sends whatever Host it likes
     if (pathname === "/health") {
-      return health();
+      return health(s);
     }
     if (hosts.length && !named(req.headers.get("host") ?? "", hosts)) {
       return new Response("unknown host", { status: 421 });
@@ -91,34 +109,41 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
       return files.receive(req, pathname.slice("/uploads/".length));
     }
 
-    const upload = tools && pathname.startsWith("/upload/");
+    const upload = !!tools && pathname.startsWith("/upload/");
     if (pathname === "/mcp" || upload) {
-      const origin = req.headers.get("origin");
-      if (origin !== null && origin !== base) {
-        return json(403, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "forbidden origin" } });
-      }
-      if (!(upload ? ["POST"] : ["GET", "POST", "DELETE"]).includes(req.method)) {
-        return methodNotAllowed();
-      }
-      const grant = await oauth.grantOf(req.headers.get("authorization"));
-      if (!grant) {
-        return challenged();
-      }
-      const who = await oauth.signedIn(req.headers.get("authorization"));
-      // login.oidc.credential.renew: the app refused the credential, so it is made again, once per call
-      const again = renews && who ? (refused: Grant) => oauth.reissue(who.person, refused) : undefined;
-      if (tools) {
-        return upload ? tools.upload(req, grant, again) : tools.mcp(withoutCredentials(req), grant, who, again);
-      }
-      const body = await readUpTo(req.body, MAX_MCP);
-      if (!body) {
-        return json(413, { error: "too large" }, { connection: "close" });
-      }
-      const fresh = again && (async () => (g => g && headersFor(s, g))(await again(grant)));
-      return forwarder!.forward(req, body, headersFor(s, grant), fresh);
+      return this.mcp(req, upload);
     }
     return (await oauth.route(req)) ?? (await login.route(req)) ?? json(404, { error: "not found" });
-  };
+  }
+
+  /** /mcp, and /upload/<tool>: the person's grant on every request, which the tools or the MCP server behind are called with. */
+  private async mcp(req: Request, upload: boolean): Promise<Response> {
+    const { s, base, tools, oauth, forwarder } = this.p;
+    const origin = req.headers.get("origin");
+    if (origin !== null && origin !== base) {
+      return json(403, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "forbidden origin" } });
+    }
+    if (!(upload ? ["POST"] : ["GET", "POST", "DELETE"]).includes(req.method)) {
+      return methodNotAllowed();
+    }
+    const grant = await oauth.grantOf(req.headers.get("authorization"));
+    if (!grant) {
+      return json(401, { error: "invalid_token", error_description: "sign in" }, { "www-authenticate": oauth.challenge() });
+    }
+    const who = await oauth.signedIn(req.headers.get("authorization"));
+    // login.oidc.credential.renew: the app refused the credential, so it is made again, once per call
+    const renews = !!s.login.oidc?.credential?.renew;
+    const again = renews && who ? (refused: Grant) => oauth.reissue(who.person, refused) : undefined;
+    if (tools) {
+      return upload ? tools.upload(req, grant, again) : tools.mcp(withoutCredentials(req), grant, who, again);
+    }
+    const body = await readUpTo(req.body, MAX_MCP);
+    if (!body) {
+      return json(413, { error: "too large" }, { connection: "close" });
+    }
+    const fresh = again && (async () => (g => g && headersFor(s, g))(await again(grant)));
+    return forwarder!.forward(req, body, headersFor(s, grant), fresh);
+  }
 }
 
 /** What the MCP library reads of a request never includes the login. */
