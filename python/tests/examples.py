@@ -3,7 +3,6 @@
 from pathlib import Path
 
 from argon2 import PasswordHasher
-
 from sesamcp.config import ServiceConfig, load_service_config
 
 EXAMPLES = Path(__file__).parents[2] / "docs" / "examples"

@@ -5,12 +5,12 @@ import secrets
 
 import httpx
 import pytest
-from starlette.testclient import TestClient
-
 from sesamcp import cli as app_module
 from sesamcp.app import build_proxy_app
-from tests.examples import trilium as trilium_example
 from sesamcp.config import Config
+from starlette.testclient import TestClient
+
+from tests.examples import trilium as trilium_example
 
 BASE = "http://localhost:8081"
 REDIRECT = "http://localhost:9/cb"

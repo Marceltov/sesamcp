@@ -26,7 +26,7 @@ async def lifespan(app):
     async def run():
         try:
             await app({"type": "lifespan", "asgi": {"version": "3.0"}, "state": {}}, to_app.get, from_app.put)
-        except Exception as e:  # noqa: BLE001 — handed to the waiting side below
+        except Exception as e:
             await from_app.put({"type": "crashed", "message": f"{type(e).__name__}: {e}"})
 
     async def step(name: str):

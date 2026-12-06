@@ -4,9 +4,8 @@ leave the server, whatever language runs it."""
 import base64
 import json
 
-import pytest
-
 import backend as fake
+import pytest
 from service import running
 from test_service import config, parts, startup_error
 from wire import body_of

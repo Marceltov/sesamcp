@@ -18,12 +18,12 @@ from typing import Any, Literal
 
 import yaml
 from mcp.server.auth.routes import validate_issuer_url
-from sesamcp.tools.urls import yaml_where
-from sesamcp.signin import LoginField, PageTheme
-from pydantic import field_validator, AnyHttpUrl, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, field_validator, model_validator
 
 from sesamcp.credentials import VAR_FUNCTIONS, placeholders
+from sesamcp.signin import LoginField, PageTheme
 from sesamcp.signin.email import allowed_entry, check_from, parse_smtp
+from sesamcp.tools.urls import yaml_where
 
 
 class ConfigError(Exception):
@@ -584,9 +584,8 @@ def _check(proxy: ServiceConfig) -> None:
     for way, names in parts.items():
         if unknown := sorted(set(names) - every):
             raise ConfigError(f"login.{way}.fields names {', '.join(unknown)}, which is no field of the form")
-    if len(parts) == 2:
-        if shared := sorted(set(parts["verify"]) & set(parts["exchange"])):
-            raise ConfigError(f"login.verify and login.exchange both use {', '.join(shared)}: which one the person meant must show in the fields they filled")
+    if len(parts) == 2 and (shared := sorted(set(parts["verify"]) & set(parts["exchange"]))):
+        raise ConfigError(f"login.verify and login.exchange both use {', '.join(shared)}: which one the person meant must show in the fields they filled")
     if proxy.openapi:
         clash = {h.lower() for h in proxy.openapi.headers} & ({h.lower() for h in proxy.upstream_headers} | {"authorization"})
         if clash:

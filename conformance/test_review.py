@@ -3,10 +3,9 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 
+import backend as fake
 import httpx
 import pytest
-
-import backend as fake
 from service import check, running
 from test_service import config, guesses, key, proxy, startup_error
 from wire import body_of

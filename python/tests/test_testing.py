@@ -1,9 +1,9 @@
 """Tests run the app production serves: app_from_env builds it, serve runs it, sesamcp.testing drives it."""
 
 import pytest
+from sesamcp import server, testing
 from starlette.testclient import TestClient
 
-from sesamcp import server, testing
 from tests.test_server import ACCEPT, FakeApi, make
 
 

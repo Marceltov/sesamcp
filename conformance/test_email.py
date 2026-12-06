@@ -4,10 +4,9 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import backend as fake
 import httpx
 import pytest
-
-import backend as fake
 from mail import MailServer
 from service import Page, check, running
 

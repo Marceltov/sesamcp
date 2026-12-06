@@ -2,10 +2,10 @@
 
 import httpx2
 import pytest
-
 from sesamcp import testing
 from sesamcp.server import app_from_env
 from sesamcp.tools.discovery import search
+
 from tests.test_server import make
 
 

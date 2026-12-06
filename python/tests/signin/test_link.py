@@ -2,9 +2,9 @@
 
 import httpx
 import pytest
-
 from sesamcp.signin import LoginRejected
 from sesamcp.signin.oidc import OidcClient
+
 from tests.signin.conftest import FIELDS, REDIRECT, authorize, register
 from tests.signin.fake_oidc import ISSUER, FakeProvider
 from tests.signin.test_oidc import LOGIN
@@ -99,9 +99,9 @@ def test_unlink_forgets(idp, monkeypatch, tmp_path):
     import asyncio
 
     from fastmcp import FastMCP
+    from sesamcp.signin import LoginOAuthProvider, build_store
     from starlette.testclient import TestClient
 
-    from sesamcp.signin import LoginOAuthProvider, build_store
     from tests.signin.conftest import BASE
 
     real_init = OidcClient.__init__

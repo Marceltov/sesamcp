@@ -27,10 +27,10 @@ from mcp.types import TextContent, ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from sesamcp.tools.body import refuse_empty_path
 from sesamcp.signin.provider import STATIC_CLIENT_ID
-from sesamcp.uploads import CREATE_UPLOAD, FILENAME, SIZE, UploadError, Uploads, guidance, owner_of, plain_name
+from sesamcp.tools.body import refuse_empty_path
 from sesamcp.tools.files import OverLimit, _FileTool, _in_route, filename_of
+from sesamcp.uploads import CREATE_UPLOAD, FILENAME, SIZE, UploadError, Uploads, guidance, owner_of, plain_name
 
 log = logging.getLogger("sesamcp")
 

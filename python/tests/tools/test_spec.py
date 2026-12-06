@@ -3,7 +3,6 @@ from pathlib import Path
 
 import httpx2
 import pytest
-
 from sesamcp.tools.spec import SpecError, SpecSource, parse_spec, resolve_spec
 
 PETSTORE = Path(__file__).parent.parent / "specs" / "petstore.json"

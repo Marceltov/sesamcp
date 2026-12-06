@@ -3,9 +3,8 @@
 import copy
 import json
 
-import pytest
-
 import backend as fake
+import pytest
 from service import running
 from test_service import config
 from wire import body_of

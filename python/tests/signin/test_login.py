@@ -1,8 +1,8 @@
 import io
 
-from tests.signin.conftest import FIELDS, REDIRECT, authorize, login, register, whoami
-
 from sesamcp.signin import LoginField, LoginRejected
+
+from tests.signin.conftest import FIELDS, REDIRECT, authorize, login, register, whoami
 
 
 def start(http):

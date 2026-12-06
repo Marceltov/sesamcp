@@ -5,11 +5,11 @@ import re
 
 import httpx2
 import pytest
-from starlette.testclient import TestClient
-
 from sesamcp import testing
 from sesamcp.server import app_from_env, build_http_app
 from sesamcp.signin import LoginField, LoginOAuthProvider, build_store
+from starlette.testclient import TestClient
+
 from tests.signin.conftest import BASE
 from tests.test_server import make
 

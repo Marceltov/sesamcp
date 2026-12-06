@@ -1,7 +1,6 @@
 """An address that wraps another is as private as the one it wraps."""
 
 import pytest
-
 from sesamcp.tools.upload import Fetcher
 
 

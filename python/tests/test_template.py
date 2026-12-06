@@ -1,5 +1,4 @@
 import pytest
-
 from sesamcp.credentials import compute_vars, placeholders, render, render_json
 
 

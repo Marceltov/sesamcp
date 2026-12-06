@@ -1,10 +1,10 @@
 """The Origin check on the MCP endpoint, in every way the service is served."""
 
 from fastmcp import FastMCP
+from sesamcp import server
 from starlette.testclient import TestClient
 
-from sesamcp import server
-from tests.test_server import BASE, make, FakeApi, LoginField, LoginOAuthProvider, build_store
+from tests.test_server import BASE, FakeApi, LoginField, LoginOAuthProvider, build_store, make
 
 
 def provider(tmp_path):

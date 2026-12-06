@@ -1,7 +1,6 @@
 import re
 
 import pytest
-
 from sesamcp.signin.pages import LoginField, PageTheme, dead_end_page, login_page
 
 FIELDS = [

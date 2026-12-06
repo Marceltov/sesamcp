@@ -2,10 +2,10 @@
 
 import httpx2
 import pytest
-
 from sesamcp import testing
 from sesamcp.server import app_from_env
 from sesamcp.tools.redact import masked, redacted
+
 from tests.test_server import make
 from tests.test_upload import AUTH, FILE, http
 

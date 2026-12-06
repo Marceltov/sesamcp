@@ -24,9 +24,9 @@ Passwords and tokens from the form are never logged.
 """
 
 import asyncio
-import re
 import hmac
 import logging
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -39,7 +39,7 @@ import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-from sesamcp.config import Config, Exchange, HttpRequest, Verify, ServiceConfig, form_ways, grant_names, parse_users
+from sesamcp.config import Config, Exchange, HttpRequest, ServiceConfig, Verify, form_ways, grant_names, parse_users
 from sesamcp.credentials import compute_vars, headers_for, pick, placeholders, render, render_json
 from sesamcp.signin import EmailLogin, LoginClient, LoginOAuthProvider, LoginRejected, OidcLogin, build_store
 from sesamcp.signin.app import EXPIRES, REFRESH, AppLogin

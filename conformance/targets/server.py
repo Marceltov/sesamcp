@@ -5,14 +5,13 @@ from pathlib import Path
 from typing import Literal
 
 from fastmcp import FastMCP
-from starlette.requests import Request
-from starlette.responses import JSONResponse
-
 from sesamcp import server
-from sesamcp.access import Access, API_TOKEN_DAYS
+from sesamcp.access import API_TOKEN_DAYS, Access
 from sesamcp.signin import LoginField, LoginOAuthProvider, LoginRejected, build_store
 from sesamcp.toolkit import Who, add_tool, refuse
 from sesamcp.uploads import UploadError, Uploads, add_create_upload, owner_of
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 BASE = os.environ["PUBLIC_URL"]
 PEOPLE = ("ada@example.com", "anna@example.com")

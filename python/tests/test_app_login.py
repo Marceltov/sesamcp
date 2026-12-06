@@ -5,12 +5,12 @@ import time
 
 import httpx
 import pytest
-
 from sesamcp.config import Config, ConfigError, load_service_config
 from sesamcp.login import build_hooks, build_provider, grant_variables
 from sesamcp.signin import LoginRejected
 from sesamcp.signin.app import EXPIRES, REFRESH, AppClient, AppLogin, AppRefused
 from sesamcp.signin.oidc import OidcError
+
 from tests.examples import example
 
 ENV = dict(BAMBUDDY_URL="http://bambuddy:8000", BAMBUDDY_PUBLIC_URL="https://bambuddy.example", BAMBUDDY_CLIENT_ID="bba_1", BAMBUDDY_CLIENT_SECRET="bbs_1")

@@ -5,7 +5,6 @@ import re
 
 import httpx
 import pytest
-
 from sesamcp.config import ConfigError, load_service_config
 from sesamcp.credentials import pick
 from sesamcp.login import build_hooks

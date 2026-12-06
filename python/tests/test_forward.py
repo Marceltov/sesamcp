@@ -2,9 +2,9 @@ import asyncio
 import json
 
 import httpx
+from sesamcp.proxy.forward import Forwarder
 
 from tests.conftest import call
-from sesamcp.proxy.forward import Forwarder
 
 GRANT = {"etapi_token": "etapi-1"}
 

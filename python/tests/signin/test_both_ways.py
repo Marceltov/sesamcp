@@ -2,9 +2,9 @@
 
 import httpx
 import pytest
-
 from sesamcp.signin import LoginRejected
 from sesamcp.signin.oidc import OidcClient
+
 from tests.signin.conftest import FIELDS, authorize, register
 from tests.signin.fake_oidc import FakeProvider
 from tests.signin.test_oidc import LOGIN

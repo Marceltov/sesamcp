@@ -4,6 +4,28 @@ line-length = 160  # 160 everywhere: .editorconfig, .prettierrc.json, ruff.toml
 [lint]
 # pycodestyle, Pyflakes, import order, pyupgrade, bugbear, simplify, Ruff's own rules.
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+# sesamcp: what Teamscale checks (profiles "Conventions Python" and "Conventions Python Tests"), where Ruff has the rule.
+extend-select = [
+    "S102", "S103", "S108", "S110", "S112", "S113", "S201", "S202", "S307", "S310", "S314", "S318", "S319", "S324",  # Bandit, as on in Teamscale
+    "S501", "S502", "S503", "S504", "S505", "S506", "S507", "S508", "S509", "S601", "S602", "S603", "S604", "S605",
+    "S606", "S607", "S609", "S612", "S701", "S702",
+    "SLF001",  # cqse-do-not-access-private-class-members
+    "A001", "A002", "A004", "A006",  # cqse-do-not-shadow-built-ins (class and instance members allowed: no A003)
+    "RUF027",  # cqse-missing-f-string-prefix
+    "D101", "D102", "D103", "D105", "D106", "D107",  # interface comment completeness: type | method
+    "D300",  # cqse-enclose-doc-strings-in-triple-quotes
+    "PLC2401", "PLC2403",  # cqse-invalid-character-in-identifier
+    "PLW0177",  # cqse-test-for-nan-correctly
+    "PLR0124",  # cqse-avoid-object-reference-comparison-with-self
+    "PLW0127",  # cqse-avoid-variable-assignment-to-itself
+    "PLR0133",  # cqse-constant-condition
+    "FIX",  # task tags and problem tags
+]
+preview = true  # for RUF027 only:
+explicit-preview-rules = true  # a preview rule runs only when named
+
+[lint.pydocstyle]
+convention = "pep257"
 
 [format]
 docstring-code-format = true

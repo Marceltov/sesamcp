@@ -3,7 +3,6 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 from fastmcp.exceptions import ToolError
-
 from sesamcp.tools.describe import tool_annotations, tool_description
 from sesamcp.tools.refusal import refusal_hook
 
@@ -65,7 +64,6 @@ def test_a_delete_listed_as_not_destructive_gets_neither():
 
 
 def test_describer_uses_one_list_for_hint_and_note():
-    from types import SimpleNamespace as NS
     from fastmcp.server.providers.openapi import OpenAPITool
     from sesamcp.tools.describe import describer
 
@@ -90,6 +88,7 @@ async def test_403_names_where_to_widen():
 )
 def test_a_guide_for_a_delete_gets_the_note_once(guide, expected):
     from types import SimpleNamespace
+
     from sesamcp.tools.describe import tool_description
 
     route = SimpleNamespace(method="DELETE", path="/pets/{id}", parameters=[])

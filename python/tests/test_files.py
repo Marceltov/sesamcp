@@ -4,9 +4,9 @@ import base64
 
 import httpx2
 import pytest
-
 from sesamcp import testing
 from sesamcp.server import app_from_env
+
 from tests.test_server import make
 
 SPEC = {

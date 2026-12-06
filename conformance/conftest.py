@@ -2,7 +2,6 @@
 
 import contextlib
 import os
-import re
 import socket
 import subprocess
 import time
@@ -10,7 +9,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-
 from wire import Server
 
 HERE = Path(__file__).parent

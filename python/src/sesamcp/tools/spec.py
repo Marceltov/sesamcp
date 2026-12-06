@@ -91,7 +91,7 @@ def _release_url(source: SpecSource, get) -> str:
         return source.template.format(version=version.removeprefix("v"))
     try:
         version = get(source.version_url, source.wait).json()[source.version_field]
-    except (ValueError, KeyError, TypeError) as e:
+    except (ValueError, KeyError, TypeError):
         raise SpecError(f"{host_of(source.version_url)} did not name a {source.version_field!r}.") from None
     return source.template.format(version=str(version).removeprefix("v"))
 

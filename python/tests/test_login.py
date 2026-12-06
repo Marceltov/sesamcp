@@ -1,10 +1,10 @@
 import httpx
 import pytest
+import sesamcp.login as login
+from sesamcp.login import WRONG_USER_OR_PASSWORD, build_hooks, grant_variables, headers_for
 from sesamcp.signin import LoginRejected
 
-import sesamcp.login as login
 from tests.examples import openbb, opencloud, trilium
-from sesamcp.login import WRONG_USER_OR_PASSWORD, build_hooks, grant_variables, headers_for
 
 BASIC_ALICE = "Basic YWxpY2U6dDBr"  # alice:t0k
 

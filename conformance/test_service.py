@@ -5,15 +5,14 @@ import contextlib
 import copy
 import json
 import re
-from html import unescape
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
-
-import httpx
-import pytest
+from html import unescape
 
 import backend as fake
+import httpx
+import pytest
 from service import Page, check, running
 from wire import REDIRECT, body_of
 
@@ -843,9 +842,8 @@ def test_logins_that_work_are_not_counted(guarded, backend):
 
 @pytest.mark.parametrize("hops", ["0", "-1", "x"])
 def test_proxy_hops_are_a_number(target, backend, tmp_path, hops):
-    with pytest.raises(AssertionError, match="MCP_PROXY_HOPS"):
-        with running(target, config(backend.url), backend, tmp_path, MCP_PROXY_HOPS=hops):
-            pass
+    with pytest.raises(AssertionError, match="MCP_PROXY_HOPS"), running(target, config(backend.url), backend, tmp_path, MCP_PROXY_HOPS=hops):
+        pass
 
 
 def test_linking_counts_too(target, backend, tmp_path):
@@ -1701,9 +1699,8 @@ def test_check_reads_variables_as_they_are(target, tmp_path):
     ],
 )
 def test_a_start_without_its_settings(target, backend, tmp_path, env, says):
-    with pytest.raises(AssertionError, match=says):
-        with running(target, proxy(backend.url), backend, tmp_path, **env):
-            pass
+    with pytest.raises(AssertionError, match=says), running(target, proxy(backend.url), backend, tmp_path, **env):
+        pass
 
 
 def test_an_operation_with_an_upload_id_of_its_own_keeps_it(target, backend, tmp_path):

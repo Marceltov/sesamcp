@@ -12,9 +12,8 @@ from pathlib import Path
 
 import httpx
 import yaml
-
 from backend import Backend
-from wire import Server, Tokens, pkce, REDIRECT
+from wire import REDIRECT, Server, Tokens, pkce
 
 ROOT = Path(__file__).parent.parent
 COMMANDS = {

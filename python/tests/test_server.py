@@ -7,10 +7,10 @@ import httpx
 import httpx2
 import pytest
 from fastmcp import FastMCP
-from starlette.testclient import TestClient
-
 from sesamcp.server import build_error_server, build_http_app, build_server, resolve_auth_mode, validate_base_url
 from sesamcp.signin import LoginField, LoginOAuthProvider, LoginRejected, build_store
+from starlette.testclient import TestClient
+
 from tests.signin.conftest import BASE, REDIRECT, authorize, register
 
 SPEC = json.loads((Path(__file__).parent / "specs" / "petstore.json").read_text())

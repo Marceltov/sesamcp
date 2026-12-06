@@ -9,9 +9,8 @@ import httpx
 import pytest
 from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_access_token
-from starlette.testclient import TestClient
-
 from sesamcp.signin import LoginField, LoginOAuthProvider, LoginRejected, build_store
+from starlette.testclient import TestClient
 
 BASE = "http://localhost:8000"
 REDIRECT = "http://localhost:9/cb"

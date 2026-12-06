@@ -97,8 +97,8 @@ async def call(app, method="POST", path="/mcp", body=b"", headers=(), query=b"",
         "asgi": {"version": "3.0"},
     }
     if grant is not None:
-        from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
         from fastmcp.server.auth import AccessToken
+        from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
         scope["user"] = AuthenticatedUser(AccessToken(token="tmpx_client", client_id="c", scopes=[], claims={"grant": grant}))
     await app(scope, receive, send)

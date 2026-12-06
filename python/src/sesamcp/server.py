@@ -22,9 +22,9 @@ import httpx2
 import uvicorn
 from fastmcp import FastMCP
 from fastmcp.server.providers.openapi import OpenAPITool
-from pydantic import AnyHttpUrl
 from mcp.server.auth.routes import validate_issuer_url
 from mcp.types import Icon
+from pydantic import AnyHttpUrl
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 
@@ -37,8 +37,8 @@ from sesamcp.tools.files import MAX_FILE_BYTES, answer_files, file_hook
 from sesamcp.tools.redact import redact_hook
 from sesamcp.tools.refusal import refusal_hook
 from sesamcp.tools.select import select_operations
-from sesamcp.uploads import Uploads
 from sesamcp.tools.upload import MAX_UPLOAD_BYTES, Fetcher, add_create_upload, drop_upload_id, register_upload_route, take_files, takes_upload_id
+from sesamcp.uploads import Uploads
 
 log = logging.getLogger("sesamcp")
 

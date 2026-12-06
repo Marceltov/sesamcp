@@ -7,16 +7,16 @@ import time
 
 import httpx
 import pytest
+from sesamcp.app import build_provider, build_proxy_app
+from sesamcp.config import Config, ConfigError, load_config
+from sesamcp.login import RENEWABLE, build_hooks, grant_variables
 from sesamcp.signin import LoginRejected
+from sesamcp.signin.app import EXPIRES
 from sesamcp.signin.oidc import OidcClient
 from starlette.testclient import TestClient
 
 from tests.examples import example
 from tests.fake_oidc import CLIENT_ID, CLIENT_SECRET, ISSUER, FakeProvider
-from sesamcp.app import build_proxy_app, build_provider
-from sesamcp.config import Config, ConfigError, load_config
-from sesamcp.login import RENEWABLE, build_hooks, grant_variables
-from sesamcp.signin.app import EXPIRES
 from tests.test_app import BASE, REDIRECT, mcp, start_login
 
 ENV = dict(OIDC_ISSUER=ISSUER, OIDC_CLIENT_ID=CLIENT_ID, OIDC_CLIENT_SECRET=CLIENT_SECRET)

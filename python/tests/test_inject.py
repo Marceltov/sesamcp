@@ -1,9 +1,10 @@
 import json
 
-from tests.conftest import call
-from tests.fake_trilium import dumps
 from sesamcp.proxy.forward import Forwarder
 from sesamcp.proxy.inject import inject_instructions
+
+from tests.conftest import call
+from tests.fake_trilium import dumps
 
 GRANT = {"etapi_token": "etapi-1"}
 RESULT = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {"listChanged": True}}, "serverInfo": {"name": "trilium-notes", "version": "0.106.1"}}

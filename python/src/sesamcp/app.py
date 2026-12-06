@@ -27,7 +27,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from sesamcp.config import SpecHeader, Config, ConfigError
+from sesamcp.config import Config, ConfigError, SpecHeader
 from sesamcp.credentials import headers_for, pick
 from sesamcp.login import build_provider
 from sesamcp.proxy.forward import Forwarder
@@ -36,8 +36,8 @@ from sesamcp.signin import BearerPrefixMiddleware, OriginMiddleware
 from sesamcp.tools.auth import Reissuing
 from sesamcp.tools.overlay import OverlayError, apply_overlay
 from sesamcp.tools.select import is_operation, resolve_toolsets, without_headers
-from sesamcp.tools.urls import yaml_where
 from sesamcp.tools.spec import SpecSource, resolve_spec
+from sesamcp.tools.urls import yaml_where
 
 MCP_PATH = "/mcp"
 
@@ -186,7 +186,7 @@ def build_openapi_app(
         check_names(spec, {**openapi.annotation_sets, "direct": openapi.direct}, ours=bool(openapi.spec.file))
         check_guides(spec, openapi.guides, ours=bool(openapi.spec.file))
         spec = without_headers(spec, {*service.upstream_headers, *static_headers, "Authorization"})
-    except Exception as e:  # noqa: BLE001 — every cause is shown by the error server
+    except Exception as e:
         return failed(e)
     print(f"OpenAPI spec: {origin}", file=sys.stderr)
     login_client = httpx.AsyncClient(timeout=30)
@@ -227,7 +227,7 @@ def build_openapi_app(
             favicon=str(service.favicon) if service.favicon else None,
             client=httpx2.AsyncClient(base_url=openapi.api_url, transport=transport, timeout=60, headers=static_headers),
         )
-    except Exception as e:  # noqa: BLE001 — the spec may hold what no tool can be made of
+    except Exception as e:
         return failed(e)
     return build_http_app(mcp, "both", path=MCP_PATH, allowed_hosts=allowed_hosts(env or {}) or None, **http_app_args)
 

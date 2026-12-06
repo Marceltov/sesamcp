@@ -3,11 +3,11 @@ import ssl
 import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from sesamcp.signin import LoginRejected, OidcLogin
+from sesamcp.signin.oidc import OidcClient
 
 from tests.signin.conftest import BASE, REDIRECT, authorize, register
 from tests.signin.fake_oidc import CLIENT_ID, CLIENT_SECRET, ISSUER, FakeProvider
-from sesamcp.signin import LoginField, LoginRejected, OidcLogin
-from sesamcp.signin.oidc import OidcClient
 
 LOGIN = OidcLogin(issuer=ISSUER, client_id=CLIENT_ID, client_secret=CLIENT_SECRET, name="Authentik")
 

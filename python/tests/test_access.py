@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastmcp import Client, FastMCP
 from key_value.aio.stores.memory import MemoryStore
-
 from sesamcp import access as module
 from sesamcp.access import Access
 from sesamcp.toolkit import Who, add_tool

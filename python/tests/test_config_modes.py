@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import pytest
-
 from sesamcp.config import ConfigError, load_service_config
 
 CONFIGS = Path(__file__).parent / "configs"
@@ -276,7 +275,7 @@ FORM = (
 )
 def test_an_environment_reference_can_have_a_default(tmp_path, env, expected):
     path = tmp_path / "c.yaml"
-    path.write_text((FORM + "fields: [{name: k, label: '${A_PUBLIC:-${A_URL:-http://b}}'}]\n"))
+    path.write_text(FORM + "fields: [{name: k, label: '${A_PUBLIC:-${A_URL:-http://b}}'}]\n")
     assert load_service_config(path, env).fields[0].label == expected
 
 
@@ -319,9 +318,9 @@ def test_paths_are_relative_to_the_config_file(tmp_path):
 
 
 def test_allowed_hosts_count_in_config_mode(tmp_path):
-    from starlette.testclient import TestClient
     from sesamcp.app import build_service_app
     from sesamcp.config import Config
+    from starlette.testclient import TestClient
 
     config = Config(service=load(tmp_path, OPENAPI + "static_tokens: api_key\n"), base_url="https://mcp.example", oauth_secret="s")
     app = build_service_app(config, store_dir=tmp_path / "oauth", env={"MCP_ALLOWED_HOSTS": "mcp.example"})
@@ -333,8 +332,9 @@ def test_allowed_hosts_count_in_config_mode(tmp_path):
 
 
 async def test_a_name_the_running_release_lacks_is_only_logged(tmp_path, caplog):
-    import httpx2
     import re as _re
+
+    import httpx2
     from sesamcp import testing
     from sesamcp.app import build_openapi_app
     from sesamcp.config import Config
@@ -351,8 +351,9 @@ async def test_a_name_the_running_release_lacks_is_only_logged(tmp_path, caplog)
 
 @pytest.mark.parametrize("info,expected", [("6.0.0 (10)", "application/json; version=10"), ("6.0.0", None)])
 async def test_a_header_can_take_part_of_a_spec_value(tmp_path, info, expected):
-    import httpx2
     import json as j
+
+    import httpx2
     from sesamcp import testing
 
     spec = j.loads((CONFIGS.parent / "specs" / "petstore.json").read_text())
@@ -416,8 +417,9 @@ def test_fetch_hosts_can_come_from_one_variable(tmp_path, value, hosts):
 
 
 async def test_a_long_client_name_is_cut_for_the_request(tmp_path):
-    import httpx
     import json as j
+
+    import httpx
     from sesamcp.login import build_hooks
     from sesamcp.signin import LoginClient
 
@@ -438,8 +440,9 @@ fields: [{name: k, label: K}]
 
 
 async def test_headers_sesamcp_sends_are_no_parameters_of_a_tool(tmp_path):
-    import httpx2
     import json as j
+
+    import httpx2
     from sesamcp import testing
 
     spec = j.loads((CONFIGS.parent / "specs" / "petstore.json").read_text())

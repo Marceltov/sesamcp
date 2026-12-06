@@ -3,7 +3,6 @@
 import copy
 
 import pytest
-
 from sesamcp.tools.overlay import OverlayError, apply_overlay
 
 SPEC = {
@@ -28,7 +27,7 @@ def test_update_merges_objects_and_leaves_the_input_alone():
     before = copy.deepcopy(SPEC)
     out = apply_overlay(SPEC, overlay({"target": "$.components.schemas.Pet.properties", "update": {"design_id": {"type": "string"}}}))
     assert out["components"]["schemas"]["Pet"]["properties"] == {"name": {}, "design_id": {"type": "string"}}
-    assert SPEC == before
+    assert before == SPEC
 
 
 def test_update_appends_to_a_list():

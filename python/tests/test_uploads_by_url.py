@@ -3,9 +3,8 @@
 import asyncio
 
 import pytest
-from starlette.requests import Request
-
 from sesamcp.uploads import UploadError, Uploads, owner_of, plain_name
+from starlette.requests import Request
 
 
 @pytest.fixture
@@ -133,7 +132,7 @@ def test_a_body_that_dawdles_makes_room_too(tmp_path):
         "method": "PUT",
         "path": "/",
         "query_string": b"",
-        "headers": [],  # noqa: E731
+        "headers": [],
         "path_params": {"token": made["upload_url"].rsplit("/", 1)[-1]},
     }
 

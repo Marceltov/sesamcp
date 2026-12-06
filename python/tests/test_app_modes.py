@@ -8,15 +8,13 @@ from pathlib import Path
 import httpx
 import pytest
 from argon2 import PasswordHasher
-from sesamcp.signin import LoginField, LoginOAuthProvider, build_store
-from starlette.applications import Starlette
+from sesamcp import cli as app_module
+from sesamcp.app import build_proxy_app
+from sesamcp.config import Config
 from starlette.testclient import TestClient
 
 from tests.examples import openbb, opencloud
 from tests.examples import trilium as trilium_example
-from sesamcp import cli as app_module
-from sesamcp.app import build_proxy_app
-from sesamcp.config import Config
 from tests.test_app import BASE, REDIRECT, mcp, start_login
 
 

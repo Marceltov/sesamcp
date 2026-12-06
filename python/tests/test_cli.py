@@ -3,14 +3,12 @@
 import json
 from pathlib import Path
 
-import httpx
 import httpx2
 import pytest
-from starlette.testclient import TestClient
-
 from sesamcp import cli
 from sesamcp.app import build_service_app
 from sesamcp.config import Config, load_service_config
+from starlette.testclient import TestClient
 
 HERE = Path(__file__).parent
 CONFIGS = HERE / "configs"

@@ -2,7 +2,6 @@
 
 import httpx
 import pytest
-
 from sesamcp.config import load_service_config
 from sesamcp.login import build_hooks
 from sesamcp.signin import LoginRejected

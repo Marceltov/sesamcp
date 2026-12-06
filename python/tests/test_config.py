@@ -2,7 +2,6 @@ import textwrap
 
 import pytest
 from argon2 import PasswordHasher
-
 from sesamcp.config import Config, ConfigError, load_config, parse_users
 
 HASH = PasswordHasher().hash("pw")
