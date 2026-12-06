@@ -169,7 +169,9 @@ const NESTING = {
   create(context) {
     const max = context.options[0] ?? 3;
     const isLevel = n =>
-      n.type === "BlockStatement" || n.type === "SwitchStatement" || (n.parent?.type === "ArrowFunctionExpression" && n.parent.body === n && n.type !== "BlockStatement");
+      n.type === "BlockStatement" ||
+      n.type === "SwitchStatement" ||
+      (n.parent?.type === "ArrowFunctionExpression" && n.parent.body === n && n.type !== "BlockStatement");
     const check = node => {
       const top = outermostDefinition(node);
       if (top && node === top.body) {
