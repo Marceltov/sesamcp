@@ -94,7 +94,6 @@ describe("Uploads over time", () => {
     expect(await take(u)).toHaveProperty("error");
     expect(readdirSync(dir)).toEqual([]);
   });
-
 });
 
 describe("Uploads, one file at a time", () => {

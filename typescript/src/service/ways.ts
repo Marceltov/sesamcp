@@ -3,6 +3,7 @@ import type { Service } from "./config.js";
 
 /** The checks a login form can have, at most one of them (or verify and exchange side by side). */
 export const FORM_KINDS = ["users", "upstream", "exchange", "verify"] as const;
+/** One of the form's checks. */
 export type FormKind = (typeof FORM_KINDS)[number];
 
 /** The form's check, if there is a form. */

@@ -12,16 +12,19 @@ import { openAuth, type Auth, type SignInSettings } from "./accounts.js";
 import type { MailTexts, SignInMail } from "./mail.js";
 import { authServerMetadataRoute } from "./routes.js";
 
+/** Sign-in mail texts in two languages, short enough to read the code and the link off in a test. */
 export const TEXTS: Record<string, MailTexts> = {
   en: { subject: code => `${code} is your sign-in code`, body: (code, link) => `Code ${code}${link ? `, or open ${link}` : ""}` },
   de: { subject: code => `${code} ist dein Anmeldecode`, body: (code, link) => `Code ${code}${link ? `, oder öffne ${link}` : ""}` },
 };
 
+/** The API token prefix of the tests' instances. */
 export const API_TOKEN_PREFIX = "tst_";
 
 /** A new directory under the test's DATA_DIR, for an auth.sqlite of its own. */
 export const freshDir = (name: string) => mkdtempSync(join(process.env.DATA_DIR!, `${name}-`));
 
+/** A running test app: its address, its settings and Better Auth, the mails and log lines it produced, and how to stop it. */
 export type Harness = {
   base: string;
   settings: SignInSettings;
@@ -137,12 +140,14 @@ export async function startHarness(allowed: string[]): Promise<Harness> {
   };
 }
 
+/** A JSON POST to the test app, from its own origin. */
 export const json = (h: Harness, body: unknown, extra: Record<string, string> = {}) => ({
   method: "POST",
   headers: { "content-type": "application/json", origin: h.base, ...extra },
   body: JSON.stringify(body),
 });
 
+/** The cookies a response sets, as a Cookie header. */
 export const cookieOf = (r: Response) =>
   r.headers
     .getSetCookie()
@@ -187,6 +192,7 @@ export async function viaProvider(h: Harness, name: string, profile: Record<stri
   back.searchParams.set("state", to.searchParams.get("state")!);
   return fetch(back, { redirect: "manual", headers: { cookie: jar } });
 }
+/** The parts of the authorization server's metadata the tests use. */
 export type Meta = {
   registration_endpoint: string;
   authorization_endpoint: string;
@@ -256,4 +262,5 @@ export async function oauthFor(h: Harness, resource: string, email: string, extr
   return { meta, sent, client_id, cookie, tokens: (await token.json()) as { access_token: string; refresh_token: string; expires_in: number } };
 }
 
+/** The audience of a JWT, read without checking its signature. */
 export const audienceOf = (jwt: string) => (JSON.parse(Buffer.from(jwt.split(".")[1]!, "base64url").toString()) as { aud: string | string[] }).aud;

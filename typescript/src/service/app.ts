@@ -9,6 +9,7 @@ import { call, OidcError } from "./oidc.js";
 /** What a grant of an app login keeps beside the credential: the app's refresh token, and when the credential ends (seconds since the
  * epoch). Neither is a placeholder's name, so neither reaches the app. */
 export const REFRESH = "@refresh";
+/** When the credential ends, in seconds since the epoch. */
 export const EXPIRES = "@expires";
 const EARLY = 30; // seconds before its end a credential is renewed
 
@@ -24,6 +25,7 @@ export const due = (grant: Record<string, string>): boolean => {
 /** The app answered, and said no: its refresh token is dead, the person has to sign in again. */
 export class AppRefused extends OidcError {}
 
+/** A sign-in on the app's own page (login.app): the authorization URL, and the token answers for a code and for a refresh. */
 export class AppClient {
   constructor(private readonly login: App) {}
 
@@ -53,6 +55,7 @@ export class AppClient {
     return { claims, access: null };
   }
 
+  /** The app's token answer for a refresh token. */
   refresh(refreshToken: string): Promise<Record<string, unknown>> {
     return this.token({ grant_type: "refresh_token", refresh_token: refreshToken }, "refused the refresh");
   }

@@ -16,6 +16,7 @@ const INPUTS: Record<string, Node> = {
 
 const UPLOAD_ID: Node = { type: "string", description: "The upload_id from create_upload, once its file was sent: instead of content_base64 or url." };
 
+/** A file for an upload: its name and its bytes. */
 export type UploadFile = [name: string, data: Buffer<ArrayBuffer>];
 /** A multipart operation's form: its one file field, and the fields that always have one value. */
 export type Form = { field: string; many: boolean; constants: Args };
@@ -125,6 +126,7 @@ export async function fileOf(args: Args, o: OpenApi): Promise<UploadFile> {
   return [name, data];
 }
 
+/** An operation that takes a file, and its form. */
 export type Upload = { op: Operation; form: Form };
 
 /** An upload's refusal: a JSON error with its status. */

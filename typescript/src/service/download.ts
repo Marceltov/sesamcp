@@ -38,6 +38,10 @@ function plain(address: string): string {
   return [a >> 8, a & 255, b >> 8, b & 255].join(".");
 }
 
+/**
+ * Whether a download may go to this IP address: never to a loopback, link-local or other special one, to a private one only with
+ * `privateToo`.
+ */
 export function allowedAddress(raw: string, privateToo: boolean): boolean {
   const address = plain(raw);
   const kind = isIP(address);
@@ -50,6 +54,7 @@ export function allowedAddress(raw: string, privateToo: boolean): boolean {
 
 const open = (options: RequestOptions): Promise<IncomingMessage> => new Promise((done, fail) => get(options, done).on("error", fail));
 
+/** The file at an https URL on one of `hosts`, up to `limit` bytes: its name and its bytes. */
 export async function download(raw: string, hosts: string[], limit: number, privateToo: boolean): Promise<[string, Buffer<ArrayBuffer>]> {
   const url = URL.canParse(raw) ? new URL(raw) : null;
   const host = url?.hostname.replace(/^\[|\]$/g, "") ?? "";

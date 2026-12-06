@@ -9,11 +9,13 @@ const derive = (message: string, nonce: Buffer, memory: number, passes: number, 
   });
 const b64 = (b: Buffer) => b.toString("base64").replace(/=+$/, "");
 
+/** An argon2id hash of `password` with a new salt, as a PHC string. */
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
   return `$argon2id$v=19$m=65536,t=3,p=4$${b64(salt)}$${b64(await derive(password, salt, 65536, 3, 4, 32))}`;
 }
 
+/** Whether `password` matches an argon2id PHC hash; false for a hash in another form. */
 export async function passwordMatches(hash: string, password: string): Promise<boolean> {
   const m = PHC.exec(hash);
   if (!m) {

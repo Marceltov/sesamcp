@@ -13,6 +13,7 @@ export class OidcError extends Error {}
 const ALGORITHMS = ["RS256", "ES256", "PS256"];
 const random = () => randomBytes(32).toString("base64url");
 
+/** The secrets of one sign-in at the provider: state, nonce, and the PKCE verifier with its challenge. */
 export const newRound = () => {
   const verifier = randomBytes(48).toString("base64url");
   return { state: random(), nonce: random(), verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
@@ -20,6 +21,7 @@ export const newRound = () => {
 
 type Metadata = { issuer: string; authorization_endpoint: string; token_endpoint: string; jwks_uri: string; userinfo_endpoint?: string };
 
+/** A request as `call` takes it. */
 export type CallInit = { method?: string; headers?: Record<string, string>; body?: string };
 
 /** `fetch`, except that it can leave a home-made certificate unchecked (verify_tls: false), which fetch can't. */
@@ -44,6 +46,7 @@ export const call = (url: string, init: CallInit, verifyTls: boolean): Promise<R
     req.end(init.body);
   });
 
+/** A sign-in at an OpenID Connect provider: its metadata and keys, the authorization URL, and the code traded for verified claims. */
 export class OidcClient {
   private meta: Metadata | null = null;
   private keys: JWTVerifyGetKey | null = null;
@@ -78,6 +81,7 @@ export class OidcClient {
     return this.meta;
   }
 
+  /** The provider's authorization URL for this round, which sends the person back to `redirectUri`. */
   async authorizeUrl(round: { state: string; nonce: string; challenge: string }, redirectUri: string): Promise<string> {
     const u = new URL((await this.metadata()).authorization_endpoint);
     const query = {

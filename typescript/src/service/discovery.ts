@@ -8,10 +8,15 @@ import { isObject } from "./credentials.js";
 import { ToolError } from "./answer.js";
 import type { Args } from "./request.js";
 
+/** The tool that finds the operations. */
 export const SEARCH = "search_tools";
+/** The tool that calls an operation that only reads. */
 export const READ = "call_read";
+/** The tool that calls an operation that writes, without destroying anything. */
 export const WRITE = "call_write";
+/** The tool that calls an operation that destroys something. */
 export const DESTROY = "call_destructive";
+/** The discovery tools' names, which no operation listed as a tool of its own may have. */
 export const NAMES = [SEARCH, READ, WRITE, DESTROY];
 type Call = typeof READ | typeof WRITE | typeof DESTROY;
 
@@ -42,8 +47,10 @@ const CALL_INPUT: Tool["inputSchema"] = {
 
 const FINDS = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
+/** An operation discovery finds: its tool, its toolset, the call tool it is called through, and whether it is a tool of its own as well. */
 export type Entry = { name: string; toolset: string; tool: Tool; call: Call; direct: boolean };
 
+/** The call tool for an operation, from its hints: destroying, else read-only, else writing. */
 export function callOf(tool: Tool): Call {
   if (tool.annotations?.destructiveHint) {
     return DESTROY;
@@ -80,6 +87,7 @@ export function search(entries: Entry[], query: string, toolset: string | null, 
 
 const answer = (result: Record<string, unknown>): CallToolResult => ({ structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }] });
 
+/** The discovery tools, and their call: undefined for a tool that isn't one of them. */
 export type Discovery = {
   tools: Tool[];
   call: (name: string, args: Args, run: (name: string, args: Args) => Promise<CallToolResult>) => Promise<CallToolResult> | undefined;

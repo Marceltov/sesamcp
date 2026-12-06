@@ -55,6 +55,7 @@ function isInitialize(body: Buffer): boolean {
 
 const bytes = async (r: IncomingMessage): Promise<Buffer> => Buffer.concat(await r.toArray());
 
+/** Forwards /mcp to the upstream MCP server with the person's credential, and puts the config's instructions into its initialize answer. */
 export class Forwarder {
   constructor(
     private readonly upstream: URL,

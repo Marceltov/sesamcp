@@ -3,8 +3,11 @@
 import { createHash, randomInt } from "node:crypto";
 import type { Log } from "./login.js";
 
+/** How long a code by email holds, in seconds. */
 export const CODE_TTL = 600;
+/** Codes one address gets in the limiter's window. */
 export const PER_INBOX = 20; // higher than one sender's, so that no one sender can keep a person from their code
+/** Codes one sender may ask for in the limiter's window. */
 export const PER_SENDER = 10;
 const TIMEOUTS = { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 };
 const AT_ONCE = 4;
@@ -26,6 +29,7 @@ export function allowedEntry(text: string): string | null {
   return AT_DOMAIN.test(t) ? t.toLowerCase() : mailAddress(t);
 }
 
+/** The mail server, from the smtp URL. */
 export type Smtp = { host: string; port: number; tls: "implicit" | "starttls" | "off"; user?: string; password: string };
 
 /** smtp:// is STARTTLS, smtps:// TLS from the start. An error never repeats the URL: it holds a password. */
@@ -66,10 +70,14 @@ export function parseSmtp(url: string): Smtp {
 
 /** The address in `Name <address>`, or the text itself. */
 const inFrom = (text: string) => /^[^<>]*<([^<>]+)>\s*$/.exec(text)?.[1] ?? text;
+/** Whether `from` is one address, alone or as `Name <address>`, with nothing that would start another header. */
 export const goodFrom = (text: string): boolean => !/[\r\n]/.test(text) && mailAddress(inFrom(text)) !== null;
 
+/** Eight random digits. */
 export const newCode = (): string => String(randomInt(10 ** 8)).padStart(8, "0");
+/** What is stored of a code: its hash, bound to the round it was sent in. */
 export const codeHash = (round: string, code: string): string => createHash("sha256").update(`${round}\n${code}`).digest("hex");
+/** A code as typed, without the spaces and dashes that make it readable. */
 export const typedCode = (text: string): string => text.replace(/[\s-]/g, "");
 
 /** What a client calls itself, without anything a mail program would make a link of. Anyone can register a client. */
@@ -98,7 +106,9 @@ function compose(serviceName: string, clientName: string, code: string): { subje
 
 type Config = { allowed: string[]; from: string; smtp: string; link: boolean };
 
+/** Sign-in by a code mailed to the person: who may get one, and sending it. */
 export class EmailLogin {
+  /** Whether the mail holds a link to sign in with, besides the code. */
   readonly link: boolean;
   private readonly allowed: Set<string>;
   private readonly smtp: Smtp;
@@ -115,6 +125,7 @@ export class EmailLogin {
     this.link = config.link;
   }
 
+  /** Whether the address is on the list, itself or by its domain (`@example.com`). */
   allows = (address: string): boolean => this.allowed.has(address) || this.allowed.has(address.slice(address.lastIndexOf("@")));
 
   /** Sends in the background: how long it takes, or that it failed, would tell who is allowed. */

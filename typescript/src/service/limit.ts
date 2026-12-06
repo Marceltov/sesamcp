@@ -2,7 +2,9 @@
 import { BlockList, isIP } from "node:net";
 
 const WINDOW = 15 * 60 * 1000;
+/** Sign-in tries one client address has in a window of 15 minutes. */
 export const PER_ADDRESS = 20;
+/** Sign-in tries one account has in a window of 15 minutes. */
 export const PER_ACCOUNT = 50; // higher: one who knows a name must not lock its person out with a few tries
 const MAX_KEYS = 20_000;
 
@@ -68,6 +70,7 @@ export function address(req: Request, hops: number): string | null {
   return isIP(who) === 6 ? network(who) : who;
 }
 
+/** The warning when the address counted is a proxy's: MCP_PROXY_HOPS counts one proxy too few. */
 export const HOPS_HINT =
   "the address sign-ins are counted under is a private one, although X-Forwarded-For names another before it: MCP_PROXY_HOPS is probably too low, and everyone counts as one";
 
@@ -84,6 +87,7 @@ export function tooFewHops(req: Request, hops: number): boolean {
   return chosen !== null && isPrivate(chosen);
 }
 
+/** Tries counted under keys (a client's address, an account), each with its own limit in a sliding window of 15 minutes. */
 export class Limit {
   private tries = new Map<string, number[]>();
 
@@ -125,6 +129,7 @@ export class Limit {
     return { at: now };
   }
 
+  /** Takes back the try counted at `at` under every key: it was no wrong login. */
   giveBack(keys: Map<string, number>, at: number): void {
     for (const key of keys.keys()) {
       const left = this.tries.get(key) ?? [];

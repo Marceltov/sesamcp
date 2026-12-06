@@ -27,6 +27,7 @@ const digest = (v: string) => createHash("sha256").update(v).digest("hex");
 const id = () => randomBytes(32).toString("base64url");
 const to = (url: string, status = 302) => new Response(null, { status, headers: { location: url, "cache-control": "no-store" } });
 
+/** The sign-in pages: the form, a provider's or the app's round trip, a code by email, and linking a key, each limited against guessing. */
 export class Login {
   private readonly look: Look;
   // The app's own sign-in (login.app) takes the same round trip as a provider's; only the client differs.

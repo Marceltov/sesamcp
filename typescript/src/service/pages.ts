@@ -2,6 +2,7 @@
 import type { FormField, Theme } from "./config.js";
 import { icon, STYLE } from "./style.js";
 
+/** `s` as HTML text or an attribute's value. */
 export const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#x27;" })[c]!);
 
 const css = (vars: Record<string, string>) =>
@@ -24,6 +25,7 @@ function themed(t: Theme): string {
   return out;
 }
 
+/** How the pages look: the service's name and the config's theme. */
 export type Look = { service: string; theme?: Theme | undefined };
 
 // Framing is denied so the form can't be clickjacked; nothing is cached, the page carries a login.
@@ -105,6 +107,7 @@ const CODE_FIELD = {
   icon: "key",
 } as unknown as FormField;
 
+/** What the login page shows: the client asking, where it sends the person, the ways in, and an error. */
 export type LoginPage = {
   fields: FormField[];
   id: string;

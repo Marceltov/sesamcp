@@ -18,6 +18,7 @@ import { VERSION } from "../version.js";
 const CURSOR_NOTE = "Paginated: pass the result's `nextCursor` as `cursor` for the next page; null means there is no more.";
 const DELETE_NOTE = "Deletes permanently; this cannot be undone.";
 
+/** What the service answers on /mcp and /upload with the tools made from the spec. */
 export type ToolServer = {
   /** `who` is the signed-in person, null for a caller with the app's own key. */
   mcp: (req: Request, grant: Grant, who: Signed | null, again?: Again) => Promise<Response>;
@@ -27,6 +28,7 @@ export type ToolServer = {
 /** The grant with its credential made again, after the app refused the one in `refused`; null when it can't be. */
 export type Again = (refused: Grant) => Promise<Grant | null>;
 
+/** Who is signed in: the person, and the client they signed in through. */
 export type Signed = { person: string; clientId: string };
 
 type Generated = { op: Operation; tool: Tool; upload?: Upload };

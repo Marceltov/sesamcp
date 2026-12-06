@@ -48,4 +48,5 @@ export const THEME = z
       return bad(`can't read the logo ${t.logo}: ${(e as NodeJS.ErrnoException).code}`);
     }
   });
+/** The config's theme, checked. */
 export type Theme = z.infer<typeof THEME>;

@@ -50,10 +50,12 @@ const build = (base: string, db: NonNullable<BetterAuthOptions["database"]>, sec
     ],
   });
 
+/** Better Auth as this server's OAuth authorization server. */
 export type Auth = ReturnType<typeof build>;
+/** A person's grant as stored; `linked` when it holds a key they linked through the form, which their next sign-in keeps. */
 export type Stored = { grant: Grant; linked: boolean };
 
-// Browser-based MCP clients call these from another origin. None of them reads a cookie, so any origin may.
+/** Browser-based MCP clients call these from another origin. None of them reads a cookie, so any origin may. */
 export const CORS = { "access-control-allow-origin": "*" };
 // What the metadata names but isn't served: introspection needs a confidential client, which no MCP client is.
 const UNSERVED = ["introspection_endpoint", "introspection_endpoint_auth_methods_supported", "introspection_endpoint_auth_signing_alg_values_supported"];
@@ -87,6 +89,7 @@ const sameGrant = (a: Grant, b: Grant): boolean =>
 
 const hostOf = (uri: string): string => (URL.canParse(uri) ? new URL(uri).host || uri : uri);
 
+/** The OAuth authorization server MCP clients sign in through, and the grants it keeps per person: issued, renewed, revoked. */
 export class OAuth {
   /** login.app: where the app's credential is renewed. */
   private readonly app: AppClient | null;
@@ -106,6 +109,7 @@ export class OAuth {
     this.app = config.service.login.app ? new AppClient(config.service.login.app) : null;
   }
 
+  /** Opens auth.sqlite under `dir`: a changed MCP_OAUTH_SECRET signs everyone out, and expired logins are swept daily. */
   static async open(config: Config, dir: string, hooks: Hooks, log: Log): Promise<OAuth> {
     mkdirSync(dir, { recursive: true });
     const db = new Database(join(dir, "auth.sqlite"));
@@ -130,6 +134,7 @@ export class OAuth {
 
   // -- the routes a client passes through ------------------------------------------------------
 
+  /** The WWW-Authenticate header that sends a client without a valid token to the metadata. */
   readonly challenge = () => `Bearer resource_metadata="${this.base}/.well-known/oauth-protected-resource/mcp"`;
 
   /** RFC 9728, RFC 8414 and the OAuth endpoints; null for a path that is none of them. Better Auth's other routes stay closed. */

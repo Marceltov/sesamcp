@@ -5,6 +5,7 @@ import { emailAllowed } from "../signin/allow.js";
 import type { Auth, SignInSettings } from "../signin/accounts.js";
 import { createApiToken, type ApiToken, type Scope } from "./index.js";
 
+/** An API token for the person at `input.email`, made without a browser; an error when the address isn't on the list. */
 export async function tokenForAddress(
   auth: Auth,
   s: Pick<SignInSettings, "allowed">,

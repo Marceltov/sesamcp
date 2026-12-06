@@ -4,9 +4,13 @@ import { has, isObject } from "./credentials.js";
 import type { Node, Spec } from "./spec.js";
 import { convert, inlined, merged, reached, resolved, set, toDefs, withVariants, withoutReadOnly } from "./schema.js";
 
+/** Where an argument goes in the request. */
 export type Location = "path" | "query" | "header" | "cookie" | "body";
+/** Where an argument goes, under which name, and how it is written there (OpenAPI's style and explode). */
 export type Place = { in: Location; name: string; schema: Node; style?: string; explode?: boolean };
+/** An operation's request body: its media type, its schema and encoding, and whether its fields are arguments of their own. */
 export type Body = { type: string; required: boolean; schema: Node; encoding: Record<string, Node>; properties: boolean };
+/** An operation of the spec as a tool: its input schema, where each argument goes, and its body. */
 export type Operation = {
   name: string;
   /** The operationId, as the spec writes it. */
@@ -108,6 +112,7 @@ function paramArgs(params: Param[], taken: Set<string>) {
   return { properties, places, required, pathArgs };
 }
 
+/** The operation at `method` `path` of the spec as a tool named `name`; `item` is its path item, whose parameters it shares. */
 export function operation(spec: Spec, name: string, method: string, path: string, op: Node, item: Node): Operation {
   const components = isObject(spec.components) && isObject(spec.components.schemas) ? spec.components.schemas : {};
   const schemas = toDefs(components) as Record<string, Node>;
@@ -157,6 +162,7 @@ export function operation(spec: Spec, name: string, method: string, path: string
   return { name, method, path, text: String(text), input: (inlined(input) ?? input) as Operation["input"], places, path_args: pathArgs, body: b, schemas: own };
 }
 
+/** `s` as a tool name: letters, digits and single underscores. */
 export const slug = (s: string) =>
   s
     .replace(/[\s\-.]+/g, "_")

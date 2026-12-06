@@ -9,6 +9,7 @@ export class ToolError extends Error {}
 
 const IMAGES = ["image/png", "image/jpeg", "image/gif", "image/webp"]; // what clients show
 const TEXT = ["json", "xml", "javascript", "yaml", "x-yaml", "x-ndjson", "x-www-form-urlencoded"].map(t => `application/${t}`);
+/** Whether an answer of this media type is text a model can read. */
 export const isText = (mime: string) => !mime || mime.startsWith("text/") || TEXT.includes(mime) || /\+(json|xml)$/.test(mime);
 
 const EXTENSIONS: Record<string, string> = {
@@ -97,6 +98,7 @@ function message(text: string, status: number): string {
   }
 }
 
+/** What an error tells about the app: its name, the path its API lives under, a hint where a permission is missing, and the size limit. */
 export type App = { service: string; prefix: string; hint: string | undefined; limit: number };
 
 /** 401 means the credential is gone (sign in again), 403 that it lacks a permission. */
@@ -137,6 +139,7 @@ async function failure(r: Response, limit: number): Promise<never> {
   throw new ToolError(shown ? `${what} - ${shown.slice(0, 1000)}` : what);
 }
 
+/** The app's answer as the tool's result: JSON as structured content, text as text, an image as an image, another file as a resource. */
 export async function result(r: Response, tool: string, limit: number): Promise<CallToolResult> {
   if (!r.ok) {
     return failure(r, limit);

@@ -11,11 +11,13 @@ import { apiTokenClaims } from "../mcp/api.js";
 import { clientName, connected } from "../mcp/connections.js";
 import { allowedPerson } from "../signin/person.js";
 
+/** What an API token may do: read, or read and write. */
 export type Scope = "read" | "read+write";
 
 /** The scope that may change things too. */
 const READ_WRITE: Scope = "read+write";
 
+/** An API token as its person sees it: never the token itself, only how it starts. */
 export type ApiToken = { id: string; name: string; scope: Scope; start: string; created_at: string; expires_at: string | null; last_used_at: string | null };
 
 /**
@@ -25,6 +27,7 @@ export type ApiToken = { id: string; name: string; scope: Scope; start: string; 
  */
 export type RestCaller = { person: string; actor: string; scope: Scope; kind: "token" | "oauth" };
 
+/** Whether a change was made, or why not. */
 export type Outcome = { ok: true } | { ok: false; error: string };
 
 type Row = Record<string, unknown>;

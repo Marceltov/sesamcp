@@ -18,6 +18,7 @@ import { errorServer, openTools, type ToolServer } from "./tools.js";
 export { ConfigError, loadConfig, loadServiceConfig } from "./config.js";
 export type { Config, Env, Service } from "./config.js";
 
+/** Answers a request. */
 export type Handler = (req: Request) => Promise<Response>;
 
 // What a login, a registration or a token request needs; /mcp, /upload and /uploads have limits of their own.
@@ -217,6 +218,7 @@ async function outgoing(answer: Response, res: ServerResponse): Promise<void> {
   await pipeline(Readable.fromWeb(answer.body as Parameters<typeof Readable.fromWeb>[0]), res);
 }
 
+/** A Node HTTP server that answers with `handler`; `base` is the public URL requests are read against. */
 export function httpServer(handler: Handler, base: string, log: Log): Server {
   const answer = async (r: IncomingMessage, res: ServerResponse) => {
     try {

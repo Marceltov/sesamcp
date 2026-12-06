@@ -1,10 +1,14 @@
 // `{name}` placeholders in the config file's requests and headers, filled per login or per request. `{{` and `}}` are literal braces. In a
 // JSON body a string that renders empty drops its key, so an optional form field left blank is not sent at all.
 
+/** Variables by name, as `{name}` fills them in. */
 export type Vars = Record<string, string>;
+/** A JSON value. */
 export type Json = string | number | boolean | null | Json[] | { [k: string]: Json };
 
+/** Whether `o` has `k` of its own. */
 export const has = (o: object, k: string): boolean => Object.hasOwn(o, k);
+/** Whether `v` is a plain object: not null, not a list. */
 export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The functions a `vars:` entry may use: {"name": {"<function>": "<template>"}}. */
@@ -70,6 +74,7 @@ export const render = (template: string, vars: Vars): string =>
     })
     .join("");
 
+/** A JSON body with `{name}` filled in everywhere; a string that renders empty drops its key. */
 export function renderJson(value: Json, vars: Vars): Json {
   if (typeof value === "string") {
     return render(value, vars);
@@ -101,6 +106,7 @@ export function pick(data: unknown, path: string): unknown {
   return data;
 }
 
+/** The config's `vars:` entries: each a function applied to a template. */
 export type VarDefs = Record<string, Record<string, string>>;
 
 /** The derived variables, e.g. {"basic": {"base64": "{user}:{token}"}}, added to `vars`. */

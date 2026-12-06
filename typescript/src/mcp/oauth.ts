@@ -14,6 +14,7 @@ export const ACCESS_TOKEN_SECONDS = 600;
 /** Paths an app's Better Auth switches off (its `disabledPaths`): /token would turn a browser session into a JWT signed with the same keys. */
 export const DISABLED_PATHS = ["/token"];
 
+/** Where the OAuth server lives and which pages it sends the person to. */
 export type OAuthServerOptions = {
   /** PUBLIC_URL, without a trailing slash. */
   baseUrl: string;
@@ -24,6 +25,7 @@ export type OAuthServerOptions = {
   provider?: Omit<McpOptions, "resource" | "loginPage" | "consentPage" | "grantTypes" | "accessTokenExpiresIn">;
 };
 
+/** The Better Auth plugins that make an app an OAuth server for MCP clients: JWT access tokens, the OAuth provider, and its pages. */
 export function oauthPlugins({ baseUrl, pages, api = true, provider = {} }: OAuthServerOptions) {
   return [
     // Signs the access tokens; /mcp checks them against /api/auth/jwks. A session never becomes a JWT signed with the same keys: no

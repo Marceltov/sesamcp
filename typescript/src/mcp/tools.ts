@@ -19,6 +19,7 @@ const REFUSED: unique symbol = Symbol("refused");
  */
 export type Refused = { readonly [REFUSED]: { message: string; guidance: string[] } };
 
+/** A refusal a tool returns instead of a result, with guidance on what would make it succeed. */
 export const refuse = (message: string, opts?: { guidance?: string[] }): Refused => ({ [REFUSED]: { message, guidance: opts?.guidance ?? [] } });
 
 /** The message of a refusal; null for a result. */

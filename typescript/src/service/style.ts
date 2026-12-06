@@ -1,6 +1,7 @@
 // The login pages' look: the same stylesheet and icons as the Python service (conformance/test_style.py compares them). Cobalt on ink, light
 // and dark follow the browser. No JavaScript, no web fonts and nothing loaded from elsewhere: the page sits in an OAuth flow and stands on
 // its own. Icons from Lucide 0.515.0 (https://lucide.dev, ISC licence, (c) Lucide Contributors).
+/** The stylesheet of the login pages. */
 export const STYLE =
   ":root{--accent:#2348a8;--accent-hover:#1b2f73;--ink:#121a2b;--muted:#4a5570;--line:#c9d1e0;--hair:rgba(18,26,43,.1);--bg" +
   ":#edf1f8;--card:#fff;--field:#fff;--danger:#a3261b;--danger-bg:#fdf0ee;--focus:#1b2f73;--on-accent:#fff;--font:system-ui" +
@@ -79,11 +80,14 @@ const NODES = {
   "log-in": '<path d="m10 17 5-5-5-5"/><path d="M15 12H3"/><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/>',
 } as const;
 
+/** The names of the icons there are. */
 export const ICONS = Object.keys(NODES) as (keyof typeof NODES)[];
 
+/** An icon, as inline SVG that screen readers skip. */
 export const icon = (name: keyof typeof NODES): string =>
   `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${NODES[name]}</svg>`;
 
+/** The media type of a logo, by its file's extension. */
 export const IMAGE_TYPES: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".png": "image/png",

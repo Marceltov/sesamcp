@@ -10,11 +10,15 @@ import { slug } from "./operation.js";
 import { hostOf, yamlWhere } from "./urls.js";
 import type { Log } from "./login.js";
 
+/** A node of the spec, or of a schema in it. */
 export type Node = Record<string, unknown>;
+/** An OpenAPI document: at least its paths. */
 export type Spec = Node & { paths: Record<string, Node> };
 
+/** A spec that can't be served, with the reason; the service answers with it instead of tools. */
 export class SpecError extends Error {}
 
+/** The spec in `text`, JSON or YAML; `origin` names where it came from in an error. */
 export function parseSpec(text: string, origin: string): Spec {
   let spec: unknown;
   try {
@@ -180,6 +184,7 @@ export function applyOverlay(input: Spec, overlay: unknown, log: Log): Spec {
   return spec;
 }
 
+/** The spec with the overlay file at `path` applied. */
 export function patched(spec: Spec, path: string, log: Log): Spec {
   try {
     const text = readFileSync(path, "utf8");

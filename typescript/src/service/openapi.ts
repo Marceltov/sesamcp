@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { LIST, STRINGS, optional } from "./zod.js";
 
+/** Where the spec comes from: a URL, a file, a release's URL found by the app's version, or the copy in the image. */
 export const SPEC_SOURCE = z
   .strictObject({
     url: optional(z.string()),
@@ -22,6 +23,7 @@ export const SPEC_SOURCE = z
       ctx.addIssue({ code: "custom", message: "spec.version_url and spec.template go together" });
     }
   });
+/** The spec's source, checked. */
 export type SpecSource = z.infer<typeof SPEC_SOURCE>;
 
 function groups(pattern: string): number | undefined {
@@ -48,8 +50,10 @@ const REDACT = z.strictObject({ remove: LIST, mask: z.record(z.string(), MASK).d
     ctx.addIssue({ code: "custom", message: `${both.join(", ")} is both to remove and to mask` });
   }
 });
+/** The fields taken out of the app's answers, checked. */
 export type Redact = z.infer<typeof REDACT>;
 
+/** The openapi section: the spec, the app's URL, and which operations become which tools. */
 export const OPEN_API = z
   .strictObject({
     spec: SPEC_SOURCE,
@@ -94,4 +98,5 @@ export const OPEN_API = z
       ctx.addIssue({ code: "custom", path: ["direct"], message: `openapi.direct names ${clash.join(", ")}, which is the name of a discovery tool` });
     }
   });
+/** The openapi section, checked. */
 export type OpenApi = z.infer<typeof OPEN_API>;

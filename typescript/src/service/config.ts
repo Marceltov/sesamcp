@@ -16,8 +16,10 @@ import { FORM_KINDS, formKind, formWays, grantNames } from "./ways.js";
 export type { OpenApi, Redact, SpecSource } from "./openapi.js";
 export type { Theme } from "./theme.js";
 
+/** A configuration the service can't start with; the message says what to change. */
 export class ConfigError extends Error {}
 
+/** The environment, as process.env holds it. */
 export type Env = Record<string, string | undefined>;
 
 const FORM_FIELD = z
@@ -37,6 +39,7 @@ const FORM_FIELD = z
     trim: optional(z.boolean()),
   })
   .refine(f => !f.link || /^https?:/i.test(f.link.url), "link must be an http(s) URL");
+/** A field of the login form: what the person types, and the help around it (a hint, a link, the clicks to where the key is). */
 export type FormField = z.infer<typeof FORM_FIELD>;
 
 const HTTP_REQUEST = z.strictObject({
@@ -45,6 +48,7 @@ const HTTP_REQUEST = z.strictObject({
   headers: STRINGS.default({}),
   json: optional(z.record(z.string(), z.custom<Json>())),
 });
+/** A request the config describes; `{name}` in its URL, headers and JSON is filled from the form and the variables. */
 export type HttpRequest = z.infer<typeof HTTP_REQUEST>;
 
 /** The form's values are traded for a credential in one or more requests; each step's variables are there for the next one. */
@@ -63,6 +67,10 @@ const VERIFY = z.strictObject({
   error: optional(z.string()),
   reason: LIST,
 });
+/**
+ * Where a refused login's reason is in the app's answer: `error` the path to a code that `messages` may name, `reason` the paths to the
+ * app's own words.
+ */
 export type Way = { error?: string | undefined; reason: string[] };
 
 /** One request with the provider's access token and the user name, whose JSON answer holds the upstream's credential. */
@@ -80,6 +88,7 @@ const OIDC = z.strictObject({
   credential: optional(CREDENTIAL),
   link: z.boolean().default(false),
 });
+/** login.oidc: the OpenID Connect provider, who it lets in, and how the person's credential for the app comes about. */
 export type Oidc = z.infer<typeof OIDC>;
 
 /**
@@ -113,6 +122,7 @@ const APP = z.strictObject({
   allowed_users: LIST,
   verify_tls: z.boolean().default(true),
 });
+/** login.app: the app's own sign-in page, and where its token answer holds who signed in and the credential. */
 export type App = z.infer<typeof APP>;
 
 /** A code by email, typed into the browser that asked for it. */
@@ -197,8 +207,10 @@ const SERVICE = z
       ctx.addIssue({ code: "custom", message: "icons and permission_hint need openapi: a proxied server answers for itself" });
     }
   });
+/** The config file, checked: everything the service serves and how it signs people in. */
 export type Service = z.infer<typeof SERVICE>;
 
+/** What the service runs with: the config file and the environment variables beside it. */
 export type Config = {
   service: Service;
   /** MCP_BASE_URL: the public URL. */
@@ -467,6 +479,7 @@ function problems(issues: z.core.$ZodIssue[], at: PropertyKey[] = []): string[] 
 
 const reason = (e: unknown): string => (e as NodeJS.ErrnoException).code ?? (e as Error).message;
 
+/** The config file at `path`, with `${NAME}` filled from `env` and every problem in it named at once. */
 export function loadServiceConfig(path: string, env: Env): Service {
   let text: string;
   try {
@@ -501,6 +514,10 @@ function required(env: Env, name: string, why: string): string {
 
 const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 
+/**
+ * The service's configuration from the environment: MCP_BASE_URL, MCP_OAUTH_SECRET, MCP_PORT, MCP_PROXY_HOPS, and the config file
+ * SESAMCP_CONFIG names.
+ */
 export function loadConfig(env: Env): Config {
   const why = "the service's public URL, which is also the OAuth issuer, e.g. https://mcp.example.com";
   const baseUrl = required(env, "MCP_BASE_URL", why).replace(/\/+$/, "");
@@ -528,6 +545,7 @@ export function loadConfig(env: Env): Config {
   };
 }
 
+/** MCP_ALLOWED_HOSTS: the host names a request may be addressed to (none set: any). */
 export const allowedHosts = (env: Env): string[] =>
   (env.MCP_ALLOWED_HOSTS ?? "")
     .split(",")

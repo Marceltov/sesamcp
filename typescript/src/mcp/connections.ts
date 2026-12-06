@@ -8,6 +8,7 @@ export type AnyAuth = { $context: Promise<any>; handler: (req: Request) => Promi
 /** One client the person allowed: `id` is the consent's, what revokeConnection takes. */
 export type Connection = { id: string; client_id: string; client_name: string; created_at: string };
 
+/** Whether a change was made, or why not. */
 export type Outcome = { ok: true } | { ok: false; error: string };
 
 type Row = Record<string, unknown>;

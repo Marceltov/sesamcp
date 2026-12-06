@@ -14,6 +14,7 @@ export function masked(text: string, first: number, last: number): string {
   return chars.slice(0, first).join("") + "*".repeat(chars.length - first - last) + chars.slice(chars.length - last).join("");
 }
 
+/** `value` with the config's fields removed or masked, wherever they stand in it. */
 export function redacted(value: unknown, r: Redact): unknown {
   if (Array.isArray(value)) {
     return value.map(v => redacted(v, r));

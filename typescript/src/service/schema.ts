@@ -59,6 +59,7 @@ export function toDefs(node: unknown): unknown {
   }
   return out;
 }
+/** Sets `k` on `o` as its own field, even when `k` is `__proto__`. */
 export const set = (o: Node, k: string, v: unknown) => Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
 
 // -- JSON Schema from OpenAPI's ------------------------------------------------------------------
@@ -187,6 +188,7 @@ function tagged(schema: Node): Node {
   return out;
 }
 
+/** An OpenAPI schema as JSON Schema: OpenAPI 3.0's own words (`v30`) rewritten, read-only fields left out, oneOf as anyOf. */
 export function convert(input: unknown, v30: boolean, defs: Record<string, Node>): unknown {
   if (!isObject(input)) {
     return input;

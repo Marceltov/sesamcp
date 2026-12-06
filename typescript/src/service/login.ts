@@ -19,7 +19,9 @@ import { EXPIRES, REFRESH } from "./app.js";
 /** The app says no; the message is shown on the login page. */
 export class LoginRejected extends Error {}
 
+/** What a sign-in gives: the variables every call to the app is made with. */
 export type Grant = Vars;
+/** Where the service's log lines go. */
 export type Log = (line: string) => void;
 
 const MAX_CLIENT_NAME = 64; // a client names itself; apps limit what a key may be called
@@ -91,6 +93,7 @@ function refusal(s: Service, r: Answer, way: Way): string {
   return said(s, r.json, way.reason) ?? `The login was refused (HTTP ${r.status}).`;
 }
 
+/** The grant's key for the person's account hash; no placeholder can have this name. */
 export const ACCOUNT = "@account"; // no placeholder's name
 
 /** Who signed in, where each sign-in gets a key of its own: a hash only this deployment can make, so their sign-ins count as one person's. */
@@ -111,6 +114,7 @@ const today = (): string => {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
 };
 
+/** How the config checks a login, and keeps the grant it gives usable. */
 export type Hooks = {
   /** The form's check; null when the provider is the only way in. */
   form: ((values: Vars, clientName: string) => Promise<Grant>) | null;
@@ -134,6 +138,7 @@ export const RENEWABLE = "@renew";
 /** Whether the credential request needs the provider's access token, which is then asked for at the sign-in. */
 export const usesAccessToken = (s: Service): boolean => !!s.login.oidc?.credential && placeholders(s.login.oidc.credential.request).has("access_token");
 
+/** The login hooks of the service's config; `secret` keys the account hash. */
 export function loginHooks(s: Service, log: Log, secret: string): Hooks {
   return new ConfiguredLogin(s, log, secret);
 }

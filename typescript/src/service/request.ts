@@ -4,7 +4,9 @@ import type { Operation, Place } from "./operation.js";
 import { ToolError } from "./answer.js";
 import type { Node } from "./spec.js";
 
+/** A tool's arguments. */
 export type Args = Record<string, unknown>;
+/** The request to the app, before the person's credential is added. */
 export type Outgoing = { url: string; method: string; headers: Headers; body: string | FormData | Uint8Array<ArrayBuffer> | undefined };
 
 /** A value as one parameter's text: null as Python writes it, an object as JSON. */
@@ -142,6 +144,7 @@ function cookies(p: Place, value: unknown): string[] {
 
 // -- bodies -------------------------------------------------------------------------------------------
 
+/** A Content-Type without its parameters, in lower case. */
 export const mediaType = (type: string): string => type.split(";")[0]!.trim().toLowerCase();
 const isJson = (type: string) => mediaType(type) === "application/json" || mediaType(type).endsWith("+json");
 

@@ -33,6 +33,7 @@ import { mailLanguage, smtpMailer, type MailTexts, type Mailer, type Smtp } from
 /** A provider from <PREFIX>_OIDC_<NAME>_*: `issuer` is null for GitHub, Google and Apple, which Better Auth knows itself. */
 export type Provider = { id: string; label: string; clientId: string; clientSecret: string; issuer: string | null };
 
+/** The sign-in settings, as signInFromEnv reads them from the environment. */
 export type SignInSettings = {
   prefix: string; // the app's env prefix, without the underscore: MYAPP, …
   appName: string;
@@ -88,6 +89,7 @@ function betterAuthUserFields<F extends UserFields>(fields: F | undefined): Bett
   return out as BetterAuthUserFields<F>;
 }
 
+/** What an app adds to the settings: its API token prefix, its mail texts, its pages, and its own user fields. */
 export type OpenAuthOptions<F extends UserFields = NoUserFields> = {
   /** API tokens start with this (`app_`, `nbx_`), so a bearer is told apart from an OAuth access token at a glance, and by a scanner. */
   apiTokenPrefix: string;

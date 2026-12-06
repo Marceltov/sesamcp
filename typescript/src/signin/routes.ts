@@ -29,6 +29,7 @@ export async function clientNameFor(headers: Headers, clientId: string, auth: Au
   }
 }
 
+/** A refused sign-in: the provider it came from, if any, and the error's code. */
 export type RefusedSignIn = { provider: string | null; code: string };
 
 /**

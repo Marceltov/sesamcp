@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { defineTool, refuse, type Tool, type Who } from "../mcp/tools.js";
 
+/** Where the files wait, how they are sent, and how much room they may take. */
 export type UploadsOptions = {
   /** Where the files wait: a directory for this alone, cleared when the uploads are opened. */
   dir: string;
@@ -26,6 +27,7 @@ export type UploadsOptions = {
   now?: () => number;
 };
 
+/** What create_upload answers: where to send the file, until when, and how large it may be. */
 export type NewUpload = { upload_id: string; upload_url: string; expires_at: string; max_bytes: number };
 /** A file that was sent: what its maker called it, and where it waits. */
 export type SentFile = { id: string; filename: string; path: string; size: number };
@@ -68,6 +70,7 @@ const disk = (cause: unknown): never => {
   throw new DiskError("the disk failed", { cause });
 };
 
+/** Files sent to a short-lived URL from a shell, waiting for a tool to use them; each person gets a share of the room. */
 export class Uploads {
   private readonly byToken = new Map<string, Upload>();
   private readonly byId = new Map<string, Upload>();
@@ -358,6 +361,7 @@ export const uploadGuidance = (u: NewUpload): string[] => [
   `It answers 201. Then pass upload_id "${u.upload_id}" to the tool that takes the file. The URL is a secret until then and takes one file.`,
 ];
 
+/** The description of create_upload. */
 export const CREATE_UPLOAD =
   "Makes a short-lived URL to send one file to from a shell (curl -T), so its bytes never pass through the conversation; then pass the upload_id to the tool that takes the file.";
 

@@ -4,6 +4,7 @@
 // `languageOf`, for an app with a language switch). Logs neither the address nor the code nor the
 // link (conventions: stacks/nextjs, logs). Tests pass a Mailer of their own instead of SMTP.
 
+/** The app's mail server and the sender. */
 export type Smtp = { url: string; from: string };
 
 /** One language's sign-in mail. `link` is undefined when the mail must hold only the code (an MCP or script sign-in). */
