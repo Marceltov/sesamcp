@@ -190,28 +190,211 @@ async function adapterIn(ctx: unknown): Promise<Lookup | null> {
   return plain ? ((await getCurrentAdapter(plain as Parameters<typeof getCurrentAdapter>[0])) as unknown as Lookup) : null;
 }
 
-function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>, database: BetterSqlite3.Database, self: () => Auth<F>) {
-  const mail = s.mailer ?? (s.smtp ? smtpMailer(s.smtp, { texts: o.texts }) : null);
+/** Who may sign in, checked again whenever a user or a session is made: Better Auth's database hooks. */
+function databaseHooks(s: SignInSettings, database: BetterSqlite3.Database) {
+  return {
+    user: {
+      create: {
+        // Who may sign in: a verified address on the list, whichever way it arrives (a provider that doesn't say the address is
+        // verified is refused). `false` refuses: Better Auth then sends a provider sign-in back to the sign-in page with an error
+        // code, where a thrown error would end on a bare JSON answer.
+        before: async (user: { email: string; emailVerified: boolean }) => {
+          if (!emailAllowed(s.allowed, user.email)) {
+            return refuse(s, "email_not_allowed", "a new account");
+          }
+          if (!user.emailVerified) {
+            return refuse(s, "email_not_verified", "a new account");
+          }
+          return { data: user };
+        },
+      },
+    },
+    session: {
+      create: {
+        // The allowlist and the verified address hold at every sign-in, not only the first: an address taken off the list can't sign
+        // in again, by code, link, provider or passkey. Better Auth writes the client's address and browser into every session;
+        // nothing reads them, so neither is stored.
+        // Outside a request (a server-side call, with no hook context) there is no transaction adapter; the connection itself is asked
+        // then, which sees what any open transaction on it wrote. The check never skips itself.
+        before: async (session: Record<string, unknown>, ctx: unknown) => {
+          const adapter = await adapterIn(ctx);
+          const id = String(session.userId);
+          let user: Record<string, unknown> | null;
+          if (adapter) {
+            user = await adapter.findOne({ model: "user", where: [{ field: "id", value: id }] });
+          } else {
+            user = (database.prepare(`select "email", "emailVerified" from "user" where "id" = ?`).get(id) as Record<string, unknown> | undefined) ?? null;
+          }
+          if (!user || !emailAllowed(s.allowed, String(user.email))) {
+            return refuse(s, "email_not_allowed", "a session");
+          }
+          if (!user.emailVerified) {
+            return refuse(s, "email_not_verified", "a session");
+          }
+          return { data: { ...session, ...UNTRACKED } };
+        },
+      },
+      update: { before: async (session: Record<string, unknown>) => ({ data: { ...session, ...UNTRACKED } }) },
+    },
+  };
+}
+
+/** What a request may reach before Better Auth answers it, and what the log learns of a provider's refusal. */
+function beforeHook(s: SignInSettings) {
+  return createAuthMiddleware(async ctx => {
+    // API tokens are made, listed and revoked only through Sesamcp (sesamcp/tokens), with its checks of name, scope and lifetime:
+    // the plugin's own endpoints answer server-side calls only, never a request from outside.
+    if (ctx.path.startsWith("/api-key/") && ctx.request) {
+      throw new APIError("NOT_FOUND");
+    }
+    if ((ctx.body as { oauth_query?: unknown } | undefined)?.oauth_query) {
+      await OAUTH_SIGN_IN.set(true);
+    }
+    // A provider that refused the sign-in says so at the callback; Better Auth sends that on to the sign-in page as `?error=`, and the
+    // log gets one line naming the provider, so a misconfigured provider shows here, not only in the provider's own logs. Only the
+    // code is logged, never its free-text description. A POST callback (Apple's) is turned into this GET first.
+    if (ctx.path === "/callback/:id" && ctx.method === "GET") {
+      const error = (ctx.query as { error?: unknown } | undefined)?.error;
+      if (typeof error === "string" && error) {
+        const id = String((ctx.params as { id?: unknown } | undefined)?.id ?? "");
+        const known = s.providers.find(p => p.id === id);
+        const code = OAUTH_CODE.test(error) ? error : "unknown_error";
+        s.log(`sign-in: refused by provider ${known ? `${known.label} (${known.id})` : "unknown"}: ${code}`);
+      }
+    }
+  });
+}
+
+/** The answers Better Auth gives, changed where a sign-in mail failed, a session's address is no longer listed, or a hook refused. */
+function afterHook(s: SignInSettings) {
+  return createAuthMiddleware(async ctx => {
+    if (ctx.path === "/email-otp/send-verification-otp") {
+      const problem = await stateOr(MAIL_PROBLEM, null);
+      if (problem === "failed") {
+        throw new APIError("BAD_GATEWAY", { message: MAIL_NOT_SENT.message, code: MAIL_NOT_SENT.code });
+      }
+      if (problem === "off") {
+        throw new APIError("BAD_REQUEST", { message: "Sign-in by email is off on this instance", code: "EMAIL_SIGN_IN_OFF" });
+      }
+    }
+    // A session whose address is no longer on the list is no session: it is deleted when it shows up. (The list is read at start,
+    // and openAuth sweeps such sessions then; this catches any that slipped past.)
+    if (ctx.path === "/get-session") {
+      const found = ctx.context.returned as { session?: { token?: string }; user?: { email?: string } } | null | undefined;
+      const unlisted = !!found?.user?.email && !emailAllowed(s.allowed, found.user.email);
+      const token = found?.session?.token;
+      if (unlisted && token) {
+        await ctx.context.internalAdapter.deleteSession(token);
+      }
+      if (unlisted) {
+        return ctx.json(null);
+      }
+    }
+    // A provider's callback that a hook below refused goes back to the sign-in page with the reason as its error code.
+    const why = await stateOr(REFUSAL, null);
+    if (!why) {
+      return undefined;
+    }
+    const returned = ctx.context.returned as { headers?: Headers } | undefined;
+    const location = returned?.headers?.get("location") ?? ctx.context.responseHeaders?.get("location");
+    if (!location) {
+      return undefined;
+    }
+    const to = new URL(location, s.baseUrl);
+    if (!to.searchParams.has("error")) {
+      return undefined;
+    }
+    to.searchParams.set("error", why);
+    throw ctx.redirect(to.origin === new URL(s.baseUrl).origin ? to.pathname + to.search : to.toString());
+  });
+}
+
+/**
+ * Sends the sign-in codes, and remembers whether the last sign-in mail failed. While it did, every request for a code or link is answered
+ * MAIL_NOT_SENT, an address on the list or not: answering only the listed ones with the failure would tell a stranger who may sign in. The
+ * next mail that goes out clears it.
+ */
+class CodeMail {
+  private failing = false;
+
+  constructor(
+    private readonly s: SignInSettings,
+    private readonly mail: Mailer | null,
+    private readonly link: (email: string, headers: Headers | undefined) => Promise<string | undefined>,
+    private readonly languageOf: (headers: Headers | undefined) => string,
+  ) {}
+
+  async send({ email, otp, type }: { email: string; otp: string; type: string }, ctx?: { request?: Request }): Promise<void> {
+    if (type !== "sign-in") {
+      return;
+    }
+    if (!this.mail) {
+      await MAIL_PROBLEM.set("off").catch(() => {});
+      return;
+    }
+    // No mail to an address that may not sign in: nobody can use the app to send mail to strangers. Its answer is the one a listed
+    // address would get now: a mailer that can check its server is asked (which also takes about as long as a send), so the answer
+    // follows the server, not the last listed send; one that can't falls back to that send's result.
+    if (!emailAllowed(this.s.allowed, email)) {
+      if (this.mail.verify) {
+        try {
+          await this.mail.verify();
+          this.failing = false;
+        } catch (e) {
+          this.failing = true;
+          this.s.log(`error: sign-in mail server not reachable (${(e as NodeJS.ErrnoException).code ?? "unknown"})`);
+        }
+      }
+      if (this.failing) {
+        await MAIL_PROBLEM.set("failed").catch(() => {});
+      }
+      return;
+    }
+    const headers = ctx?.request?.headers;
+    // During an MCP or script sign-in (the sign-in page's signed query came along) the mail holds only the code: a link would sign
+    // in whichever browser opens it, not the one the authorization waits in.
+    const link = (await stateOr(OAUTH_SIGN_IN, false)) ? undefined : await this.link(email, headers);
+    try {
+      await this.mail({ to: email, code: otp, link, language: this.languageOf(headers) });
+      this.failing = false;
+    } catch (e) {
+      this.failing = true;
+      // The error may name the address: only its code is logged.
+      this.s.log(`error: sign-in mail could not be sent (${(e as NodeJS.ErrnoException).code ?? "unknown"})`);
+      await MAIL_PROBLEM.set("failed").catch(() => {});
+    }
+  }
+}
+
+/** The language of a sign-in mail: the app's choice, or the browser's among the ones there are texts for; the first one otherwise. */
+function languagePicker<F extends UserFields>(o: OpenAuthOptions<F>): (headers: Headers | undefined) => string {
   const languages = Object.keys(o.texts);
   if (languages.length === 0) {
     throw new Error("openAuth needs the sign-in mail texts of at least one language");
   }
-  const languageOf = (headers: Headers | undefined): string => {
+  return headers => {
     const h = headers ?? new Headers();
     const picked = o.languageOf ? o.languageOf(h) : mailLanguage(h.get("accept-language"), languages);
     return languages.includes(picked) ? picked : languages[0]!;
   };
-  const signInPage = o.pages?.signIn ?? "/login";
-  // Whether the last sign-in mail failed. While it did, every request for a code or link is answered MAIL_NOT_SENT, an address on the list
-  // or not: answering only the listed ones with the failure would tell a stranger who may sign in. The next mail that goes out clears it.
-  let mailFailing = false;
+}
+
+/** GitHub, Google and Apple, where the settings name them without an issuer. */
+function socialProviders(s: SignInSettings) {
   const builtIn = (id: string) => s.providers.find(p => p.id === id && p.issuer === null);
   const github = builtIn("github");
   const google = builtIn("google");
   const apple = builtIn("apple");
+  return {
+    ...(github ? { github: { clientId: github.clientId, clientSecret: github.clientSecret } } : {}),
+    ...(google ? { google: { clientId: google.clientId, clientSecret: google.clientSecret } } : {}),
+    ...(apple ? { apple: { clientId: apple.clientId, clientSecret: apple.clientSecret } } : {}),
+  };
+}
 
-  /** A sign-in link for `email`, to the page the sign-in page was asked for (its `next`, read off the Referer). */
-  async function signInLink(email: string, headers: Headers | undefined): Promise<string | undefined> {
+/** A sign-in link for `email`, to the page the sign-in page was asked for (its `next`, read off the Referer). */
+function linkSender<F extends UserFields>(self: () => Auth<F>, signInPage: string) {
+  return async (email: string, headers: Headers | undefined): Promise<string | undefined> => {
     let next = "/";
     try {
       next = safeNext(new URL(headers?.get("referer") ?? "").searchParams.get("next"));
@@ -226,7 +409,63 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
       }),
     );
     return slot.url;
-  }
+  };
+}
+
+/** The plugins: OAuth for MCP clients, API tokens, codes and links by mail, passkeys, and the providers with an issuer. */
+function plugins<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>, signInPage: string, codes: CodeMail) {
+  return [
+    ...oauthPlugins({ baseUrl: s.baseUrl, pages: { signIn: signInPage, consent: o.pages?.consent ?? "/consent" } }),
+    // API tokens: stored hashed, with a name, a scope (`api: read` or `api: read, write`) and an expiry. A key never stands for a session
+    // (enableSessionForAPIKeys stays off), and only /api/v1 reads it, from the Authorization header.
+    apiKey({
+      defaultPrefix: o.apiTokenPrefix,
+      requireName: true,
+      // sesamcp/tokens always passes the lifetime itself (90 days unless chosen); null there must mean none, which the plugin only
+      // honours when its own default is none.
+      keyExpiration: { defaultExpiresIn: null, maxExpiresIn: API_TOKEN_DAYS.max },
+      // Its default is ten requests a day per key; the app's own limits apply instead.
+      rateLimit: { enabled: false },
+      permissions: { defaultPermissions: { [API_TOKEN_RESOURCE]: ["read"] } },
+    }),
+    // Codes and links are stored hashed: auth.sqlite holds no usable code or link.
+    emailOTP({
+      storeOTP: "hashed",
+      sendVerificationOTP: (data: { email: string; otp: string; type: string }, ctx?: { request?: Request }) => codes.send(data, ctx),
+    }),
+    magicLink({
+      storeToken: "hashed",
+      sendMagicLink: ({ url }: { url: string }) => {
+        const slot = LINK_FOR.getStore();
+        if (slot) {
+          slot.url = url;
+        }
+      },
+    }),
+    // Passkeys are added while signed in (Better Auth's default: registration needs a fresh session) and sign in like any other way:
+    // the session hook above still checks the list.
+    passkey({ rpID: new URL(s.baseUrl).hostname, rpName: s.passkey.rpName }),
+    genericOAuth({
+      config: s.providers
+        .filter(p => p.issuer !== null)
+        .map(p => ({
+          providerId: p.id,
+          discoveryUrl: `${p.issuer}/.well-known/openid-configuration`,
+          clientId: p.clientId,
+          clientSecret: p.clientSecret || undefined,
+          scopes: ["openid", "email", "profile"],
+          pkce: true,
+        })),
+    }),
+  ];
+}
+
+function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>, database: BetterSqlite3.Database, self: () => Auth<F>) {
+  const mail = s.mailer ?? (s.smtp ? smtpMailer(s.smtp, { texts: o.texts }) : null);
+  const languageOf = languagePicker(o);
+  const signInPage = o.pages?.signIn ?? "/login";
+  const codes: CodeMail = new CodeMail(s, mail, linkSender(self, signInPage), languageOf);
+  const apple = s.providers.find(p => p.id === "apple" && p.issuer === null);
 
   return {
     appName: s.appName,
@@ -253,201 +492,10 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
     // A second sign-in joins an account only when its provider says the address is verified. A provider listed in trustedProviders
     // would join even without that, so none is listed.
     account: { accountLinking: { enabled: true, trustedProviders: [] as string[] } },
-    socialProviders: {
-      ...(github ? { github: { clientId: github.clientId, clientSecret: github.clientSecret } } : {}),
-      ...(google ? { google: { clientId: google.clientId, clientSecret: google.clientSecret } } : {}),
-      ...(apple ? { apple: { clientId: apple.clientId, clientSecret: apple.clientSecret } } : {}),
-    },
-    hooks: {
-      before: createAuthMiddleware(async ctx => {
-        // API tokens are made, listed and revoked only through Sesamcp (sesamcp/tokens), with its checks of name, scope and lifetime:
-        // the plugin's own endpoints answer server-side calls only, never a request from outside.
-        if (ctx.path.startsWith("/api-key/") && ctx.request) {
-          throw new APIError("NOT_FOUND");
-        }
-        if ((ctx.body as { oauth_query?: unknown } | undefined)?.oauth_query) {
-          await OAUTH_SIGN_IN.set(true);
-        }
-        // A provider that refused the sign-in says so at the callback; Better Auth sends that on to the sign-in page as `?error=`, and the
-        // log gets one line naming the provider, so a misconfigured provider shows here, not only in the provider's own logs. Only the
-        // code is logged, never its free-text description. A POST callback (Apple's) is turned into this GET first.
-        if (ctx.path === "/callback/:id" && ctx.method === "GET") {
-          const error = (ctx.query as { error?: unknown } | undefined)?.error;
-          if (typeof error === "string" && error) {
-            const id = String((ctx.params as { id?: unknown } | undefined)?.id ?? "");
-            const known = s.providers.find(p => p.id === id);
-            const code = OAUTH_CODE.test(error) ? error : "unknown_error";
-            s.log(`sign-in: refused by provider ${known ? `${known.label} (${known.id})` : "unknown"}: ${code}`);
-          }
-        }
-      }),
-      after: createAuthMiddleware(async ctx => {
-        if (ctx.path === "/email-otp/send-verification-otp") {
-          const problem = await stateOr(MAIL_PROBLEM, null);
-          if (problem === "failed") {
-            throw new APIError("BAD_GATEWAY", { message: MAIL_NOT_SENT.message, code: MAIL_NOT_SENT.code });
-          }
-          if (problem === "off") {
-            throw new APIError("BAD_REQUEST", { message: "Sign-in by email is off on this instance", code: "EMAIL_SIGN_IN_OFF" });
-          }
-        }
-        // A session whose address is no longer on the list is no session: it is deleted when it shows up. (The list is read at start,
-        // and openAuth sweeps such sessions then; this catches any that slipped past.)
-        if (ctx.path === "/get-session") {
-          const found = ctx.context.returned as { session?: { token?: string }; user?: { email?: string } } | null | undefined;
-          if (found?.user?.email && !emailAllowed(s.allowed, found.user.email)) {
-            if (found.session?.token) {
-              await ctx.context.internalAdapter.deleteSession(found.session.token);
-            }
-            return ctx.json(null);
-          }
-        }
-        // A provider's callback that a hook below refused goes back to the sign-in page with the reason as its error code.
-        const why = await stateOr(REFUSAL, null);
-        if (!why) {
-          return undefined;
-        }
-        const returned = ctx.context.returned as { headers?: Headers } | undefined;
-        const location = returned?.headers?.get("location") ?? ctx.context.responseHeaders?.get("location");
-        if (!location) {
-          return undefined;
-        }
-        const to = new URL(location, s.baseUrl);
-        if (!to.searchParams.has("error")) {
-          return undefined;
-        }
-        to.searchParams.set("error", why);
-        throw ctx.redirect(to.origin === new URL(s.baseUrl).origin ? to.pathname + to.search : to.toString());
-      }),
-    },
-    databaseHooks: {
-      user: {
-        create: {
-          // Who may sign in: a verified address on the list, whichever way it arrives (a provider that doesn't say the address is
-          // verified is refused). `false` refuses: Better Auth then sends a provider sign-in back to the sign-in page with an error
-          // code, where a thrown error would end on a bare JSON answer.
-          before: async (user: { email: string; emailVerified: boolean }) => {
-            if (!emailAllowed(s.allowed, user.email)) {
-              return refuse(s, "email_not_allowed", "a new account");
-            }
-            if (!user.emailVerified) {
-              return refuse(s, "email_not_verified", "a new account");
-            }
-            return { data: user };
-          },
-        },
-      },
-      session: {
-        create: {
-          // The allowlist and the verified address hold at every sign-in, not only the first: an address taken off the list can't sign
-          // in again, by code, link, provider or passkey. Better Auth writes the client's address and browser into every session;
-          // nothing reads them, so neither is stored.
-          // Outside a request (a server-side call, with no hook context) there is no transaction adapter; the connection itself is asked
-          // then, which sees what any open transaction on it wrote. The check never skips itself.
-          before: async (session: Record<string, unknown>, ctx: unknown) => {
-            const adapter = await adapterIn(ctx);
-            const id = String(session.userId);
-            let user: Record<string, unknown> | null;
-            if (adapter) {
-              user = await adapter.findOne({ model: "user", where: [{ field: "id", value: id }] });
-            } else {
-              user = (database.prepare(`select "email", "emailVerified" from "user" where "id" = ?`).get(id) as Record<string, unknown> | undefined) ?? null;
-            }
-            if (!user || !emailAllowed(s.allowed, String(user.email))) {
-              return refuse(s, "email_not_allowed", "a session");
-            }
-            if (!user.emailVerified) {
-              return refuse(s, "email_not_verified", "a session");
-            }
-            return { data: { ...session, ...UNTRACKED } };
-          },
-        },
-        update: { before: async (session: Record<string, unknown>) => ({ data: { ...session, ...UNTRACKED } }) },
-      },
-    },
-    plugins: [
-      ...oauthPlugins({ baseUrl: s.baseUrl, pages: { signIn: signInPage, consent: o.pages?.consent ?? "/consent" } }),
-      // API tokens: stored hashed, with a name, a scope (`api: read` or `api: read, write`) and an expiry. A key never stands for a session
-      // (enableSessionForAPIKeys stays off), and only /api/v1 reads it, from the Authorization header.
-      apiKey({
-        defaultPrefix: o.apiTokenPrefix,
-        requireName: true,
-        // sesamcp/tokens always passes the lifetime itself (90 days unless chosen); null there must mean none, which the plugin only
-        // honours when its own default is none.
-        keyExpiration: { defaultExpiresIn: null, maxExpiresIn: API_TOKEN_DAYS.max },
-        // Its default is ten requests a day per key; the app's own limits apply instead.
-        rateLimit: { enabled: false },
-        permissions: { defaultPermissions: { [API_TOKEN_RESOURCE]: ["read"] } },
-      }),
-      // Codes and links are stored hashed: auth.sqlite holds no usable code or link.
-      emailOTP({
-        storeOTP: "hashed",
-        sendVerificationOTP: async ({ email, otp, type }: { email: string; otp: string; type: string }, ctx?: { request?: Request }) => {
-          if (type !== "sign-in") {
-            return;
-          }
-          if (!mail) {
-            await MAIL_PROBLEM.set("off").catch(() => {});
-            return;
-          }
-          // No mail to an address that may not sign in: nobody can use the app to send mail to strangers. Its answer is the one a listed
-          // address would get now: a mailer that can check its server is asked (which also takes about as long as a send), so the answer
-          // follows the server, not the last listed send; one that can't falls back to that send's result.
-          if (!emailAllowed(s.allowed, email)) {
-            if (mail.verify) {
-              try {
-                await mail.verify();
-                mailFailing = false;
-              } catch (e) {
-                mailFailing = true;
-                s.log(`error: sign-in mail server not reachable (${(e as NodeJS.ErrnoException).code ?? "unknown"})`);
-              }
-            }
-            if (mailFailing) {
-              await MAIL_PROBLEM.set("failed").catch(() => {});
-            }
-            return;
-          }
-          const headers = ctx?.request?.headers;
-          // During an MCP or script sign-in (the sign-in page's signed query came along) the mail holds only the code: a link would sign
-          // in whichever browser opens it, not the one the authorization waits in.
-          const link = (await stateOr(OAUTH_SIGN_IN, false)) ? undefined : await signInLink(email, headers);
-          try {
-            await mail({ to: email, code: otp, link, language: languageOf(headers) });
-            mailFailing = false;
-          } catch (e) {
-            mailFailing = true;
-            // The error may name the address: only its code is logged.
-            s.log(`error: sign-in mail could not be sent (${(e as NodeJS.ErrnoException).code ?? "unknown"})`);
-            await MAIL_PROBLEM.set("failed").catch(() => {});
-          }
-        },
-      }),
-      magicLink({
-        storeToken: "hashed",
-        sendMagicLink: ({ url }: { url: string }) => {
-          const slot = LINK_FOR.getStore();
-          if (slot) {
-            slot.url = url;
-          }
-        },
-      }),
-      // Passkeys are added while signed in (Better Auth's default: registration needs a fresh session) and sign in like any other way:
-      // the session hook above still checks the list.
-      passkey({ rpID: new URL(s.baseUrl).hostname, rpName: s.passkey.rpName }),
-      genericOAuth({
-        config: s.providers
-          .filter(p => p.issuer !== null)
-          .map(p => ({
-            providerId: p.id,
-            discoveryUrl: `${p.issuer}/.well-known/openid-configuration`,
-            clientId: p.clientId,
-            clientSecret: p.clientSecret || undefined,
-            scopes: ["openid", "email", "profile"],
-            pkce: true,
-          })),
-      }),
-    ],
+    socialProviders: socialProviders(s),
+    hooks: { before: beforeHook(s), after: afterHook(s) },
+    databaseHooks: databaseHooks(s, database),
+    plugins: plugins(s, o, signInPage, codes),
   };
 }
 
@@ -533,17 +581,8 @@ type Env = Record<string, string | undefined>;
 
 const BUILT_IN: Record<string, string> = { GITHUB: "GitHub", GOOGLE: "Google", APPLE: "Apple" };
 
-/**
- * The sign-in settings from the environment, all under the app's prefix (plus PUBLIC_URL and PORT), checked at start: a provider needs
- * its client id and secret (and an issuer, unless it is GITHUB, GOOGLE or APPLE); some way in must exist; <PREFIX>_DEV_USER never runs in
- * production.
- */
-export function signInFromEnv(env: Env, opts: { prefix: string; file: string; appName: string; log: (line: string) => void }): SignInSettings {
-  const { prefix, file, appName, log } = opts;
-  const dev = env[`${prefix}_DEV_USER`] || null;
-  if (dev && env.NODE_ENV === "production") {
-    throw new Error(`${prefix}_DEV_USER signs everyone in without a password: it is refused when NODE_ENV=production`);
-  }
+/** The providers <PREFIX>_OIDC_<NAME>_CLIENT_ID and the rest name, in the order of their names. */
+function providersFromEnv(env: Env, prefix: string): Provider[] {
   const providers: Provider[] = [];
   const pattern = new RegExp(`^${prefix}_OIDC_([A-Z0-9_]+?)_CLIENT_ID$`);
   for (const key of Object.keys(env).sort()) {
@@ -566,6 +605,21 @@ export function signInFromEnv(env: Env, opts: { prefix: string; file: string; ap
     const label = env[`${at}_LABEL`] || BUILT_IN[name] || name.charAt(0) + name.slice(1).toLowerCase();
     providers.push({ id, label, clientId: env[key]!, clientSecret, issuer: builtIn ? null : issuer });
   }
+  return providers;
+}
+
+/**
+ * The sign-in settings from the environment, all under the app's prefix (plus PUBLIC_URL and PORT), checked at start: a provider needs
+ * its client id and secret (and an issuer, unless it is GITHUB, GOOGLE or APPLE); some way in must exist; <PREFIX>_DEV_USER never runs in
+ * production.
+ */
+export function signInFromEnv(env: Env, opts: { prefix: string; file: string; appName: string; log: (line: string) => void }): SignInSettings {
+  const { prefix, file, appName, log } = opts;
+  const dev = env[`${prefix}_DEV_USER`] || null;
+  if (dev && env.NODE_ENV === "production") {
+    throw new Error(`${prefix}_DEV_USER signs everyone in without a password: it is refused when NODE_ENV=production`);
+  }
+  const providers = providersFromEnv(env, prefix);
   const smtpUrl = env[`${prefix}_SMTP_URL`];
   const smtp = smtpUrl ? { url: smtpUrl, from: env[`${prefix}_SMTP_FROM`] || `${appName} <noreply@localhost>` } : null;
   if (!dev && !smtp && providers.length === 0) {
