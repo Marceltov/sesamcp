@@ -110,10 +110,9 @@ const MODULE_CONST = {
         }
         for (const declarator of node.declarations) {
           const isFunction = /^(ArrowFunctionExpression|FunctionExpression)$/.test(declarator.init?.type ?? "");
-          for (const id of names(declarator.id)) {
-            if (!(isFunction ? FUNCTION : CONSTANT).test(id.name)) {
-              context.report({ node: id, messageId: isFunction ? "function" : "constant", data: { name: id.name } });
-            }
+          const pattern = isFunction ? FUNCTION : CONSTANT;
+          for (const id of names(declarator.id).filter(n => !pattern.test(n.name))) {
+            context.report({ node: id, messageId: isFunction ? "function" : "constant", data: { name: id.name } });
           }
         }
       },
@@ -187,18 +186,17 @@ const METHOD_LENGTH = {
       }
     }
     const stack = [];
-    const enter = node => {
-      if (node.body.type === "BlockStatement") {
-        const lines = new Set();
-        for (let line = node.body.loc.start.line + 1; line < node.body.loc.end.line; line += 1) {
-          if (codeLines.has(line)) {
-            lines.add(line);
-          }
+    const inside = body => {
+      const lines = new Set();
+      for (let line = body.loc.start.line + 1; line < body.loc.end.line; line += 1) {
+        if (codeLines.has(line)) {
+          lines.add(line);
         }
-        stack.push({ node, lines });
-      } else {
-        stack.push({ node, lines: null });
       }
+      return lines;
+    };
+    const enter = node => {
+      stack.push({ node, lines: node.body.type === "BlockStatement" ? inside(node.body) : null });
     };
     const exit = node => {
       const { lines } = stack.pop();

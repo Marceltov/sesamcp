@@ -33,6 +33,24 @@ export type McpContext = {
 /** The MCP protocol version the endpoint speaks. */
 export const PROTOCOL = "2026-07-28";
 
+/**
+ * A refusal is its message; its guidance, if any, follows as the second content item and in structuredContent (which MCP does not check
+ * against the output schema for an error), so a client reading either finds it.
+ */
+function refusedResult(refused: string, guidance: string[]): CallToolResult {
+  if (!guidance.length) {
+    return { isError: true, content: [{ type: "text", text: refused }] };
+  }
+  return {
+    isError: true,
+    structuredContent: { error: refused, guidance },
+    content: [
+      { type: "text", text: refused },
+      { type: "text", text: JSON.stringify({ guidance }) },
+    ],
+  };
+}
+
 function serverFor(ctx: McpContext, who: Who): McpServer {
   const s = new McpServer(ctx.serverInfo, { instructions: ctx.instructions });
   for (const t of ctx.tools) {
@@ -49,20 +67,7 @@ function serverFor(ctx: McpContext, who: Who): McpServer {
         }
         const refused = refusalOf(r);
         if (refused !== null) {
-          // A refusal is its message; its guidance, if any, follows as the second content item and in structuredContent (which MCP does not
-          // check against the output schema for an error), so a client reading either finds it.
-          const guidance = refusalGuidanceOf(r);
-          if (!guidance.length) {
-            return { isError: true, content: [{ type: "text", text: refused }] };
-          }
-          return {
-            isError: true,
-            structuredContent: { error: refused, guidance },
-            content: [
-              { type: "text", text: refused },
-              { type: "text", text: JSON.stringify({ guidance }) },
-            ],
-          };
+          return refusedResult(refused, refusalGuidanceOf(r));
         }
         const more = t.content ? await t.content(r as Guided<Record<string, unknown>>, who) : [];
         return {

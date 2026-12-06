@@ -134,47 +134,92 @@ export const RENEWABLE = "@renew";
 export const usesAccessToken = (s: Service): boolean => !!s.login.oidc?.credential && placeholders(s.login.oidc.credential.request).has("access_token");
 
 export function loginHooks(s: Service, log: Log, secret: string): Hooks {
-  const keep = kept(s);
-  const trimmed = (values: Vars): Vars => Object.fromEntries(Object.entries(values).filter(([k]) => keep.has(k)));
-  const labels = new Map(s.fields.map(f => [f.name, f.label]));
-  const named = (names: string[]) => names.map(n => labels.get(n)).join(", ");
+  return new ConfiguredLogin(s, log, secret);
+}
 
-  const reach = async (call: () => Promise<Answer>, what: string): Promise<Answer> => {
+/** The hooks of one service's login config; `secret` keys the account hash. */
+class ConfiguredLogin implements Hooks {
+  /** The form's check; null when the provider is the only way in. Text fields are trimmed (a pasted code), passwords never are. */
+  readonly form: Hooks["form"] = null;
+  private readonly keep: Set<string>;
+  private readonly labels: Map<string, string>;
+  private readonly users: Map<string, string>;
+  // Checked for an unknown user name, so it takes as long as a wrong password and doesn't reveal names.
+  private readonly dummy: Promise<string> | null;
+  private readonly needed: string[];
+
+  constructor(
+    private readonly s: Service,
+    private readonly log: Log,
+    private readonly secret: string,
+  ) {
+    this.keep = kept(s);
+    this.labels = new Map(s.fields.map(f => [f.name, f.label]));
+    this.users = new Map(formKind(s.login) === "users" ? parseUsers(s.login.users ?? "") : []);
+    this.dummy = this.users.size ? hashPassword(randomBytes(16).toString("hex")) : null;
+    this.needed = s.revoke ? [...placeholders(s.revoke)].filter(n => !Object.hasOwn(s.vars, n)) : [];
+    const checks: Record<string, (values: Vars, clientName: string) => Promise<Grant>> = {
+      users: values => this.byUsers(values),
+      upstream: values => this.byUpstream(values),
+      key: (values, clientName) => this.byKeyOrExchange(values, clientName),
+    };
+    const kind = formKind(s.login);
+    const check = kind && (checks[kind] ?? checks.key)!;
+    if (check) {
+      this.form = (sent, clientName) => {
+        const values = s.fields.map(f => [f.name, (f.trim ?? f.type !== "password") ? (sent[f.name] ?? "").trim() : (sent[f.name] ?? "")]);
+        return check(Object.fromEntries(values) as Vars, clientName);
+      };
+    }
+  }
+
+  private trimmed(values: Vars): Vars {
+    return Object.fromEntries(Object.entries(values).filter(([k]) => this.keep.has(k)));
+  }
+
+  private named(names: string[]): string {
+    return names.map(n => this.labels.get(n)).join(", ");
+  }
+
+  private async reach(call: () => Promise<Answer>, what: string): Promise<Answer> {
     try {
       return await call();
     } catch (e) {
       if (e instanceof LoginRejected) {
         throw e;
       }
-      log(`login check: ${what} is unreachable: ${(e as Error).name}`);
+      this.log(`login check: ${what} is unreachable: ${(e as Error).name}`);
       throw new LoginRejected("The service is unreachable, try again later.");
     }
-  };
-  const step = async (request: HttpRequest, vars: Vars, way: Way): Promise<Answer> => {
-    const r = await reach(() => send(request, vars), "the login URL");
+  }
+
+  private async step(request: HttpRequest, vars: Vars, way: Way): Promise<Answer> {
+    const r = await this.reach(() => send(request, vars), "the login URL");
     if (!r.ok) {
-      throw new LoginRejected(refusal(s, r, way));
+      throw new LoginRejected(refusal(this.s, r, way));
     }
     return r;
-  };
+  }
 
-  const { verify, exchange, oidc, app } = s.login;
-
-  // login.app: what `take` names in the app's answer, every one there and not empty.
-  const took = (answer: unknown, paths: Record<string, string>, what: string): Vars => {
+  /** login.app: what `take` names in the app's answer, every one there and not empty. */
+  private took(answer: unknown, paths: Record<string, string>, what: string): Vars {
     const out: Vars = {};
     for (const [name, path] of Object.entries(paths)) {
       const value = pick(answer, path);
       if ((typeof value !== "string" && typeof value !== "number") || String(value).trim() === "") {
-        throw new LoginRejected(`${app!.name} gave no ${what} ('${path}'), so ${s.service_name} cannot call it as this person.`);
+        throw new LoginRejected(`${this.s.login.app!.name} gave no ${what} ('${path}'), so ${this.s.service_name} cannot call it as this person.`);
       }
       out[name] = name === "user" ? String(value).trim() : String(value);
     }
     return out;
-  };
-  const credential = (): Record<string, string> => Object.fromEntries(Object.entries(app!.take).filter(([n]) => n !== "user"));
+  }
+
+  private credential(): Record<string, string> {
+    return Object.fromEntries(Object.entries(this.s.login.app!.take).filter(([n]) => n !== "user"));
+  }
+
   /** The app's refresh token (a new one, or the one it keeps) and when the credential ends. */
-  const lifetime = (answer: Record<string, unknown>, refresh?: string): Vars => {
+  private lifetime(answer: Record<string, unknown>, refresh?: string): Vars {
     const out: Vars = {};
     const token = typeof answer.refresh_token === "string" && answer.refresh_token ? answer.refresh_token : refresh;
     if (token) {
@@ -185,52 +230,52 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
       out[EXPIRES] = String(Math.floor(Date.now() / 1000 + expires));
     }
     return out;
-  };
-  const byApp = (answer: Record<string, unknown>): Grant => {
-    const { user } = took(answer, { user: app!.take.user! }, "user name") as { user: string };
-    const found = app!.groups ? pick(answer, app!.groups) : undefined;
+  }
+
+  private byApp(answer: Record<string, unknown>): Grant {
+    const app = this.s.login.app!;
+    const { user } = this.took(answer, { user: app.take.user! }, "user name") as { user: string };
+    const found = app.groups ? pick(answer, app.groups) : undefined;
     const groups = Array.isArray(found) ? found : [];
-    if (!app!.allowed_users.includes(user) && !app!.allowed_groups.some(g => groups.includes(g))) {
-      throw new LoginRejected(`${user} may not use ${s.service_name}.`);
+    if (!app.allowed_users.includes(user) && !app.allowed_groups.some(g => groups.includes(g))) {
+      throw new LoginRejected(`${user} may not use ${this.s.service_name}.`);
     }
-    return { user, ...took(answer, credential(), "credential"), ...account(secret, [user]), ...lifetime(answer) };
-  };
-  const byKey = async (values: Vars): Promise<Grant> => {
-    await step(verify!.request, values, verify!);
-    return trimmed(values);
-  };
-  const byExchange = async (values: Vars, clientName: string): Promise<Grant> => {
+    return { user, ...this.took(answer, this.credential(), "credential"), ...account(this.secret, [user]), ...this.lifetime(answer) };
+  }
+
+  private async byKey(values: Vars): Promise<Grant> {
+    const verify = this.s.login.verify!;
+    await this.step(verify.request, values, verify);
+    return this.trimmed(values);
+  }
+
+  private async byExchange(values: Vars, clientName: string): Promise<Grant> {
+    const exchange = this.s.login.exchange!;
     const vars: Vars = { ...values, client_name: clientName.slice(0, MAX_CLIENT_NAME), date: today(), random: randomBytes(2).toString("hex") };
-    for (const { request, take } of exchange!.steps) {
-      const r = await step(request, vars, exchange!);
-      for (const [name, path] of Object.entries(take)) {
-        const value = pick(r.json, path);
-        if ((typeof value !== "string" && typeof value !== "number") || value === "") {
-          throw new LoginRejected(`The login answer holds no '${path}'.`);
-        }
-        vars[name] = String(value);
-      }
+    for (const { request, take } of exchange.steps) {
+      const r = await this.step(request, vars, exchange);
+      Object.assign(vars, taken(r.json, take));
     }
-    const names = s.fields.filter(f => exchange!.fields.includes(f.name) && f.type !== "password").map(f => values[f.name] ?? "");
-    return { ...trimmed(vars), ...account(secret, names) };
-  };
-  const only = (values: Vars, names: string[]): Vars => Object.fromEntries(names.map(n => [n, values[n] ?? ""]));
-  const missing = (values: Vars, names: string[]) => {
+    const names = this.s.fields.filter(f => exchange.fields.includes(f.name) && f.type !== "password").map(f => values[f.name] ?? "");
+    return { ...this.trimmed(vars), ...account(this.secret, names) };
+  }
+
+  private missing(values: Vars, names: string[]): void {
     const empty = names.filter(n => !values[n]?.trim());
     if (empty.length) {
-      throw new LoginRejected(`Also fill in: ${named(empty)}.`);
+      throw new LoginRejected(`Also fill in: ${this.named(empty)}.`);
     }
-  };
+  }
 
   /**
    * The upstream's credential, from one request with {user} (and at the sign-in {access_token}); with renew, and `expires_in` in the answer,
    * when it ends, so it is made again shortly before.
    */
-  const mint = async (inputs: Vars): Promise<Vars> => {
-    const credential = oidc!.credential!;
-    const r = await reach(() => send(credential.request, inputs), "the credential URL");
+  private async mint(inputs: Vars): Promise<Vars> {
+    const credential = this.s.login.oidc!.credential!;
+    const r = await this.reach(() => send(credential.request, inputs), "the credential URL");
     if (!r.ok) {
-      throw new LoginRejected(`${s.service_name} refused to create a login for ${inputs.user} (HTTP ${r.status}).`);
+      throw new LoginRejected(`${this.s.service_name} refused to create a login for ${inputs.user} (HTTP ${r.status}).`);
     }
     const token = isObject(r.json) ? r.json[credential.token] : undefined;
     if (typeof token !== "string" || !token) {
@@ -242,114 +287,121 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
       out[EXPIRES] = String(Math.floor(Date.now() / 1000 + expires));
     }
     return out;
-  };
-
-  const users = new Map(formKind(s.login) === "users" ? parseUsers(s.login.users ?? "") : []);
-  // Checked for an unknown user name, so it takes as long as a wrong password and doesn't reveal names.
-  const dummy = users.size ? hashPassword(randomBytes(16).toString("hex")) : null;
-
-  const checks: Record<string, (values: Vars, clientName: string) => Promise<Grant>> = {
-    users: async values => {
-      const name = (values.user ?? "").trim();
-      const hash = users.get(name);
-      const ok = await passwordMatches(hash ?? (await dummy)!, values.password ?? "");
-      if (!ok || !hash) {
-        throw new LoginRejected("Wrong user name or password.");
-      }
-      return { user: name };
-    },
-    upstream: async values => {
-      const headers = { accept: "application/json, text/event-stream", "content-type": "application/json", ...headersFor(s, values) };
-      const r = await reach(() => ask(s.upstream!, { method: "POST", headers, body: JSON.stringify(INITIALIZE) }), "the upstream");
-      if (!r.ok) {
-        throw new LoginRejected(`The service refused these credentials (HTTP ${r.status}).`);
-      }
-      return trimmed(values);
-    },
-    key: async (values, clientName) => {
-      if (!(verify && exchange)) {
-        return verify ? byKey(values) : byExchange(values, clientName);
-      }
-      const [key, password] = [verify, exchange].map(way => way.fields.some(n => values[n]?.trim()));
-      if (key === password) {
-        throw new LoginRejected(`Fill in either ${named(verify.fields)}, or ${named(exchange.fields)}.`);
-      }
-      if (key) {
-        missing(values, verify.fields);
-        // only this way's values: the other way's empty fields are no part of the grant
-        return byKey(only(values, verify.fields));
-      }
-      missing(
-        values,
-        exchange.fields.filter(n => !exchange.optional.includes(n)),
-      );
-      return byExchange(only(values, exchange.fields), clientName);
-    },
-  };
-  const kind = formKind(s.login);
-  const check = kind && (checks[kind] ?? checks.key)!;
-
-  const needed = s.revoke ? [...placeholders(s.revoke)].filter(n => !Object.hasOwn(s.vars, n)) : [];
-
-  // text fields are trimmed (a pasted code), passwords never are
-  let form: Hooks["form"] = null;
-  if (check) {
-    form = (sent, clientName) => {
-      const values = s.fields.map(f => [f.name, (f.trim ?? f.type !== "password") ? (sent[f.name] ?? "").trim() : (sent[f.name] ?? "")]);
-      return check(Object.fromEntries(values) as Vars, clientName);
-    };
   }
-  return {
-    form,
-    async identity(claims) {
-      if (app) {
-        return byApp(claims);
+
+  private async byUsers(values: Vars): Promise<Grant> {
+    const name = (values.user ?? "").trim();
+    const hash = this.users.get(name);
+    const ok = await passwordMatches(hash ?? (await this.dummy)!, values.password ?? "");
+    if (!ok || !hash) {
+      throw new LoginRejected("Wrong user name or password.");
+    }
+    return { user: name };
+  }
+
+  private async byUpstream(values: Vars): Promise<Grant> {
+    const s = this.s;
+    const headers = { accept: "application/json, text/event-stream", "content-type": "application/json", ...headersFor(s, values) };
+    const r = await this.reach(() => ask(s.upstream!, { method: "POST", headers, body: JSON.stringify(INITIALIZE) }), "the upstream");
+    if (!r.ok) {
+      throw new LoginRejected(`The service refused these credentials (HTTP ${r.status}).`);
+    }
+    return this.trimmed(values);
+  }
+
+  private async byKeyOrExchange(values: Vars, clientName: string): Promise<Grant> {
+    const { verify, exchange } = this.s.login;
+    if (!(verify && exchange)) {
+      return verify ? this.byKey(values) : this.byExchange(values, clientName);
+    }
+    const [key, password] = [verify, exchange].map(way => way.fields.some(n => values[n]?.trim()));
+    if (key === password) {
+      throw new LoginRejected(`Fill in either ${this.named(verify.fields)}, or ${this.named(exchange.fields)}.`);
+    }
+    if (key) {
+      this.missing(values, verify.fields);
+      // only this way's values: the other way's empty fields are no part of the grant
+      return this.byKey(only(values, verify.fields));
+    }
+    this.missing(
+      values,
+      exchange.fields.filter(n => !exchange.optional.includes(n)),
+    );
+    return this.byExchange(only(values, exchange.fields), clientName);
+  }
+
+  async identity(claims: Record<string, unknown>): Promise<Grant | null> {
+    const { oidc, app } = this.s.login;
+    if (app) {
+      return this.byApp(claims);
+    }
+    const claim = claims[oidc!.user_claim];
+    const user = typeof claim === "string" ? claim.trim() : "";
+    const groups = Array.isArray(claims.groups) ? claims.groups : [];
+    if (!user) {
+      throw new LoginRejected(`${oidc!.name} sent no ${oidc!.user_claim} for this account.`);
+    }
+    if (!oidc!.allowed_users.includes(user) && !oidc!.allowed_groups.some(g => groups.includes(g))) {
+      throw new LoginRejected(`${user} may not use ${this.s.service_name}.`);
+    }
+    if (oidc!.link) {
+      return null;
+    }
+    const { credential } = oidc!;
+    if (!credential) {
+      return { user };
+    }
+    const inputs: Vars = { user };
+    if (usesAccessToken(this.s)) {
+      const access = claims.access_token;
+      if (typeof access !== "string" || !access) {
+        throw new LoginRejected(`${oidc!.name} sent no access token to create the ${this.s.service_name} login.`);
       }
-      const claim = claims[oidc!.user_claim];
-      const user = typeof claim === "string" ? claim.trim() : "";
-      const groups = Array.isArray(claims.groups) ? claims.groups : [];
-      if (!user) {
-        throw new LoginRejected(`${oidc!.name} sent no ${oidc!.user_claim} for this account.`);
-      }
-      if (!oidc!.allowed_users.includes(user) && !oidc!.allowed_groups.some(g => groups.includes(g))) {
-        throw new LoginRejected(`${user} may not use ${s.service_name}.`);
-      }
-      if (oidc!.link) {
-        return null;
-      }
-      const { credential } = oidc!;
-      if (!credential) {
-        return { user };
-      }
-      const inputs: Vars = { user };
-      if (usesAccessToken(s)) {
-        const access = claims.access_token;
-        if (typeof access !== "string" || !access) {
-          throw new LoginRejected(`${oidc!.name} sent no access token to create the ${s.service_name} login.`);
-        }
-        inputs.access_token = access;
-      }
-      return { user, ...(await mint(inputs)), ...account(secret, [user]), ...(credential.renew ? { [RENEWABLE]: "1" } : {}) };
-    },
-    async remint(grant) {
-      const credential = oidc?.credential;
-      const user = grant.user;
-      if (!credential?.renew || grant[RENEWABLE] !== "1" || !user) {
-        return null;
-      }
-      const kept = Object.fromEntries(Object.entries(grant).filter(([k]) => k !== EXPIRES));
-      return { ...kept, ...(await mint({ user })) };
-    },
-    async revoke(grant) {
-      // a pasted key has no id to revoke: it stays the person's
-      if (s.revoke && needed.every(n => Object.hasOwn(grant, n))) {
-        await send(s.revoke, computeVars(s.vars, grant));
-      }
-    },
-    raw: token => (s.static_tokens && token ? { [s.static_tokens]: token } : null), // the app decides whether it's valid
-    renew(grant, answer) {
-      const kept = Object.fromEntries(Object.entries(grant).filter(([k]) => k !== REFRESH && k !== EXPIRES));
-      return { ...kept, ...took(answer, credential(), "credential"), ...lifetime(answer, grant[REFRESH]) };
-    },
-  };
+      inputs.access_token = access;
+    }
+    return { user, ...(await this.mint(inputs)), ...account(this.secret, [user]), ...(credential.renew ? { [RENEWABLE]: "1" } : {}) };
+  }
+
+  async remint(grant: Grant): Promise<Grant | null> {
+    const credential = this.s.login.oidc?.credential;
+    const user = grant.user;
+    if (!credential?.renew || grant[RENEWABLE] !== "1" || !user) {
+      return null;
+    }
+    const kept = Object.fromEntries(Object.entries(grant).filter(([k]) => k !== EXPIRES));
+    return { ...kept, ...(await this.mint({ user })) };
+  }
+
+  async revoke(grant: Grant): Promise<void> {
+    const s = this.s;
+    // a pasted key has no id to revoke: it stays the person's
+    if (s.revoke && this.needed.every(n => Object.hasOwn(grant, n))) {
+      await send(s.revoke, computeVars(s.vars, grant));
+    }
+  }
+
+  raw(token: string): Grant | null {
+    // the app decides whether it's valid
+    return this.s.static_tokens && token ? { [this.s.static_tokens]: token } : null;
+  }
+
+  renew(grant: Grant, answer: Record<string, unknown>): Grant {
+    const kept = Object.fromEntries(Object.entries(grant).filter(([k]) => k !== REFRESH && k !== EXPIRES));
+    return { ...kept, ...this.took(answer, this.credential(), "credential"), ...this.lifetime(answer, grant[REFRESH]) };
+  }
 }
+
+/** login.exchange: the variables one step's `take` names in its answer, every one there and not empty. */
+function taken(json: unknown, take: Record<string, string>): Vars {
+  const out: Vars = {};
+  for (const [name, path] of Object.entries(take)) {
+    const value = pick(json, path);
+    if ((typeof value !== "string" && typeof value !== "number") || value === "") {
+      throw new LoginRejected(`The login answer holds no '${path}'.`);
+    }
+    out[name] = String(value);
+  }
+  return out;
+}
+
+const only = (values: Vars, names: string[]): Vars => Object.fromEntries(names.map(n => [n, values[n] ?? ""]));
