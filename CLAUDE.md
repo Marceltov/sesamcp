@@ -16,3 +16,4 @@ docker build -t sesamcp:dev python
 - AGPL-3.0 plus a commercial licence: outside pull requests need the CLA (`CLA.md`, `.github/workflows/cla.yml`).
 - Never log form values, OIDC claims, tokens or keys.
 - `signin/` came from mcp-login-oauth 0.6.0, `config.py`/`credentials.py`/`login.py`/`proxy/` from mcp-login-proxy 0.5.1, `tools/` and `server.py` from paperless-ngx-mcp and karakeep-mcp. Nothing from teamscale-mcp, and no Teamscale code is ever copied in (ADR 0006).
+- The layers of the Python and TypeScript code are the architecture model `teamscale/sesamcp.architecture` (Teamscale reports a dependency it doesn't allow, and any file no component holds); it is changed in Teamscale, downloaded and committed in the pull request that changes the structure. Go is not in it: Teamscale's Go profiles have no architecture analysis.
