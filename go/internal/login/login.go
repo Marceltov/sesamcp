@@ -436,125 +436,155 @@ func (s *Service) checkForm() func(context.Context, map[string]string, signin.Cl
 		return s.checkUpstream()
 	}
 	verify, exchange := login.Verify, login.Exchange
+	return func(ctx context.Context, form map[string]string, who signin.Client) (signin.Grant, error) {
+		values := s.formValues(form)
+		switch {
+		case exchange == nil:
+			return s.byKey(ctx, values)
+		case verify == nil:
+			return s.byExchange(ctx, values, who.Name)
+		}
+		return s.eitherWay(ctx, values, who.Name)
+	}
+}
+
+// byKey is login.verify: the key the person pasted, checked with the app.
+func (s *Service) byKey(ctx context.Context, values map[string]string) (signin.Grant, error) {
+	verify := s.Config.Login.Verify
+	if _, err := s.ask(ctx, &verify.Request, values, verify.Error, verify.Reason); err != nil {
+		return nil, err
+	}
+	return s.trimmed(values), nil
+}
+
+// byExchange is login.exchange: its steps, each taking what the next one and the grant need from the answer.
+func (s *Service) byExchange(ctx context.Context, values map[string]string, clientName string) (signin.Grant, error) {
+	exchange := s.Config.Login.Exchange
+	vars := map[string]string{}
+	for k, v := range values {
+		vars[k] = v
+	}
+	random := make([]byte, 2)
+	_, _ = rand.Read(random)
+	vars["client_name"] = clip(clientName, maxClientName)
+	vars["date"] = time.Now().Format("2006-01-02")
+	vars["random"] = hex.EncodeToString(random)
+	for _, step := range exchange.Steps {
+		if err := s.step(ctx, step, vars); err != nil {
+			return nil, err
+		}
+	}
+	out := s.trimmed(vars)
+	var names []string
+	fields := map[string]bool{}
+	for _, f := range exchange.Fields {
+		fields[f] = true
+	}
+	for _, f := range s.Config.Fields {
+		if fields[f.Name] && f.Type != "password" {
+			names = append(names, values[f.Name])
+		}
+	}
+	for k, v := range s.account(names) {
+		out[k] = v
+	}
+	return out, nil
+}
+
+// step is one of login.exchange's steps: its request, and what it takes from the answer into vars.
+func (s *Service) step(ctx context.Context, step config.Step, vars map[string]string) error {
+	exchange := s.Config.Login.Exchange
+	a, err := s.ask(ctx, &step.Request, vars, exchange.Error, exchange.Reason)
+	if err != nil {
+		return err
+	}
+	data, _ := a.data()
+	for _, take := range step.Take {
+		v, found := config.Pick(data, take.Value)
+		text, ok := config.PyStr(v)
+		if !found || !ok || text == "" {
+			return &signin.Rejected{Msg: "The login answer holds no " + pyRepr(take.Value) + "."}
+		}
+		vars[take.Key] = text
+	}
+	return nil
+}
+
+// eitherWay is login.verify and login.exchange on one form: the fields the person filled say which one they meant.
+func (s *Service) eitherWay(ctx context.Context, values map[string]string, clientName string) (signin.Grant, error) {
+	verify, exchange := s.Config.Login.Verify, s.Config.Login.Exchange
 	labels := map[string]string{}
 	for _, f := range s.Config.Fields {
 		labels[f.Name] = f.Label
 	}
-	byKey := func(ctx context.Context, values map[string]string) (signin.Grant, error) {
-		if _, err := s.ask(ctx, &verify.Request, values, verify.Error, verify.Reason); err != nil {
+	key, password := filled(values, verify.Fields), filled(values, exchange.Fields)
+	if key == password {
+		return nil, &signin.Rejected{Msg: fmt.Sprintf("Fill in either %s, or %s.", labelled(labels, verify.Fields),
+			labelled(labels, exchange.Fields))}
+	}
+	if key {
+		if err := missing(values, labels, verify.Fields); err != nil {
 			return nil, err
 		}
-		return s.trimmed(values), nil
+		// only this way's values: the other way's empty fields are no part of the grant
+		return s.byKey(ctx, only(values, verify.Fields))
 	}
-	byExchange := func(ctx context.Context, values map[string]string, clientName string) (signin.Grant, error) {
-		vars := map[string]string{}
-		for k, v := range values {
-			vars[k] = v
-		}
-		random := make([]byte, 2)
-		_, _ = rand.Read(random)
-		vars["client_name"] = clip(clientName, maxClientName)
-		vars["date"] = time.Now().Format("2006-01-02")
-		vars["random"] = hex.EncodeToString(random)
-		for _, step := range exchange.Steps {
-			a, err := s.ask(ctx, &step.Request, vars, exchange.Error, exchange.Reason)
-			if err != nil {
-				return nil, err
-			}
-			data, _ := a.data()
-			for _, take := range step.Take {
-				v, found := config.Pick(data, take.Value)
-				text, ok := config.PyStr(v)
-				if !found || !ok || text == "" {
-					return nil, &signin.Rejected{Msg: "The login answer holds no " + pyRepr(take.Value) + "."}
-				}
-				vars[take.Key] = text
-			}
-		}
-		out := s.trimmed(vars)
-		var names []string
-		fields := map[string]bool{}
-		for _, f := range exchange.Fields {
-			fields[f] = true
-		}
-		for _, f := range s.Config.Fields {
-			if fields[f.Name] && f.Type != "password" {
-				names = append(names, values[f.Name])
-			}
-		}
-		for k, v := range s.account(names) {
-			out[k] = v
-		}
-		return out, nil
+	optional := map[string]bool{}
+	for _, n := range exchange.Optional {
+		optional[n] = true
 	}
-	return func(ctx context.Context, form map[string]string, who signin.Client) (signin.Grant, error) {
-		values := s.formValues(form)
-		if verify == nil || exchange == nil {
-			if verify != nil {
-				return byKey(ctx, values)
-			}
-			return byExchange(ctx, values, who.Name)
+	var needed []string
+	for _, n := range exchange.Fields {
+		if !optional[n] {
+			needed = append(needed, n)
 		}
-		filled := func(names []string) bool {
-			for _, n := range names {
-				if strings.TrimSpace(values[n]) != "" {
-					return true
-				}
-			}
-			return false
-		}
-		key, password := filled(verify.Fields), filled(exchange.Fields)
-		if key == password {
-			names := func(ns []string) string {
-				out := make([]string, len(ns))
-				for i, n := range ns {
-					out[i] = labels[n]
-				}
-				return strings.Join(out, ", ")
-			}
-			return nil, &signin.Rejected{Msg: fmt.Sprintf("Fill in either %s, or %s.", names(verify.Fields), names(exchange.Fields))}
-		}
-		missing := func(names []string) error {
-			var empty []string
-			for _, n := range names {
-				if strings.TrimSpace(values[n]) == "" {
-					empty = append(empty, labels[n])
-				}
-			}
-			if len(empty) > 0 {
-				return &signin.Rejected{Msg: "Also fill in: " + strings.Join(empty, ", ") + "."}
-			}
-			return nil
-		}
-		only := func(names []string) map[string]string {
-			out := map[string]string{}
-			for _, n := range names {
-				out[n] = values[n]
-			}
-			return out
-		}
-		if key {
-			if err := missing(verify.Fields); err != nil {
-				return nil, err
-			}
-			// only this way's values: the other way's empty fields are no part of the grant
-			return byKey(ctx, only(verify.Fields))
-		}
-		optional := map[string]bool{}
-		for _, n := range exchange.Optional {
-			optional[n] = true
-		}
-		var needed []string
-		for _, n := range exchange.Fields {
-			if !optional[n] {
-				needed = append(needed, n)
-			}
-		}
-		if err := missing(needed); err != nil {
-			return nil, err
-		}
-		return byExchange(ctx, only(exchange.Fields), who.Name)
 	}
+	if err := missing(values, labels, needed); err != nil {
+		return nil, err
+	}
+	return s.byExchange(ctx, only(values, exchange.Fields), clientName)
+}
+
+// filled is whether any of the fields names was filled in.
+func filled(values map[string]string, names []string) bool {
+	for _, n := range names {
+		if strings.TrimSpace(values[n]) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// labelled is the fields' labels, in a list.
+func labelled(labels map[string]string, names []string) string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = labels[n]
+	}
+	return strings.Join(out, ", ")
+}
+
+// missing asks for the fields of names left empty.
+func missing(values, labels map[string]string, names []string) error {
+	var empty []string
+	for _, n := range names {
+		if strings.TrimSpace(values[n]) == "" {
+			empty = append(empty, labels[n])
+		}
+	}
+	if len(empty) > 0 {
+		return &signin.Rejected{Msg: "Also fill in: " + strings.Join(empty, ", ") + "."}
+	}
+	return nil
+}
+
+// only is the values of the fields names.
+func only(values map[string]string, names []string) map[string]string {
+	out := map[string]string{}
+	for _, n := range names {
+		out[n] = values[n]
+	}
+	return out
 }
 
 func pyRepr(s string) string {
@@ -577,162 +607,134 @@ func number(v any) (float64, bool) {
 // identity is login.oidc: who the provider signed in, and with credential the upstream's credential made for them.
 func (s *Service) identity() (func(context.Context, map[string]any, signin.Client) (signin.Grant, error), func(context.Context, signin.Grant) (signin.Grant, error)) {
 	o := s.Config.Login.Oidc
-	users, groups := map[string]bool{}, map[string]bool{}
-	for _, u := range o.AllowedUsers {
-		users[u] = true
-	}
-	for _, g := range o.AllowedGroups {
-		groups[g] = true
-	}
-	cred := o.Credential
-	mint := func(ctx context.Context, inputs map[string]string) (signin.Grant, error) {
-		a, err := s.send(ctx, &cred.Request, inputs)
-		if err != nil {
-			var te *transportError
-			if errors.As(err, &te) {
-				s.log.Warn("login: the credential URL is unreachable: " + te.kind)
-				return nil, unreachable
-			}
-			return nil, err
-		}
-		if !a.ok() {
-			return nil, &signin.Rejected{Msg: fmt.Sprintf("%s refused to create a login for %s (HTTP %d).", s.Config.ServiceName,
-				inputs[keyUser], a.status)}
-		}
-		data, _ := a.data()
-		obj, _ := data.(map[string]any)
-		token, ok := obj[cred.Token].(string)
-		if !ok || token == "" {
-			return nil, &signin.Rejected{Msg: "The answer holds no " + pyRepr(cred.Token) + "."}
-		}
-		out := signin.Grant{cred.Variable: token}
-		if e, ok := number(obj["expires_in"]); cred.Renew && ok && e > 0 {
-			out[expires] = strconv.FormatInt(int64(float64(time.Now().Unix())+e), 10)
-		}
-		return out, nil
-	}
+	users, groups := setOf(o.AllowedUsers), setOf(o.AllowedGroups)
 	check := func(ctx context.Context, claims map[string]any, _ signin.Client) (signin.Grant, error) {
 		name, _ := claims[o.UserClaim].(string)
 		name = strings.TrimSpace(name)
-		member := false
-		if gs, ok := claims["groups"].([]any); ok {
-			for _, g := range gs {
-				if gs, ok := g.(string); ok && groups[gs] {
-					member = true
-				}
-			}
-		}
+		list, _ := claims["groups"].([]any)
 		if name == "" {
 			return nil, &signin.Rejected{Msg: fmt.Sprintf("%s sent no %s for this account.", o.Name, o.UserClaim)}
 		}
-		if !users[name] && !member {
+		if !users[name] && !anyOf(list, groups) {
 			return nil, &signin.Rejected{Msg: fmt.Sprintf("%s may not use %s.", name, s.Config.ServiceName)}
 		}
 		if o.Link {
 			return nil, nil // allowed, and the key comes from the link (or is asked for once)
 		}
-		if cred == nil {
+		if o.Credential == nil {
 			return signin.Grant{keyUser: name}, nil
 		}
-		inputs := map[string]string{keyUser: name}
-		if o.UsesAccessToken() {
-			access, ok := claims["access_token"].(string)
-			if !ok || access == "" {
-				return nil, &signin.Rejected{Msg: fmt.Sprintf("%s sent no access token to create the %s login.", o.Name, s.Config.ServiceName)}
-			}
-			inputs["access_token"] = access
-		}
-		made, err := mint(ctx, inputs)
-		if err != nil {
-			return nil, err
-		}
-		out := signin.Grant{keyUser: name}
-		for k, v := range made {
-			out[k] = v
-		}
-		for k, v := range s.account([]string{name}) {
-			out[k] = v
-		}
-		if cred.Renew {
-			out[Renewable] = "1"
-		}
-		return out, nil
+		return s.credentialGrant(ctx, name, claims)
 	}
 	var remint func(context.Context, signin.Grant) (signin.Grant, error)
-	if cred != nil && cred.Renew {
-		remint = func(ctx context.Context, grant signin.Grant) (signin.Grant, error) {
-			user := grant[keyUser]
-			if grant[Renewable] != "1" || user == "" {
-				return nil, nil
-			}
-			made, err := mint(ctx, map[string]string{keyUser: user})
-			if err != nil {
-				return nil, err
-			}
-			out := signin.Grant{}
-			for k, v := range grant {
-				if k != expires {
-					out[k] = v
-				}
-			}
-			for k, v := range made {
-				out[k] = v
-			}
-			return out, nil
-		}
+	if o.Credential != nil && o.Credential.Renew {
+		remint = s.remint
 	}
 	return check, remint
+}
+
+// credentialGrant is the grant of someone the provider signed in, with the credential login.oidc.credential made for them.
+func (s *Service) credentialGrant(ctx context.Context, name string, claims map[string]any) (signin.Grant, error) {
+	o := s.Config.Login.Oidc
+	inputs := map[string]string{keyUser: name}
+	if o.UsesAccessToken() {
+		access, ok := claims["access_token"].(string)
+		if !ok || access == "" {
+			return nil, &signin.Rejected{Msg: fmt.Sprintf("%s sent no access token to create the %s login.", o.Name, s.Config.ServiceName)}
+		}
+		inputs["access_token"] = access
+	}
+	made, err := s.mint(ctx, inputs)
+	if err != nil {
+		return nil, err
+	}
+	out := signin.Grant{keyUser: name}
+	for k, v := range made {
+		out[k] = v
+	}
+	for k, v := range s.account([]string{name}) {
+		out[k] = v
+	}
+	if o.Credential.Renew {
+		out[Renewable] = "1"
+	}
+	return out, nil
+}
+
+// remint makes the credential of a renewable grant again.
+func (s *Service) remint(ctx context.Context, grant signin.Grant) (signin.Grant, error) {
+	user := grant[keyUser]
+	if grant[Renewable] != "1" || user == "" {
+		return nil, nil
+	}
+	made, err := s.mint(ctx, map[string]string{keyUser: user})
+	if err != nil {
+		return nil, err
+	}
+	out := signin.Grant{}
+	for k, v := range grant {
+		if k != expires {
+			out[k] = v
+		}
+	}
+	for k, v := range made {
+		out[k] = v
+	}
+	return out, nil
+}
+
+// mint is login.oidc.credential's request: the upstream's credential for the person in inputs.
+func (s *Service) mint(ctx context.Context, inputs map[string]string) (signin.Grant, error) {
+	cred := s.Config.Login.Oidc.Credential
+	a, err := s.send(ctx, &cred.Request, inputs)
+	if err != nil {
+		var te *transportError
+		if errors.As(err, &te) {
+			s.log.Warn("login: the credential URL is unreachable: " + te.kind)
+			return nil, unreachable
+		}
+		return nil, err
+	}
+	if !a.ok() {
+		return nil, &signin.Rejected{Msg: fmt.Sprintf("%s refused to create a login for %s (HTTP %d).", s.Config.ServiceName,
+			inputs[keyUser], a.status)}
+	}
+	data, _ := a.data()
+	obj, _ := data.(map[string]any)
+	token, ok := obj[cred.Token].(string)
+	if !ok || token == "" {
+		return nil, &signin.Rejected{Msg: "The answer holds no " + pyRepr(cred.Token) + "."}
+	}
+	out := signin.Grant{cred.Variable: token}
+	if e, ok := number(obj["expires_in"]); cred.Renew && ok && e > 0 {
+		out[expires] = strconv.FormatInt(int64(float64(time.Now().Unix())+e), 10)
+	}
+	return out, nil
+}
+
+// setOf is the names as a set.
+func setOf(names []string) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range names {
+		out[n] = true
+	}
+	return out
+}
+
+// anyOf is whether the list holds a text of the set.
+func anyOf(list []any, set map[string]bool) bool {
+	for _, x := range list {
+		if t, ok := x.(string); ok && set[t] {
+			return true
+		}
+	}
+	return false
 }
 
 // app is login.app: the token answer says who it is and holds the credential; both are taken by take.
 func (s *Service) app() (func(context.Context, map[string]any, signin.Client) (signin.Grant, error), func(context.Context, signin.Grant, map[string]any) (signin.Grant, error)) {
 	a := s.Config.Login.App
-	users, groups := map[string]bool{}, map[string]bool{}
-	for _, u := range a.AllowedUsers {
-		users[u] = true
-	}
-	for _, g := range a.AllowedGroups {
-		groups[g] = true
-	}
-	took := func(answer map[string]any, paths []config.Pair, what string) (signin.Grant, error) {
-		out := signin.Grant{}
-		for _, p := range paths {
-			v, found := config.Pick(answer, p.Value)
-			text, ok := "", false
-			if found {
-				switch t := v.(type) {
-				case string:
-					text, ok = t, true
-				case json.Number:
-					if !strings.ContainsAny(t.String(), ".eE") {
-						text, ok = t.String(), true
-					}
-				}
-			}
-			if !ok || strings.TrimSpace(text) == "" {
-				return nil, &signin.Rejected{Msg: fmt.Sprintf("%s gave no %s (%s), so %s cannot call it as this person.", a.Name, what,
-					pyRepr(p.Value), s.Config.ServiceName)}
-			}
-			if p.Key == keyUser {
-				text = strings.TrimSpace(text)
-			}
-			out[p.Key] = text
-		}
-		return out, nil
-	}
-	lifetime := func(answer map[string]any, kept string) signin.Grant {
-		out := signin.Grant{}
-		if n, ok := answer["refresh_token"].(string); ok && n != "" {
-			kept = n
-		}
-		if kept != "" {
-			out[refresh] = kept
-		}
-		if e, ok := number(answer["expires_in"]); ok && e > 0 {
-			out[expires] = strconv.FormatInt(int64(float64(time.Now().Unix())+e), 10)
-		}
-		return out
-	}
+	users, groups := setOf(a.AllowedUsers), setOf(a.AllowedGroups)
 	var userPath []config.Pair
 	for _, p := range a.Take {
 		if p.Key == keyUser {
@@ -740,27 +742,15 @@ func (s *Service) app() (func(context.Context, map[string]any, signin.Client) (s
 		}
 	}
 	check := func(_ context.Context, answer map[string]any, _ signin.Client) (signin.Grant, error) {
-		who, err := took(answer, userPath, "user name")
+		who, err := s.took(answer, userPath, "user name")
 		if err != nil {
 			return nil, err
 		}
 		user := who[keyUser]
-		member := false
-		if a.Groups != "" {
-			if found, ok := config.Pick(answer, a.Groups); ok {
-				if list, ok := found.([]any); ok {
-					for _, g := range list {
-						if gs, ok := g.(string); ok && groups[gs] {
-							member = true
-						}
-					}
-				}
-			}
-		}
-		if !users[user] && !member {
+		if !users[user] && !anyOf(groupList(answer, a.Groups), groups) {
 			return nil, &signin.Rejected{Msg: fmt.Sprintf("%s may not use %s.", user, s.Config.ServiceName)}
 		}
-		cred, err := took(answer, a.CredentialTake(), "credential")
+		cred, err := s.took(answer, a.CredentialTake(), "credential")
 		if err != nil {
 			return nil, err
 		}
@@ -773,7 +763,7 @@ func (s *Service) app() (func(context.Context, map[string]any, signin.Client) (s
 		return out, nil
 	}
 	renew := func(_ context.Context, grant signin.Grant, answer map[string]any) (signin.Grant, error) {
-		cred, err := took(answer, a.CredentialTake(), "credential")
+		cred, err := s.took(answer, a.CredentialTake(), "credential")
 		if err != nil {
 			return nil, err
 		}
@@ -791,6 +781,68 @@ func (s *Service) app() (func(context.Context, map[string]any, signin.Client) (s
 		return out, nil
 	}
 	return check, renew
+}
+
+// took is what login.app's take picks from the app's answer: each a text, or a whole number.
+func (s *Service) took(answer map[string]any, paths []config.Pair, what string) (signin.Grant, error) {
+	out := signin.Grant{}
+	for _, p := range paths {
+		v, found := config.Pick(answer, p.Value)
+		text, ok := "", false
+		if found {
+			text, ok = textOrWhole(v)
+		}
+		if !ok || strings.TrimSpace(text) == "" {
+			return nil, &signin.Rejected{Msg: fmt.Sprintf("%s gave no %s (%s), so %s cannot call it as this person.",
+				s.Config.Login.App.Name, what, pyRepr(p.Value), s.Config.ServiceName)}
+		}
+		if p.Key == keyUser {
+			text = strings.TrimSpace(text)
+		}
+		out[p.Key] = text
+	}
+	return out, nil
+}
+
+// groupList is the list at path in the answer, if there is one.
+func groupList(answer map[string]any, path string) []any {
+	if path == "" {
+		return nil
+	}
+	found, ok := config.Pick(answer, path)
+	if !ok {
+		return nil
+	}
+	list, _ := found.([]any)
+	return list
+}
+
+// textOrWhole is a text, or a whole number as its digits.
+func textOrWhole(v any) (string, bool) {
+	switch t := v.(type) {
+	case string:
+		return t, true
+	case json.Number:
+		if !strings.ContainsAny(t.String(), ".eE") {
+			return t.String(), true
+		}
+	}
+	return "", false
+}
+
+// lifetime is the refresh token and the expiry of an app's token answer; kept is the refresh token from before.
+func lifetime(answer map[string]any, kept string) signin.Grant {
+	out := signin.Grant{}
+	if n, ok := answer["refresh_token"].(string); ok && n != "" {
+		kept = n
+	}
+	if kept != "" {
+		out[refresh] = kept
+	}
+	if e, ok := number(answer["expires_in"]); ok && e > 0 {
+		out[expires] = strconv.FormatInt(int64(float64(time.Now().Unix())+e), 10)
+	}
+	return out
 }
 
 // Hooks is the sign-in of the config.

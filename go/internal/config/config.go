@@ -518,6 +518,17 @@ func known(where string, value any, have set) error {
 
 // check is what the file's shape can't say: how its parts fit together.
 func check(s *Service) error {
+	for _, c := range []func(*Service) error{checkWays, checkAlone, checkUsers, checkFormParts, checkHeaders, checkPlaceholders,
+		checkRequests} {
+		if err := c(s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkWays is login.oidc, login.app and login.email each on its own.
+func checkWays(s *Service) error {
 	login := &s.Login
 	if o := login.Oidc; o != nil {
 		if len(o.AllowedGroups) == 0 && len(o.AllowedUsers) == 0 {
@@ -552,6 +563,12 @@ func check(s *Service) error {
 				"the app as the address they proved")
 		}
 	}
+	return nil
+}
+
+// checkAlone is what a sign-in without a form check may not have, and what a form needs.
+func checkAlone(s *Service) error {
+	login := &s.Login
 	if login.FormKind() == "" {
 		way := login.Kind()
 		if len(s.Fields) > 0 {
@@ -568,6 +585,12 @@ func check(s *Service) error {
 	} else if len(s.Fields) == 0 {
 		return errorf("fields is empty: the login form needs at least one field")
 	}
+	return nil
+}
+
+// checkUsers is login.users, and the login forms that rule out an OpenAPI upstream.
+func checkUsers(s *Service) error {
+	login := &s.Login
 	if s.OpenAPI != nil && login.FormKind() == formUpstream {
 		return errorf("login.upstream checks a login with the upstream MCP server; with openapi use login.verify")
 	}
@@ -589,6 +612,12 @@ func check(s *Service) error {
 			}
 		}
 	}
+	return nil
+}
+
+// checkFormParts is the fields login.verify and login.exchange name: the form's own, and none in both.
+func checkFormParts(s *Service) error {
+	login := &s.Login
 	every := s.fieldNames()
 	type part struct {
 		way    string
@@ -619,6 +648,11 @@ func check(s *Service) error {
 				"fields they filled", strings.Join(shared.sorted(), ", "))
 		}
 	}
+	return nil
+}
+
+// checkHeaders is openapi.headers: none may carry the person's credential.
+func checkHeaders(s *Service) error {
 	if s.OpenAPI != nil {
 		headers := setOf("authorization")
 		for _, p := range s.UpstreamHeaders {
@@ -634,6 +668,12 @@ func check(s *Service) error {
 			return errorf("openapi.headers sets %s, which carries the person's credential", strings.Join(clash.sorted(), ", "))
 		}
 	}
+	return nil
+}
+
+// checkPlaceholders is the placeholders of vars, upstream_headers and revoke: each one known where it is used.
+func checkPlaceholders(s *Service) error {
+	login := &s.Login
 	have := s.GrantNames()
 	for _, v := range s.Vars {
 		if VarFunctions[v.Function] == nil {
@@ -672,6 +712,13 @@ func check(s *Service) error {
 			}
 		}
 	}
+	return nil
+}
+
+// checkRequests is the placeholders of the requests the sign-ins make.
+func checkRequests(s *Service) error {
+	login := &s.Login
+	every := s.fieldNames()
 	if o := login.Oidc; o != nil && o.Credential != nil {
 		if err := known("login.oidc.credential.request", o.Credential.Request.dump(), CredentialInputs); err != nil {
 			return err

@@ -119,39 +119,49 @@ func convert(n *yaml.Node, depth int) (any, error) {
 		}
 		return out, nil
 	case yaml.MappingNode:
-		out := &Map{Values: map[string]any{}}
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			k, err := convert(n.Content[i], depth+1)
-			if err != nil {
-				return nil, err
-			}
-			v, err := convert(n.Content[i+1], depth+1)
-			if err != nil {
-				return nil, err
-			}
-			ks, ok := k.(string)
-			if !ok {
-				// A key that is no text: pydantic refuses it where a text is expected, and so does the check here.
-				ks = fmt.Sprintf("\x00%v", k)
-			}
-			out.Set(ks, v)
-		}
-		return out, nil
+		return convertMap(n, depth)
 	case yaml.ScalarNode:
-		if n.Tag == "!!timestamp" {
-			return n.Value, nil
-		}
-		var v any
-		if err := n.Decode(&v); err != nil {
-			return nil, yamlError{fmt.Sprintf(": line %d", n.Line)}
-		}
-		switch t := v.(type) {
-		case int:
-			return int64(t), nil
-		case uint64:
-			return float64(t), nil
-		}
-		return v, nil
+		return convertScalar(n)
 	}
 	return nil, nil
+}
+
+// convertMap is a mapping, its keys in order; a key that is no text is kept as one that can't match a field.
+func convertMap(n *yaml.Node, depth int) (any, error) {
+	out := &Map{Values: map[string]any{}}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, err := convert(n.Content[i], depth+1)
+		if err != nil {
+			return nil, err
+		}
+		v, err := convert(n.Content[i+1], depth+1)
+		if err != nil {
+			return nil, err
+		}
+		ks, ok := k.(string)
+		if !ok {
+			// A key that is no text: pydantic refuses it where a text is expected, and so does the check here.
+			ks = fmt.Sprintf("\x00%v", k)
+		}
+		out.Set(ks, v)
+	}
+	return out, nil
+}
+
+// convertScalar is a scalar as Python's YAML loader reads it; a timestamp stays text.
+func convertScalar(n *yaml.Node) (any, error) {
+	if n.Tag == "!!timestamp" {
+		return n.Value, nil
+	}
+	var v any
+	if err := n.Decode(&v); err != nil {
+		return nil, yamlError{fmt.Sprintf(": line %d", n.Line)}
+	}
+	switch t := v.(type) {
+	case int:
+		return int64(t), nil
+	case uint64:
+		return float64(t), nil
+	}
+	return v, nil
 }

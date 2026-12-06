@@ -309,34 +309,14 @@ func (d *decoder) service(v any) *Service {
 			s.Instructions = &t
 		}
 	}
-	if v, p, ok := o.optional("fields"); ok {
-		if l, good := v.([]any); good {
-			for i, f := range l {
-				if field := d.formField(f, at(p, strconv.Itoa(i))); field != nil {
-					s.Fields = append(s.Fields, *field)
-				}
-			}
-		} else {
-			d.fail(p, "Input should be a valid list")
-		}
-	}
+	s.Fields = d.formFields(o)
 	if v, p, ok := o.optional("theme"); ok && v != nil {
 		s.Theme = d.theme(v, p)
 	}
 	if v, p, ok := o.optional("favicon"); ok && v != nil {
 		s.Favicon = d.httpURL(v, p)
 	}
-	icons := false
-	if v, p, ok := o.optional("icons"); ok {
-		if l, good := v.([]any); good {
-			icons = len(l) > 0
-			for i, x := range l {
-				d.icon(x, at(p, strconv.Itoa(i)))
-			}
-		} else {
-			d.fail(p, "Input should be a valid list")
-		}
-	}
+	icons := d.icons(o)
 	hint := false
 	if v, p, ok := o.optional("permission_hint"); ok && v != nil {
 		_, hint = d.str(v, p)
@@ -351,23 +331,7 @@ func (d *decoder) service(v any) *Service {
 		s.Revoke = d.request(v, p, "POST")
 	}
 	s.StaticTokens, _ = o.optStr("static_tokens", "")
-	if v, p, ok := o.optional("vars"); ok {
-		if m, good := v.(*Map); good {
-			for _, k := range m.Keys {
-				defs, good := d.strMap(m.Values[k], at(p, k))
-				if !good {
-					continue
-				}
-				va := Var{Name: k}
-				if len(defs) == 1 {
-					va.Function, va.Template = defs[0].Key, defs[0].Value
-				}
-				s.Vars = append(s.Vars, va)
-			}
-		} else {
-			d.fail(p, "Input should be a valid dictionary")
-		}
-	}
+	s.Vars = d.vars(o)
 	s.UpstreamHeaders = o.optMap("upstream_headers")
 	s.Health, _ = o.optStr("health", "")
 	if !o.done() {
@@ -379,6 +343,69 @@ func (d *decoder) service(v any) *Service {
 		d.valueError(nil, fmt.Errorf("icons and permission_hint need openapi: a proxied server answers for itself"))
 	}
 	return s
+}
+
+// formFields is the fields of the login form.
+func (d *decoder) formFields(o *obj) []FormField {
+	var out []FormField
+	v, p, ok := o.optional("fields")
+	if !ok {
+		return out
+	}
+	l, good := v.([]any)
+	if !good {
+		d.fail(p, "Input should be a valid list")
+		return out
+	}
+	for i, f := range l {
+		if field := d.formField(f, at(p, strconv.Itoa(i))); field != nil {
+			out = append(out, *field)
+		}
+	}
+	return out
+}
+
+// icons checks the icons, and is whether there are any.
+func (d *decoder) icons(o *obj) bool {
+	v, p, ok := o.optional("icons")
+	if !ok {
+		return false
+	}
+	l, good := v.([]any)
+	if !good {
+		d.fail(p, "Input should be a valid list")
+		return false
+	}
+	for i, x := range l {
+		d.icon(x, at(p, strconv.Itoa(i)))
+	}
+	return len(l) > 0
+}
+
+// vars is the variables the config defines, each from one function.
+func (d *decoder) vars(o *obj) []Var {
+	var out []Var
+	v, p, ok := o.optional("vars")
+	if !ok {
+		return out
+	}
+	m, good := v.(*Map)
+	if !good {
+		d.fail(p, "Input should be a valid dictionary")
+		return out
+	}
+	for _, k := range m.Keys {
+		defs, good := d.strMap(m.Values[k], at(p, k))
+		if !good {
+			continue
+		}
+		va := Var{Name: k}
+		if len(defs) == 1 {
+			va.Function, va.Template = defs[0].Key, defs[0].Value
+		}
+		out = append(out, va)
+	}
+	return out
 }
 
 func (d *decoder) icon(v any, path []string) {
@@ -731,9 +758,14 @@ func (d *decoder) login(v any, path []string) *Login {
 	if v, p, ok := o.optional(loginEmail); ok && v != nil {
 		l.Email = d.email(v, p)
 	}
-	if !o.done() {
-		return l
+	if o.done() {
+		d.loginShape(l, path)
 	}
+	return l
+}
+
+// loginShape is which sign-ins go together.
+func (d *decoder) loginShape(l *Login, path []string) {
 	var forms []string
 	for _, k := range FormKinds {
 		if l.has(k) {
@@ -758,7 +790,49 @@ func (d *decoder) login(v any, path []string) *Login {
 	case providers > 1:
 		d.valueError(path, fmt.Errorf("login takes one of oidc, app or email, not two"))
 	}
-	return l
+}
+
+// specHeaders checks openapi.headers, and is their names.
+func (d *decoder) specHeaders(o *obj) []string {
+	var names []string
+	v, p, ok := o.optional("headers")
+	if !ok {
+		return names
+	}
+	m, good := v.(*Map)
+	if !good {
+		d.fail(p, "Input should be a valid dictionary")
+		return names
+	}
+	for _, k := range m.Keys {
+		names = append(names, strings.TrimPrefix(k, "\x00"))
+		d.specHeader(m.Values[k], at(p, k))
+	}
+	return names
+}
+
+// specHeader is one of openapi.headers: a text, or a value with the match that takes the part to use.
+func (d *decoder) specHeader(v any, path []string) {
+	if _, isText := v.(string); isText {
+		return
+	}
+	if _, isMap := v.(*Map); !isMap {
+		d.fail(at(path, "str"), "Input should be a valid string")
+		d.fail(at(path, "SpecHeader"), "Input should be a valid dictionary or instance of SpecHeader")
+		return
+	}
+	ho := d.object(v, at(path, "SpecHeader"))
+	ho.reqStr("value")
+	match := ho.reqStr("match")
+	if !ho.done() {
+		return
+	}
+	re, err := regexp.Compile(match)
+	if err != nil {
+		d.valueError(at(path, "SpecHeader"), fmt.Errorf("match is not a regular expression: %s", err))
+	} else if re.NumSubexp() != 1 {
+		d.valueError(at(path, "SpecHeader"), fmt.Errorf("match needs exactly one group: the part of the value to use"))
+	}
 }
 
 // openapi checks the section of OpenAPI mode as the Python service does; phase 1 doesn't serve it.
@@ -780,36 +854,7 @@ func (d *decoder) openapi(v any, path []string) *OpenAPI {
 	o.optList("never_exposed")
 	o.optMap("guides")
 	o.optList("overlays")
-	if v, p, ok := o.optional("headers"); ok {
-		if m, good := v.(*Map); good {
-			for _, k := range m.Keys {
-				out.HeaderNames = append(out.HeaderNames, strings.TrimPrefix(k, "\x00"))
-				hv := m.Values[k]
-				if _, isText := hv.(string); isText {
-					continue
-				}
-				hp := at(p, k)
-				if _, isMap := hv.(*Map); !isMap {
-					d.fail(at(hp, "str"), "Input should be a valid string")
-					d.fail(at(hp, "SpecHeader"), "Input should be a valid dictionary or instance of SpecHeader")
-					continue
-				}
-				ho := d.object(hv, at(hp, "SpecHeader"))
-				ho.reqStr("value")
-				match := ho.reqStr("match")
-				if ho.done() {
-					re, err := regexp.Compile(match)
-					if err != nil {
-						d.valueError(at(hp, "SpecHeader"), fmt.Errorf("match is not a regular expression: %s", err))
-					} else if re.NumSubexp() != 1 {
-						d.valueError(at(hp, "SpecHeader"), fmt.Errorf("match needs exactly one group: the part of the value to use"))
-					}
-				}
-			}
-		} else {
-			d.fail(p, "Input should be a valid dictionary")
-		}
-	}
+	out.HeaderNames = d.specHeaders(o)
 	for _, name := range []string{"max_file_bytes", "max_upload_bytes"} {
 		if v, p, ok := o.optional(name); ok {
 			if n, good := d.integer(v, p); good && n <= 0 {

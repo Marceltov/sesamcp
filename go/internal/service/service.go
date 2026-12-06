@@ -132,15 +132,33 @@ func New(c *config.Config, dataDir string, log *slog.Logger) (*Service, error) {
 		signin.WriteJSON(w, 200, prm{resource, []string{provider.Issuer()}, []string{}, []string{"header"}},
 			"Cache-Control", "public, max-age=3600")
 	}, "GET, OPTIONS"))
-	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		if s.Health == "" {
+	mux.HandleFunc("/health", healthCheck(s.Health, upstream))
+	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		// Clients that take a connector's icon from its domain's favicon get the upstream app's.
+		if s.Favicon == "" {
+			signin.Empty(w, 404)
+			return
+		}
+		signin.Redirect(w, s.Favicon, 302)
+	})
+	gate := &gate{provider: provider, forwarder: forwarder, metadataURL: metadataURL}
+	mux.Handle(MCPPath, gate)
+	origin := strings.ToLower(urls.Origin(c.BaseURL))
+	handler := front(mux, origin)
+	return &Service{Handler: handler, Store: st, Provider: provider}, nil
+}
+
+// healthCheck answers /health: ok, and with a health URL whether the upstream answers it.
+func healthCheck(healthURL string, upstream *http.Client) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if healthURL == "" {
 			signin.WriteJSON(w, 200, map[string]string{"status": "ok"})
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		ok := false
-		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.Health, nil); err == nil {
+		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil); err == nil {
 			if resp, err := upstream.Do(req); err == nil {
 				resp.Body.Close()
 				ok = resp.StatusCode >= 200 && resp.StatusCode < 300
@@ -155,19 +173,13 @@ func New(c *config.Config, dataDir string, log *slog.Logger) (*Service, error) {
 			Upstream string `json:"upstream"`
 		}
 		signin.WriteJSON(w, 200, health{"ok", state})
-	})
-	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
-		// Clients that take a connector's icon from its domain's favicon get the upstream app's.
-		if s.Favicon == "" {
-			signin.Empty(w, 404)
-			return
-		}
-		signin.Redirect(w, s.Favicon, 302)
-	})
-	gate := &gate{provider: provider, forwarder: forwarder, metadataURL: metadataURL}
-	mux.Handle(MCPPath, gate)
-	origin := strings.ToLower(urls.Origin(c.BaseURL))
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	}
+}
+
+// front is in front of every route: the origin check of the MCP endpoint, a raw token made a bearer token, and
+// Starlette's 404.
+func front(mux *http.ServeMux, origin string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == MCPPath || strings.HasPrefix(r.URL.Path, MCPPath+"/") {
 			// A page of another site can't drive the MCP endpoint, whatever token it holds. A request without an Origin
 			// passes; one with another origin than ours, null included, is refused before any token is read.
@@ -191,8 +203,7 @@ func New(c *config.Config, dataDir string, log *slog.Logger) (*Service, error) {
 			return
 		}
 		h.ServeHTTP(w, r)
-	})
-	return &Service{Handler: handler, Store: st, Provider: provider}, nil
+	}
 }
 
 const invalidToken = "Authentication failed. The provided bearer token is invalid, expired, or no longer recognized by the server. " +

@@ -170,120 +170,149 @@ func fieldErr(errs *[]string, loc, msg string) { *errs = append(*errs, loc+": "+
 
 // readRegistration is OAuthClientMetadata.model_validate_json.
 func readRegistration(body []byte) (*ClientInfo, *string, string) {
-	var raw map[string]json.RawMessage
+	rr := &registration{}
 	d := json.NewDecoder(bytes.NewReader(body))
-	if err := d.Decode(&raw); err != nil || raw == nil {
+	if err := d.Decode(&rr.raw); err != nil || rr.raw == nil {
 		return nil, nil, "Invalid JSON: the body is no JSON object"
 	}
-	var errs []string
 	c := &ClientInfo{ResponseTypes: []string{paramCode}, GrantTypes: []string{grantAuthorizationCode, grantRefreshToken},
 		ApplicationType: "native"}
-	isNull := func(m json.RawMessage) bool { return string(bytes.TrimSpace(m)) == "null" }
-	text := func(name string, optional bool) (*string, bool) {
-		m, ok := raw[name]
-		if !ok || (optional && isNull(m)) {
-			return nil, ok
-		}
-		var s string
-		if json.Unmarshal(m, &s) != nil {
-			fieldErr(&errs, name, "Input should be a valid string")
-			return nil, true
-		}
-		return &s, true
-	}
-	list := func(name string) (*[]string, bool) {
-		m, ok := raw[name]
-		if !ok || isNull(m) {
-			return nil, ok
-		}
-		var items []json.RawMessage
-		if json.Unmarshal(m, &items) != nil {
-			fieldErr(&errs, name, "Input should be a valid list")
-			return nil, true
-		}
-		out := []string{}
-		for i, it := range items {
-			var s string
-			if json.Unmarshal(it, &s) != nil {
-				fieldErr(&errs, fmt.Sprintf("%s.%d", name, i), "Input should be a valid string")
-				continue
-			}
-			out = append(out, s)
-		}
-		return &out, true
-	}
-	if l, ok := list("response_types"); ok && l != nil {
+	if l, ok := rr.list("response_types"); ok && l != nil {
 		c.ResponseTypes = *l
 	} else if ok {
-		fieldErr(&errs, "response_types", "Input should be a valid list")
+		rr.fail("response_types", "Input should be a valid list")
 	}
-	c.Scope, _ = text("scope", true)
-	c.ClientName, _ = text("client_name", true)
+	c.Scope, _ = rr.text("scope", true)
+	c.ClientName, _ = rr.text("client_name", true)
 	for name, at := range map[string]**string{"client_uri": &c.ClientURI, "logo_uri": &c.LogoURI, "tos_uri": &c.TosURI,
 		"policy_uri": &c.PolicyURI, "jwks_uri": &c.JwksURI} {
-		s, _ := text(name, true)
-		if s == nil || *s == "" {
-			continue
+		if n := rr.url(name); n != nil {
+			*at = n
 		}
-		n, ok := urls.HTTPURL(*s)
-		if !ok {
-			fieldErr(&errs, name, "Input should be a valid URL")
-			continue
-		}
-		*at = &n
 	}
-	c.Contacts, _ = list("contacts")
-	if m, ok := raw["jwks"]; ok && !isNull(m) {
+	c.Contacts, _ = rr.list("contacts")
+	if m, ok := rr.raw["jwks"]; ok && !isNull(m) {
 		var v any
 		_ = json.Unmarshal(m, &v)
 		c.Jwks = v
 	}
-	c.SoftwareID, _ = text("software_id", true)
-	c.SoftwareVersion, _ = text("software_version", true)
-	if m, ok := raw["redirect_uris"]; !ok {
-		fieldErr(&errs, "redirect_uris", "Field required")
-	} else if !isNull(m) {
-		l, _ := list("redirect_uris")
-		if l != nil {
-			if len(*l) == 0 {
-				fieldErr(&errs, "redirect_uris", "List should have at least 1 item after validation, not 0")
-			}
-			norm := []string{}
-			for i, u := range *l {
-				n, ok := urls.AnyURL(u)
-				if !ok {
-					fieldErr(&errs, fmt.Sprintf("redirect_uris.%d", i), "Input should be a valid URL")
-					continue
-				}
-				norm = append(norm, n)
-			}
-			c.RedirectURIs = &norm
-		}
-	}
-	method, _ := text("token_endpoint_auth_method", true)
+	c.SoftwareID, _ = rr.text("software_id", true)
+	c.SoftwareVersion, _ = rr.text("software_version", true)
+	c.RedirectURIs = rr.redirectURIs()
+	method, _ := rr.text("token_endpoint_auth_method", true)
 	if method != nil {
 		switch *method {
 		case authNone, authClientSecretPost, authClientSecretBasic, "private_key_jwt":
 			c.TokenEndpointAuthMethod = *method
 		default:
-			fieldErr(&errs, "token_endpoint_auth_method", "Input should be 'none', 'client_secret_post', 'client_secret_basic' or 'private_key_jwt'")
+			rr.fail("token_endpoint_auth_method", "Input should be 'none', 'client_secret_post', 'client_secret_basic' or 'private_key_jwt'")
 		}
 	}
-	if l, ok := list("grant_types"); ok && l != nil {
+	if l, ok := rr.list("grant_types"); ok && l != nil {
 		c.GrantTypes = *l
 	} else if ok {
-		fieldErr(&errs, "grant_types", "Input should be a valid list")
+		rr.fail("grant_types", "Input should be a valid list")
 	}
-	if a, ok := text("application_type", false); ok && a != nil {
+	if a, ok := rr.text("application_type", false); ok && a != nil {
 		if *a != "web" && *a != "native" {
-			fieldErr(&errs, "application_type", "Input should be 'web' or 'native'")
+			rr.fail("application_type", "Input should be 'web' or 'native'")
 		}
 		c.ApplicationType = *a
 	}
-	if len(errs) > 0 {
-		return nil, nil, strings.Join(errs, "\n")
+	if len(rr.errs) > 0 {
+		return nil, nil, strings.Join(rr.errs, "\n")
 	}
 	return c, method, ""
+}
+
+// registration is a registration's JSON being read, and what was wrong with it so far.
+type registration struct {
+	raw  map[string]json.RawMessage
+	errs []string
+}
+
+func (rr *registration) fail(loc, msg string) { fieldErr(&rr.errs, loc, msg) }
+
+func isNull(m json.RawMessage) bool { return string(bytes.TrimSpace(m)) == "null" }
+
+// text is the string name; with optional a null is no value. ok is whether the key is there.
+func (rr *registration) text(name string, optional bool) (*string, bool) {
+	m, ok := rr.raw[name]
+	if !ok || (optional && isNull(m)) {
+		return nil, ok
+	}
+	var s string
+	if json.Unmarshal(m, &s) != nil {
+		rr.fail(name, "Input should be a valid string")
+		return nil, true
+	}
+	return &s, true
+}
+
+// list is the list of strings name; a null is no value. ok is whether the key is there.
+func (rr *registration) list(name string) (*[]string, bool) {
+	m, ok := rr.raw[name]
+	if !ok || isNull(m) {
+		return nil, ok
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(m, &items) != nil {
+		rr.fail(name, "Input should be a valid list")
+		return nil, true
+	}
+	out := []string{}
+	for i, it := range items {
+		var s string
+		if json.Unmarshal(it, &s) != nil {
+			rr.fail(fmt.Sprintf("%s.%d", name, i), "Input should be a valid string")
+			continue
+		}
+		out = append(out, s)
+	}
+	return &out, true
+}
+
+// url is the http(s) URL name, normalized; an empty one is none.
+func (rr *registration) url(name string) *string {
+	s, _ := rr.text(name, true)
+	if s == nil || *s == "" {
+		return nil
+	}
+	n, ok := urls.HTTPURL(*s)
+	if !ok {
+		rr.fail(name, "Input should be a valid URL")
+		return nil
+	}
+	return &n
+}
+
+// redirectURIs is redirect_uris, required: at least one, each a URL, normalized.
+func (rr *registration) redirectURIs() *[]string {
+	m, ok := rr.raw["redirect_uris"]
+	if !ok {
+		rr.fail("redirect_uris", "Field required")
+		return nil
+	}
+	if isNull(m) {
+		return nil
+	}
+	l, _ := rr.list("redirect_uris")
+	if l == nil {
+		return nil
+	}
+	if len(*l) == 0 {
+		rr.fail("redirect_uris", "List should have at least 1 item after validation, not 0")
+	}
+	norm := []string{}
+	for i, u := range *l {
+		n, ok := urls.AnyURL(u)
+		if !ok {
+			rr.fail(fmt.Sprintf("redirect_uris.%d", i), "Input should be a valid URL")
+			continue
+		}
+		norm = append(norm, n)
+	}
+	return &norm
 }
 
 func (p *Provider) register(w http.ResponseWriter, r *http.Request) {
@@ -449,67 +478,93 @@ func redirectWith(base string, params ...[2]string) string {
 }
 
 func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
-	var params lastValues
+	params, ok := authorizeParams(w, r)
+	if !ok {
+		return
+	}
+	a := &authorizeAnswer{p: p, w: w, params: params}
+	a.state, a.hasState = params.get(paramState)
+	req, errs, unsupported := readAuthorizeRequest(params)
+	if len(errs) > 0 {
+		code := "invalid_request"
+		if unsupported {
+			code = "unsupported_response_type"
+		}
+		a.answer(code, strings.Join(errs, "\n"), true)
+		return
+	}
+	client := p.client(req.clientID)
+	a.client = client
+	if client == nil {
+		a.answer("invalid_request", fmt.Sprintf("Client ID '%s' not found", req.clientID), false)
+		return
+	}
+	to, problem := validRedirect(client, req.redirectURI)
+	if problem != "" {
+		a.answer("invalid_request", problem, true)
+		return
+	}
+	a.redirect = to
+	var scopes []string
+	if s, ok := params.get("scope"); ok {
+		if bad := unregisteredScope(client, s); bad != "" {
+			a.answer("invalid_scope", "Client was not registered with scope "+bad, true)
+			return
+		}
+		scopes = strings.Split(s, " ")
+	}
+	var st, resource *string
+	if a.hasState {
+		st = &a.state
+	}
+	if res, ok := params.get("resource"); ok {
+		resource = &res
+	}
+	pendingID := tokenURLSafe(32)
+	if err := p.Store.Put("pending", pendingID, pending{ClientID: client.ClientID, Params: Params{State: st, Scopes: scopes,
+		CodeChallenge: req.challenge, RedirectURI: to, Explicit: req.redirectURI != nil, Resource: resource}}, pendingTTL); err != nil {
+		a.answer("server_error", "An unexpected error occurred", true)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	Redirect(w, p.base+"/login?id="+pendingID, 302)
+}
+
+// authorizeParams is /authorize's parameters: the query of a GET, the form of a POST.
+func authorizeParams(w http.ResponseWriter, r *http.Request) (lastValues, bool) {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		params = lastOf(r.URL.Query())
+		return lastOf(r.URL.Query()), true
 	case http.MethodPost:
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		_ = r.ParseForm()
-		params = lastOf(r.PostForm)
-	default:
-		Empty(w, http.StatusMethodNotAllowed)
-		return
+		return lastOf(r.PostForm), true
 	}
-	var client *ClientInfo
-	redirect := ""
-	state, hasState := params.get(paramState)
-	answer := func(code, msg string, loadClient bool) {
-		if client == nil && loadClient {
-			client = p.client(params[paramClientID])
-		}
-		if redirect == "" && client != nil {
-			raw, given := params.get(paramRedirectURI)
-			var uri *string
-			ok := true
-			if given {
-				n, good := urls.AnyURL(raw)
-				ok, uri = good, &n
-			}
-			if ok {
-				if to, err := validRedirect(client, uri); err == "" {
-					redirect = to
-				}
-			}
-		}
-		body := map[string]string{paramError: code, paramErrorDescription: msg}
-		pairs := [][2]string{{paramError, code}, {paramErrorDescription, msg}}
-		if hasState {
-			body[paramState] = state
-			pairs = append(pairs, [2]string{paramState, state})
-		}
-		if redirect != "" && client != nil {
-			w.Header().Set("Cache-Control", "no-store")
-			Redirect(w, redirectWith(redirect, pairs...), 302)
-			return
-		}
-		WriteJSON(w, 400, orderedError(code, msg, state, hasState), "Cache-Control", "no-store")
-	}
-	// AuthorizationRequest's checks, in its field order
-	var errs []string
+	Empty(w, http.StatusMethodNotAllowed)
+	return nil, false
+}
+
+// authorizeRequest is what AuthorizationRequest's checks let through.
+type authorizeRequest struct {
+	clientID    string
+	redirectURI *string
+	challenge   string
+}
+
+// readAuthorizeRequest is AuthorizationRequest's checks, in its field order; unsupported is a response type other than code.
+func readAuthorizeRequest(params lastValues) (req authorizeRequest, errs []string, unsupported bool) {
 	clientID, ok := params.get(paramClientID)
 	if !ok {
 		fieldErr(&errs, paramClientID, "Field required")
 	}
-	var redirectURI *string
+	req.clientID = clientID
 	if raw, ok := params.get(paramRedirectURI); ok {
 		if n, good := urls.AnyURL(raw); good {
-			redirectURI = &n
+			req.redirectURI = &n
 		} else {
 			fieldErr(&errs, paramRedirectURI, "Input should be a valid URL")
 		}
 	}
-	unsupported := false
 	if rt, ok := params.get("response_type"); !ok {
 		fieldErr(&errs, "response_type", "Field required")
 	} else if rt != paramCode {
@@ -520,57 +575,74 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		fieldErr(&errs, "code_challenge", "Field required")
 	}
+	req.challenge = challenge
 	if m, ok := params.get("code_challenge_method"); ok && m != pkceS256 {
 		fieldErr(&errs, "code_challenge_method", "Input should be 'S256'")
 	}
-	if len(errs) > 0 {
-		code := "invalid_request"
-		if unsupported {
-			code = "unsupported_response_type"
+	return req, errs, unsupported
+}
+
+// unregisteredScope is the first of the scopes asked for the client wasn't registered with, if any.
+func unregisteredScope(client *ClientInfo, asked string) string {
+	allowed := []string{}
+	if client.Scope != nil {
+		allowed = strings.Split(*client.Scope, " ")
+	}
+	for _, sc := range strings.Split(asked, " ") {
+		if !contains(allowed, sc) {
+			return sc
 		}
-		answer(code, strings.Join(errs, "\n"), true)
+	}
+	return ""
+}
+
+// authorizeAnswer is how /authorize refuses: to the client's redirect URI once that is known to be the client's, else
+// with a page of JSON.
+type authorizeAnswer struct {
+	p        *Provider
+	w        http.ResponseWriter
+	params   lastValues
+	client   *ClientInfo
+	redirect string
+	state    string
+	hasState bool
+}
+
+func (a *authorizeAnswer) answer(code, msg string, loadClient bool) {
+	if a.client == nil && loadClient {
+		a.client = a.p.client(a.params[paramClientID])
+	}
+	if a.redirect == "" && a.client != nil {
+		a.redirect = a.givenRedirect()
+	}
+	pairs := [][2]string{{paramError, code}, {paramErrorDescription, msg}}
+	if a.hasState {
+		pairs = append(pairs, [2]string{paramState, a.state})
+	}
+	if a.redirect != "" && a.client != nil {
+		a.w.Header().Set("Cache-Control", "no-store")
+		Redirect(a.w, redirectWith(a.redirect, pairs...), 302)
 		return
 	}
-	client = p.client(clientID)
-	if client == nil {
-		answer("invalid_request", fmt.Sprintf("Client ID '%s' not found", clientID), false)
-		return
-	}
-	to, problem := validRedirect(client, redirectURI)
-	if problem != "" {
-		answer("invalid_request", problem, true)
-		return
-	}
-	redirect = to
-	var scopes []string
-	if s, ok := params.get("scope"); ok {
-		allowed := []string{}
-		if client.Scope != nil {
-			allowed = strings.Split(*client.Scope, " ")
+	WriteJSON(a.w, 400, orderedError(code, msg, a.state, a.hasState), "Cache-Control", "no-store")
+}
+
+// givenRedirect is the redirect URI asked for, if it is one of the client's; "" if not.
+func (a *authorizeAnswer) givenRedirect() string {
+	raw, given := a.params.get(paramRedirectURI)
+	var uri *string
+	if given {
+		n, good := urls.AnyURL(raw)
+		if !good {
+			return ""
 		}
-		for _, sc := range strings.Split(s, " ") {
-			if !contains(allowed, sc) {
-				answer("invalid_scope", "Client was not registered with scope "+sc, true)
-				return
-			}
-		}
-		scopes = strings.Split(s, " ")
+		uri = &n
 	}
-	var st, resource *string
-	if hasState {
-		st = &state
+	to, err := validRedirect(a.client, uri)
+	if err != "" {
+		return ""
 	}
-	if res, ok := params.get("resource"); ok {
-		resource = &res
-	}
-	pendingID := tokenURLSafe(32)
-	if err := p.Store.Put("pending", pendingID, pending{ClientID: client.ClientID, Params: Params{State: st, Scopes: scopes,
-		CodeChallenge: challenge, RedirectURI: to, Explicit: redirectURI != nil, Resource: resource}}, pendingTTL); err != nil {
-		answer("server_error", "An unexpected error occurred", true)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	Redirect(w, p.base+"/login?id="+pendingID, 302)
+	return to
 }
 
 func orderedError(code, msg, state string, hasState bool) any {
@@ -687,7 +759,47 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, 401, errInvalidClient, problem)
 		return
 	}
-	grantType, ok := form.get(paramGrantType)
+	grantType, _ := form.get(paramGrantType)
+	if errs := tokenRequestErrors(form); len(errs) > 0 {
+		tokenError(w, 400, "invalid_request", strings.Join(errs, "\n"))
+		return
+	}
+	if !contains(c.GrantTypes, grantType) {
+		tokenError(w, 400, "unsupported_grant_type", fmt.Sprintf("Unsupported grant type (supported grant types are %s)", pyList(c.GrantTypes)))
+		return
+	}
+	var out map[string]any
+	var refused *tokenRefusal
+	switch grantType {
+	case grantAuthorizationCode:
+		out, refused = p.codeGrant(c, form)
+	case grantRefreshToken:
+		out, refused = p.refreshGrant(c, form)
+	default:
+		refused = &tokenRefusal{"unsupported_grant_type", "The JWT bearer grant is not supported by this authorization server"}
+	}
+	if refused != nil {
+		tokenError(w, 400, refused.code, refused.msg)
+		return
+	}
+	//nolint:tagliatelle // RFC 6749 (5.1) names these fields
+	type success struct {
+		AccessToken  string `json:"access_token"`
+		TokenType    string `json:"token_type"`
+		ExpiresIn    int    `json:"expires_in"`
+		Scope        string `json:"scope,omitempty"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	scope, _ := out["scope"].(string)
+	WriteJSON(w, 200, success{out["access_token"].(string), "Bearer", out["expires_in"].(int), scope, out[grantRefreshToken].(string)},
+		"Cache-Control", "no-store", "Pragma", "no-cache")
+}
+
+// tokenRefusal is a token request refused with 400: its error code and description.
+type tokenRefusal struct{ code, msg string }
+
+// tokenRequestErrors is TokenRequest's checks: the fields its grant type needs.
+func tokenRequestErrors(form lastValues) []string {
 	var errs []string
 	need := func(names ...string) {
 		for _, n := range names {
@@ -696,6 +808,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	grantType, ok := form.get(paramGrantType)
 	switch {
 	case !ok:
 		errs = append(errs, ": Unable to extract tag using discriminator 'grant_type'")
@@ -714,105 +827,77 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		errs = append(errs, fmt.Sprintf(": Input tag '%s' found using 'grant_type' does not match any of the expected tags: "+
 			"'authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'", grantType))
 	}
-	if len(errs) > 0 {
-		tokenError(w, 400, "invalid_request", strings.Join(errs, "\n"))
-		return
+	return errs
+}
+
+// codeGrant is the authorization_code grant: the code, once, for the client it was made for, with the right verifier.
+func (p *Provider) codeGrant(c *ClientInfo, form lastValues) (map[string]any, *tokenRefusal) {
+	var entry codeEntry
+	if !p.Store.Get("codes", form[paramCode], &entry) || entry.Code.ClientID != c.ClientID || entry.Code.ClientID != form[paramClientID] {
+		return nil, &tokenRefusal{errInvalidGrant, "authorization code does not exist"}
 	}
-	if !contains(c.GrantTypes, grantType) {
-		tokenError(w, 400, "unsupported_grant_type", fmt.Sprintf("Unsupported grant type (supported grant types are %s)", pyList(c.GrantTypes)))
-		return
+	if entry.Code.ExpiresAt < float64(time.Now().Unix()) {
+		return nil, &tokenRefusal{errInvalidGrant, "authorization code has expired"}
 	}
-	var out map[string]any
-	switch grantType {
-	case grantAuthorizationCode:
-		var entry codeEntry
-		if !p.Store.Get("codes", form[paramCode], &entry) || entry.Code.ClientID != c.ClientID || entry.Code.ClientID != form[paramClientID] {
-			tokenError(w, 400, "invalid_grant", "authorization code does not exist")
-			return
+	given, hasGiven := form.get(paramRedirectURI)
+	if hasGiven {
+		given, _ = urls.AnyURL(given)
+	}
+	if entry.Code.Explicit != hasGiven || (hasGiven && given != entry.Code.Redirect) {
+		return nil, &tokenRefusal{"invalid_request", "redirect_uri did not match the one used when creating auth code"}
+	}
+	sum := sha256.Sum256([]byte(form["code_verifier"]))
+	if base64.RawURLEncoding.EncodeToString(sum[:]) != entry.Code.Challenge {
+		return nil, &tokenRefusal{errInvalidGrant, "incorrect code_verifier"}
+	}
+	p.counting.Lock() // of two that come at once, one gets tokens
+	var again codeEntry
+	found := p.Store.Get("codes", entry.Code.Code, &again)
+	if found {
+		p.Store.Delete("codes", entry.Code.Code)
+	}
+	p.counting.Unlock()
+	if !found {
+		return nil, &tokenRefusal{errInvalidGrant, "Authorization code not found or already used."}
+	}
+	return p.issue(c.ClientID, entry.Code.Scopes, again.Grant, entry.Code.Resource), nil
+}
+
+// refreshGrant is the refresh_token grant: a new pair for the old one, which dies; the scopes at most the old ones.
+func (p *Provider) refreshGrant(c *ClientInfo, form lastValues) (map[string]any, *tokenRefusal) {
+	token := form[grantRefreshToken]
+	var data tokenEntry
+	if !p.Store.Get("refresh", token, &data) || data.ClientID != c.ClientID || data.ClientID != form[paramClientID] {
+		return nil, &tokenRefusal{errInvalidGrant, "refresh token does not exist"}
+	}
+	if data.ExpiresAt != 0 && data.ExpiresAt < time.Now().Unix() {
+		return nil, &tokenRefusal{errInvalidGrant, "refresh token has expired"}
+	}
+	scopes := data.Scopes
+	if s := form["scope"]; s != "" {
+		scopes = strings.Split(s, " ")
+	}
+	for _, s := range scopes {
+		if !contains(data.Scopes, s) {
+			return nil, &tokenRefusal{"invalid_scope", fmt.Sprintf("cannot request scope `%s` not provided by refresh token", s)}
 		}
-		if entry.Code.ExpiresAt < float64(time.Now().Unix()) {
-			tokenError(w, 400, "invalid_grant", "authorization code has expired")
-			return
-		}
-		given, hasGiven := form.get(paramRedirectURI)
-		if hasGiven {
-			given, _ = urls.AnyURL(given)
-		}
-		if entry.Code.Explicit != hasGiven || (hasGiven && given != entry.Code.Redirect) {
-			tokenError(w, 400, "invalid_request", "redirect_uri did not match the one used when creating auth code")
-			return
-		}
-		sum := sha256.Sum256([]byte(form["code_verifier"]))
-		if base64.RawURLEncoding.EncodeToString(sum[:]) != entry.Code.Challenge {
-			tokenError(w, 400, "invalid_grant", "incorrect code_verifier")
-			return
-		}
-		p.counting.Lock() // of two that come at once, one gets tokens
-		var again codeEntry
-		found := p.Store.Get("codes", entry.Code.Code, &again)
-		if found {
-			p.Store.Delete("codes", entry.Code.Code)
-		}
+	}
+	if !p.forUs(data.Resource) {
+		// Bound to another server, or to our old URL (base URL changed): the client signs in again.
+		return nil, &tokenRefusal{errInvalidGrant, "Refresh token was issued for another resource."}
+	}
+	p.counting.Lock() // of two that come at once, one gets the new pair
+	var again tokenEntry
+	if !p.Store.Get("refresh", token, &again) {
 		p.counting.Unlock()
-		if !found {
-			tokenError(w, 400, "invalid_grant", "Authorization code not found or already used.")
-			return
-		}
-		out = p.issue(c.ClientID, entry.Code.Scopes, again.Grant, entry.Code.Resource)
-	case grantRefreshToken:
-		token := form[grantRefreshToken]
-		var data tokenEntry
-		if !p.Store.Get("refresh", token, &data) || data.ClientID != c.ClientID || data.ClientID != form[paramClientID] {
-			tokenError(w, 400, "invalid_grant", "refresh token does not exist")
-			return
-		}
-		if data.ExpiresAt != 0 && data.ExpiresAt < time.Now().Unix() {
-			tokenError(w, 400, "invalid_grant", "refresh token has expired")
-			return
-		}
-		scopes := data.Scopes
-		if s := form["scope"]; s != "" {
-			scopes = strings.Split(s, " ")
-		}
-		for _, s := range scopes {
-			if !contains(data.Scopes, s) {
-				tokenError(w, 400, "invalid_scope", fmt.Sprintf("cannot request scope `%s` not provided by refresh token", s))
-				return
-			}
-		}
-		if !p.forUs(data.Resource) {
-			// Bound to another server, or to our old URL (base URL changed): the client signs in again.
-			tokenError(w, 400, "invalid_grant", "Refresh token was issued for another resource.")
-			return
-		}
-		p.counting.Lock() // of two that come at once, one gets the new pair
-		var again tokenEntry
-		if !p.Store.Get("refresh", token, &again) {
-			p.counting.Unlock()
-			tokenError(w, 400, "invalid_grant", "Refresh token not found or already used.")
-			return
-		}
-		p.drop(data.Access, token) // rotate: the old pair dies, the grant lives on
-		p.counting.Unlock()
-		if form["scope"] == "" {
-			scopes = data.Scopes
-		}
-		out = p.issue(c.ClientID, scopes, data.Grant, data.Resource)
-	default:
-		tokenError(w, 400, "unsupported_grant_type", "The JWT bearer grant is not supported by this authorization server")
-		return
+		return nil, &tokenRefusal{errInvalidGrant, "Refresh token not found or already used."}
 	}
-	//nolint:tagliatelle // RFC 6749 (5.1) names these fields
-	type success struct {
-		AccessToken  string `json:"access_token"`
-		TokenType    string `json:"token_type"`
-		ExpiresIn    int    `json:"expires_in"`
-		Scope        string `json:"scope,omitempty"`
-		RefreshToken string `json:"refresh_token"`
+	p.drop(data.Access, token) // rotate: the old pair dies, the grant lives on
+	p.counting.Unlock()
+	if form["scope"] == "" {
+		scopes = data.Scopes
 	}
-	scope, _ := out["scope"].(string)
-	WriteJSON(w, 200, success{out["access_token"].(string), "Bearer", out["expires_in"].(int), scope, out[grantRefreshToken].(string)},
-		"Cache-Control", "no-store", "Pragma", "no-cache")
+	return p.issue(c.ClientID, scopes, data.Grant, data.Resource), nil
 }
 
 // -- /revoke ---------------------------------------------------------------------------------------

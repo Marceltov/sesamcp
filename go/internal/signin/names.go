@@ -19,6 +19,7 @@ const (
 	authClientSecretBasic = "client_secret_basic"
 
 	errInvalidClient = "invalid_client"
+	errInvalidGrant  = "invalid_grant"
 	pkceS256         = "S256"
 
 	// keyEmail is the email way of signing in: its form field, its link kind and its grant's key.

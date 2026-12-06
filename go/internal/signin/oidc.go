@@ -464,22 +464,7 @@ func (c *OidcClient) verify(ctx context.Context, token, nonce string) (map[strin
 	if err != nil {
 		return nil, failed("DecodeError")
 	}
-	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	good := false
-	switch k := key.(type) {
-	case *rsa.PublicKey:
-		switch alg {
-		case "RS256":
-			good = rsa.VerifyPKCS1v15(k, crypto.SHA256, digest[:], sig) == nil
-		case "PS256":
-			good = rsa.VerifyPSS(k, crypto.SHA256, digest[:], sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthAuto}) == nil
-		}
-	case *ecdsa.PublicKey:
-		if alg == "ES256" && len(sig) == 64 {
-			good = ecdsa.Verify(k, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
-		}
-	}
-	if !good {
+	if !signed(key, alg, parts[0]+"."+parts[1], sig) {
 		return nil, failed("InvalidSignatureError")
 	}
 	rawClaims, err := b64(parts[1])
@@ -497,44 +482,10 @@ func (c *OidcClient) verify(ctx context.Context, token, nonce string) (map[strin
 			return nil, failed("MissingRequiredClaimError")
 		}
 	}
-	now := float64(time.Now().Unix())
-	exp, ok := number(claims["exp"])
-	if !ok {
-		return nil, failed("DecodeError")
+	if kind := timesWrong(claims); kind != "" {
+		return nil, failed(kind)
 	}
-	if exp <= now-leeway {
-		return nil, failed("ExpiredSignatureError")
-	}
-	iat, ok := number(claims["iat"])
-	if !ok {
-		return nil, failed("InvalidIssuedAtError")
-	}
-	if iat > now+leeway {
-		return nil, failed("ImmatureSignatureError")
-	}
-	if nbf, present := claims["nbf"]; present {
-		n, ok := number(nbf)
-		if !ok {
-			return nil, failed("DecodeError")
-		}
-		if n > now+leeway {
-			return nil, failed("ImmatureSignatureError")
-		}
-	}
-	switch aud := claims["aud"].(type) {
-	case string:
-		if aud != c.login.ClientID {
-			return nil, failed("InvalidAudienceError")
-		}
-	case []any:
-		found := false
-		for _, a := range aud {
-			found = found || a == c.login.ClientID
-		}
-		if !found {
-			return nil, failed("InvalidAudienceError")
-		}
-	default:
+	if !forAudience(claims["aud"], c.login.ClientID) {
 		return nil, failed("InvalidAudienceError")
 	}
 	if iss, _ := claims["iss"].(string); iss != meta["issuer"] {
@@ -545,6 +496,69 @@ func (c *OidcClient) verify(ctx context.Context, token, nonce string) (map[strin
 		return nil, failed("nonce")
 	}
 	return claims, nil
+}
+
+// signed is whether sig is key's signature of the signing input, with alg.
+func signed(key any, alg, input string, sig []byte) bool {
+	digest := sha256.Sum256([]byte(input))
+	switch k := key.(type) {
+	case *rsa.PublicKey:
+		switch alg {
+		case "RS256":
+			return rsa.VerifyPKCS1v15(k, crypto.SHA256, digest[:], sig) == nil
+		case "PS256":
+			return rsa.VerifyPSS(k, crypto.SHA256, digest[:], sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthAuto}) == nil
+		}
+	case *ecdsa.PublicKey:
+		if alg == "ES256" && len(sig) == 64 {
+			return ecdsa.Verify(k, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
+		}
+	}
+	return false
+}
+
+// timesWrong is what is wrong with the token's exp, iat and nbf, as PyJWT names it; "" if nothing.
+func timesWrong(claims map[string]any) string {
+	now := float64(time.Now().Unix())
+	exp, ok := number(claims["exp"])
+	if !ok {
+		return "DecodeError"
+	}
+	if exp <= now-leeway {
+		return "ExpiredSignatureError"
+	}
+	iat, ok := number(claims["iat"])
+	if !ok {
+		return "InvalidIssuedAtError"
+	}
+	if iat > now+leeway {
+		return "ImmatureSignatureError"
+	}
+	if nbf, present := claims["nbf"]; present {
+		n, ok := number(nbf)
+		if !ok {
+			return "DecodeError"
+		}
+		if n > now+leeway {
+			return "ImmatureSignatureError"
+		}
+	}
+	return ""
+}
+
+// forAudience is whether aud, a text or a list, names the client.
+func forAudience(aud any, clientID string) bool {
+	switch aud := aud.(type) {
+	case string:
+		return aud == clientID
+	case []any:
+		for _, a := range aud {
+			if a == clientID {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func number(v any) (float64, bool) {

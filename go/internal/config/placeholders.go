@@ -44,40 +44,16 @@ func parseFormat(s string) ([]field, error) {
 			i++
 			continue
 		}
-		depth, j := 1, i+1
-		for ; j < len(s); j++ {
-			if s[j] == '{' {
-				depth++
-			} else if s[j] == '}' {
-				depth--
-				if depth == 0 {
-					break
-				}
-			}
+		j, err := closingBrace(s, i)
+		if err != nil {
+			return nil, err
 		}
-		if depth != 0 {
-			return nil, errors.New("expected '}' before end of string")
+		f, err := replacement(s[i+1 : j])
+		if err != nil {
+			return nil, err
 		}
-		inner := s[i+1 : j]
-		name, spec, conv := inner, "", ""
-		if k := strings.IndexAny(inner, "!:"); k >= 0 {
-			name = inner[:k]
-			rest := inner[k:]
-			if rest[0] == '!' {
-				if len(rest) < 2 {
-					return nil, errors.New("end of string while looking for conversion specifier")
-				}
-				conv = rest[1:2]
-				rest = rest[2:]
-				if rest != "" && rest[0] != ':' {
-					return nil, errors.New("expected ':' after conversion specifier")
-				}
-			}
-			if rest != "" {
-				spec = rest[1:]
-			}
-		}
-		out = append(out, field{literal: lit.String(), name: &name, spec: spec, conv: conv})
+		f.literal = lit.String()
+		out = append(out, f)
 		lit.Reset()
 		i = j
 	}
@@ -87,50 +63,88 @@ func parseFormat(s string) ([]field, error) {
 	return out, nil
 }
 
+// closingBrace is where the replacement field opened at s[i] ends: braces nest in it.
+func closingBrace(s string, i int) (int, error) {
+	depth := 1
+	for j := i + 1; j < len(s); j++ {
+		switch s[j] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return j, nil
+			}
+		}
+	}
+	return 0, errors.New("expected '}' before end of string")
+}
+
+// replacement is a replacement field's name, conversion and format spec: `name!conv:spec`.
+func replacement(inner string) (field, error) {
+	name, spec, conv := inner, "", ""
+	if k := strings.IndexAny(inner, "!:"); k >= 0 {
+		name = inner[:k]
+		rest := inner[k:]
+		if rest[0] == '!' {
+			if len(rest) < 2 {
+				return field{}, errors.New("end of string while looking for conversion specifier")
+			}
+			conv = rest[1:2]
+			rest = rest[2:]
+			if rest != "" && rest[0] != ':' {
+				return field{}, errors.New("expected ':' after conversion specifier")
+			}
+		}
+		if rest != "" {
+			spec = rest[1:]
+		}
+	}
+	return field{name: &name, spec: spec, conv: conv}, nil
+}
+
 // Placeholders is every placeholder name in a string, or in the strings of a mapping or list, recursively.
 func Placeholders(v any) (map[string]bool, error) {
 	out := map[string]bool{}
-	var walk func(any) error
-	walk = func(v any) error {
-		switch t := v.(type) {
-		case string:
-			fs, err := parseFormat(t)
-			if err != nil {
-				return err
-			}
-			for _, f := range fs {
-				if f.name != nil {
-					out[*f.name] = true
-				}
-			}
-		case *Map:
-			for _, k := range t.Keys {
-				if err := walk(t.Values[k]); err != nil {
-					return err
-				}
-			}
-		case []any:
-			for _, x := range t {
-				if err := walk(x); err != nil {
-					return err
-				}
-			}
-		case []string:
-			for _, x := range t {
-				if err := walk(x); err != nil {
-					return err
-				}
-			}
-		case Pairs:
-			for _, p := range t {
-				if err := walk(p.Value); err != nil {
-					return err
-				}
+	return out, placeholders(v, out)
+}
+
+// placeholders adds the placeholder names in v to out.
+func placeholders(v any, out map[string]bool) error {
+	var items []any
+	switch t := v.(type) {
+	case string:
+		fs, err := parseFormat(t)
+		if err != nil {
+			return err
+		}
+		for _, f := range fs {
+			if f.name != nil {
+				out[*f.name] = true
 			}
 		}
 		return nil
+	case *Map:
+		for _, k := range t.Keys {
+			items = append(items, t.Values[k])
+		}
+	case []any:
+		items = t
+	case []string:
+		for _, x := range t {
+			items = append(items, x)
+		}
+	case Pairs:
+		for _, p := range t {
+			items = append(items, p.Value)
+		}
 	}
-	return out, walk(v)
+	for _, x := range items {
+		if err := placeholders(x, out); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // MustPlaceholders is Placeholders for text the config check has read already.
