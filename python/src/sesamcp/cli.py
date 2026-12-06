@@ -37,6 +37,7 @@ def check_command(path: str) -> int:
 
 
 def main() -> None:
+    """Run what the arguments ask: `hash`, `check <file>`, or with none the service itself; a config it can't use ends it with exit code 1."""
     if sys.argv[1:] == ["hash"]:
         sys.exit(hash_command())
     if sys.argv[1:2] == ["check"]:

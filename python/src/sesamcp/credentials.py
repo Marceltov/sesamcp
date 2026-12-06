@@ -40,6 +40,7 @@ def render(value: str, variables: Mapping[str, str]) -> str:
 
 
 def render_json(value: Any, variables: Mapping[str, str]) -> Any:
+    """Fill the placeholders in every string of a JSON value; a key whose value comes out empty is left out."""
     if isinstance(value, str):
         return render(value, variables)
     if isinstance(value, Mapping):

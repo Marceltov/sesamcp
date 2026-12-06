@@ -123,6 +123,7 @@ class PageTheme:
     logo_name: bool = False
 
     def __post_init__(self):
+        """Refuse a variable the pages don't know, and any value that could break out of the stylesheet."""
         for scheme in (self.light, self.dark):
             for name, value in scheme.items():
                 if name not in THEME_VARIABLES:
@@ -136,6 +137,7 @@ class PageTheme:
                 raise ValueError("PageTheme: a logo needs logo_ratio (its width divided by its height)")
 
     def css(self) -> str:
+        """The theme's variables as CSS for the page's style element: light, and dark under prefers-color-scheme."""
         css = ""
         if self.light:
             css += ":root{" + ";".join(f"--{k}:{v}" for k, v in self.light.items()) + "}"
@@ -176,6 +178,7 @@ class LoginField:
     bullets: tuple[str, tuple[str, ...]] | None = None
 
     def __post_init__(self):
+        """Refuse an unknown icon, and a link that isn't http(s)."""
         if self.icon is not None and self.icon not in FIELD_ICONS:
             raise ValueError(f"LoginField.icon must be one of {', '.join(sorted(FIELD_ICONS))}, not {self.icon!r}")
         if self.link and urlsplit(self.link[1]).scheme not in ("https", "http"):

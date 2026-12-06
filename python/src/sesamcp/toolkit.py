@@ -38,6 +38,8 @@ class Who:
 
 @dataclass(frozen=True)
 class Refused:
+    """A tool's refusal: the message the client shows, and what the person can do about it."""
+
     message: str
     guidance: tuple[str, ...] = ()
 

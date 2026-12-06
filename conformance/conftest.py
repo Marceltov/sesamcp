@@ -16,14 +16,17 @@ ROOT = HERE.parent
 
 
 def pytest_addoption(parser):
+    """Which language's server the suite runs against: --target python or typescript."""
     parser.addoption("--target", choices=["python", "typescript"], required=True)
 
 
 class PythonTarget:
+    """The Python library's example server, run with the repository's own sesamcp."""
+
     command = ("uv", "run", "--project", str(ROOT / "python"), "--python", "3.12", "python", str(HERE / "targets" / "server.py"))
 
     def __init__(self, data: Path):
-        pass
+        """Nothing to keep: its sign-in is a form with a password."""
 
     def sign_in(self, browser: httpx.Client, page: str, person: str) -> str | None:
         """From the page /authorize sent the browser to, to the URL the client gets back; None when the person is refused."""
@@ -32,12 +35,16 @@ class PythonTarget:
 
 
 class TypescriptTarget:
+    """The TypeScript library's example server, from its build in typescript/dist."""
+
     command = ("node", str(HERE / "targets" / "server.mjs"))
 
     def __init__(self, data: Path):
+        """`data` is where its sign-in mails the codes, one file per person."""
         self.data = data
 
     def sign_in(self, browser: httpx.Client, page: str, person: str) -> str | None:
+        """From the sign-in page to the URL the client gets back, through the code the server wrote to `data`; None when the person is refused."""
         url = httpx.URL(page)
         base = f"{url.scheme}://{url.netloc.decode()}"
         query, mail = url.query.decode(), self.data / f"{person}.code"
@@ -62,6 +69,7 @@ TARGETS = {"python": PythonTarget, "typescript": TypescriptTarget}
 
 @pytest.fixture(scope="session")
 def server(request, tmp_path_factory):
+    """The target's example server on a free port, for the whole session; its log is shown when it doesn't come up."""
     data = tmp_path_factory.mktemp("data")
     target = TARGETS[request.config.getoption("--target")](data)
     with socket.socket() as s:

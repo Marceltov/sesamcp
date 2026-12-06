@@ -54,7 +54,10 @@ def too_few_hops(peer: str | None, forwarded: Sequence[str], hops: int) -> bool:
 
 
 class Limit:
+    """Sign-in tries counted per key (an address, a pending login) over the last WINDOW seconds, in memory; a try that was no wrong sign-in is given back."""
+
     def __init__(self):
+        """No tries counted yet."""
         self._tries: dict[str, list[float]] = {}
 
     def reserve(self, keys: dict[str, int]) -> float | int:
@@ -79,6 +82,7 @@ class Limit:
         return now
 
     def give_back(self, keys: dict[str, int], tried: float) -> None:
+        """Take back a try `reserve` counted, when it turned out to be no wrong sign-in."""
         for key in keys:
             tries = self._tries.get(key, [])
             if tried in tries:

@@ -15,6 +15,7 @@ REDIRECT = "https://client.example/cb"
 
 
 def pkce() -> tuple[str, str]:
+    """A new PKCE verifier and its S256 challenge."""
     verifier = secrets.token_urlsafe(48)
     return verifier, base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
 
@@ -28,6 +29,8 @@ def body_of(r: httpx.Response) -> dict:
 
 @dataclass
 class Tokens:
+    """What a client holds after signing in, and the token answer itself."""
+
     client_id: str
     access: str
     refresh: str
@@ -36,24 +39,30 @@ class Tokens:
 
 @dataclass
 class Server:
+    """A server under test, reached the way an MCP client does: from the endpoint's 401 to the OAuth metadata and on."""
+
     base: str
     sign_in: Callable
     log: Path
 
     @property
     def resource(self) -> str:
+        """The MCP endpoint, which is also the resource tokens are for."""
         return f"{self.base}/mcp"
 
     def protected_resource(self) -> dict:
+        """The protected resource metadata, found through the endpoint's WWW-Authenticate challenge."""
         challenge = httpx.post(self.resource, json={}).headers["www-authenticate"]
         return httpx.get(challenge.split('resource_metadata="')[1].split('"')[0]).raise_for_status().json()
 
     def metadata(self) -> dict:
+        """The authorization server's metadata, at the well-known path for its issuer."""
         issuer = httpx.URL(self.protected_resource()["authorization_servers"][0])
         path = issuer.path.rstrip("/")
         return httpx.get(issuer.copy_with(path=f"/.well-known/oauth-authorization-server{path}")).raise_for_status().json()
 
     def register(self, **extra) -> httpx.Response:
+        """Register a client by dynamic registration, as Claude would."""
         return httpx.post(
             self.metadata()["registration_endpoint"],
             json={
@@ -67,11 +76,13 @@ class Server:
         )
 
     def new_client(self, **extra) -> str:
+        """A newly registered client's id."""
         r = self.register(**extra)
         assert r.status_code in (200, 201), r.text
         return r.json()["client_id"]
 
     def authorize(self, browser: httpx.Client, client_id: str, challenge: str, **changed) -> httpx.Response:
+        """Start a sign-in at the authorization endpoint, as a browser would."""
         scope = " ".join(s for s in ("openid", "offline_access") if s in (self.metadata().get("scopes_supported") or []))
         params = {
             "response_type": "code",
@@ -89,6 +100,7 @@ class Server:
         )
 
     def page(self, answer: httpx.Response) -> str:
+        """The page a redirect sends the browser to."""
         assert answer.status_code in (302, 303, 307), (answer.status_code, answer.text[:300])
         return str(httpx.URL(self.base).join(answer.headers["location"]))
 
@@ -102,9 +114,11 @@ class Server:
         return client_id, verifier, dict(httpx.URL(back).params)
 
     def token(self, **form) -> httpx.Response:
+        """A request to the token endpoint, without the fields that are None."""
         return httpx.post(self.metadata()["token_endpoint"], data={k: v for k, v in form.items() if v is not None})
 
     def trade(self, client_id: str, verifier: str, code: str, **changed) -> httpx.Response:
+        """Trade an authorization code for tokens."""
         return self.token(
             **{
                 "grant_type": "authorization_code",
@@ -118,15 +132,18 @@ class Server:
         )
 
     def refresh(self, t: Tokens, **changed) -> httpx.Response:
+        """Trade the refresh token for a new pair."""
         return self.token(**{"grant_type": "refresh_token", "refresh_token": t.refresh, "client_id": t.client_id, "resource": self.resource, **changed})
 
     def tokens(self, person: str = "ada@example.com", client_id: str | None = None) -> Tokens:
+        """Sign the person in with a new client, or the given one, and trade the code for tokens."""
         client_id, verifier, back = self.code(person, client_id)
         r = self.trade(client_id, verifier, back["code"])
         assert r.status_code == 200, r.text
         return Tokens(client_id, r.json()["access_token"], r.json()["refresh_token"], r.json())
 
     def rpc(self, method: str, params: dict | None = None, token: str | None = None, **headers) -> httpx.Response:
+        """One JSON-RPC request to the MCP endpoint, with the headers and _meta of the protocol version the suite speaks."""
         params = params or {}
         send = {
             "accept": "application/json, text/event-stream",
@@ -144,6 +161,7 @@ class Server:
         return httpx.post(self.resource, headers=send, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": {**params, "_meta": meta}})
 
     def call(self, token: str, tool: str, **arguments) -> dict:
+        """Call a tool and give its result; anything but a 200 fails the test."""
         r = self.rpc("tools/call", {"name": tool, "arguments": arguments}, token)
         assert r.status_code == 200, (r.status_code, r.text)
         return body_of(r)["result"]

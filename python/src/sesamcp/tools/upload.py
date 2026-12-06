@@ -64,6 +64,7 @@ class Form:
     """A multipart operation's form: its one file field, and the fields that always have one value."""
 
     def __init__(self, field: str, many: bool, constants: dict):
+        """`field` takes the file, `many` when it takes several, `constants` the fields that always have one value."""
         self.field, self.many, self.constants = field, many, constants
 
 
@@ -126,6 +127,7 @@ class _UploadDirector:
 
 
 async def resolve(host: str) -> list[str]:
+    """The host's addresses, each once, in the resolver's order."""
     found = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     return list(dict.fromkeys(info[4][0] for info in found))
 
@@ -169,6 +171,7 @@ class Fetcher:
     """Downloads from the hosts the operator listed, and from nowhere else."""
 
     def __init__(self, hosts: Collection[str], limit: int, private: bool = False, transport=None):
+        """`hosts` are the hosts files may come from and `limit` the most bytes; `private` lets them be on the local network."""
         self.hosts, self.limit, self.private = {h.lower() for h in hosts}, limit, private
         # its own client: the person's credential must never reach the download host
         self.client = httpx2.AsyncClient(timeout=60, follow_redirects=False, trust_env=False, transport=transport)
@@ -181,6 +184,7 @@ class Fetcher:
         return self.private or not any(ip in n for n in PRIVATE if n.version == ip.version)
 
     async def get(self, url: str) -> File:
+        """Download a file from an https URL of a listed host, at an address it may be at, without following redirects; a ToolError says why not."""
         try:
             parts = urlsplit(url)
             host, ok = (parts.hostname or "").lower(), parts.port in (None, 443)
@@ -226,6 +230,8 @@ def _owner() -> str:
 
 
 def add_create_upload(mcp, uploads: Uploads) -> None:
+    """Add the create_upload tool, and the route the file is sent to."""
+
     async def create_upload(filename: FILENAME, size: SIZE = None) -> ToolResult:
         try:
             made = uploads.create(_owner(), filename, size)
@@ -246,6 +252,7 @@ def add_create_upload(mcp, uploads: Uploads) -> None:
 
 
 def takes_upload_id(tool: "_UploadTool") -> bool:
+    """Whether the tool takes an upload_id, which only the app's own create_upload can take away."""
     return tool.director.uploads is not None
 
 
@@ -373,6 +380,8 @@ def _limited(request: Request, limit: int) -> Request:
 
 
 def register_upload_route(mcp, tools: dict[str, "_UploadTool"], auth, client, limit: int) -> None:
+    """Add POST /upload/<operation>: an upload tool's file sent as multipart by a signed-in client, with its other arguments in the query."""
+
     @mcp.custom_route("/upload/{operation}", methods=["POST"])
     async def upload(request: Request) -> Response:
         def refuse(status: int, why: str, **headers) -> Response:

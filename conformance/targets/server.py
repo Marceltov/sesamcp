@@ -18,6 +18,7 @@ PEOPLE = ("ada@example.com", "anna@example.com")
 
 
 async def check(form: dict) -> dict:
+    """The example's sign-in: the two people, with the password "pw"."""
     if form["email"] not in PEOPLE or form["password"] != "pw":
         raise LoginRejected("Wrong email or password.")
     return {"person": form["email"], "label": form["email"]}
@@ -95,6 +96,7 @@ async def revoke_connection(who: Who, id: str):
 
 @mcp.custom_route("/api/v1/whoami", methods=["GET"])
 async def rest(request: Request):
+    """GET /api/v1/whoami: who an API token acts as, 401 for anything else."""
     caller = await access.rest_caller(request.headers)
     if caller is None:
         return JSONResponse({"error": "sign in"}, status_code=401)

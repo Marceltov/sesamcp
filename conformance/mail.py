@@ -10,7 +10,10 @@ import time
 
 
 class MailServer:
+    """An SMTP server on a free port that keeps every mail and command; `slow` and `refuse` make it dawdle or say no."""
+
     def __init__(self):
+        """Start serving at once, in a thread of its own."""
         self.mails: list[dict] = []
         self.commands: list[str] = []
         self.slow = 0.0
@@ -59,10 +62,12 @@ class MailServer:
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
     def close(self):
+        """Stop the server."""
         self._server.shutdown()
         self._server.server_close()
 
     def wait(self, n: int = 1) -> list[dict]:
+        """The mails once there are `n`, waiting up to ten seconds."""
         until = time.monotonic() + 10
         while len(self.mails) < n and time.monotonic() < until:
             time.sleep(0.02)
@@ -70,4 +75,5 @@ class MailServer:
         return self.mails
 
     def code(self, n: int = 1) -> str:
+        """The sign-in code in the `n`th mail, as written there ("1234 5678")."""
         return re.search(r"\b(\d{4} \d{4})\b", self.wait(n)[-1]["text"])[1]

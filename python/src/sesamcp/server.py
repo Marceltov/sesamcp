@@ -257,9 +257,11 @@ class HealthMiddleware:
     the Host allowlist guards the MCP endpoint, not the health check."""
 
     def __init__(self, app, health=None):
+        """`health`, when given, makes the answer; without it /health is a plain 200 "ok"."""
         self.app, self.health = app, health
 
     async def __call__(self, scope, receive, send):
+        """Answer /health here; everything else goes on to the app."""
         if scope["type"] == "http" and scope.get("path") == HEALTH_PATH:
             if self.health is not None:
                 await (await self.health(Request(scope, receive)))(scope, receive, send)
@@ -271,6 +273,7 @@ class HealthMiddleware:
 
 
 def allowed_hosts(env: Mapping[str, str]) -> list[str]:
+    """The extra Host names MCP_ALLOWED_HOSTS lets in, comma-separated; empty when it isn't set."""
     return [h.strip() for h in env.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
 
 

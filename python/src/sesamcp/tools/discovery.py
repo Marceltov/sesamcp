@@ -41,12 +41,16 @@ ARGUMENTS = "The tool's arguments, as its input schema describes."
 
 
 class Entry:
+    """A tool as search_tools finds it: its name, its toolset, and which call tool runs it."""
+
     def __init__(self, tool, path: str, prefix: str, direct: bool = False):
+        """The toolset comes from the operation's path after `prefix`; `direct` tools stay tools of their own."""
         self.tool, self.name, self.toolset, self.direct = tool, tool.name, toolset_of(path, prefix), direct
         hints = tool.annotations
         self.call = DESTROY if hints.destructive_hint else READ if hints.read_only_hint else WRITE
 
     def found(self) -> dict:
+        """What search_tools shows of the tool: name, toolset, description, annotations, input schema and its call tool."""
         hints = self.tool.annotations.model_dump(by_alias=True, exclude_none=True)
         return {
             "name": self.name,
@@ -60,6 +64,7 @@ class Entry:
 
 
 def words(text: str) -> list[str]:
+    """The lowercase words and numbers of a text, as search_tools matches them."""
     return re.findall(r"[a-z0-9]+", text.lower())
 
 

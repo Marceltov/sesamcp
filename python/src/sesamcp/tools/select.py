@@ -74,6 +74,7 @@ def flatten_union(schema: dict) -> dict:
 
 
 def normalize_union_body(method: str, op: dict) -> dict:
+    """An operation whose JSON body is a union of objects, with the body flattened into one object a client can fill in."""
     content = (op.get("requestBody") or {}).get("content") or {}
     body = content.get("application/json")
     if not body or "schema" not in body:
@@ -93,6 +94,7 @@ def prefer_json(method: str, op: dict) -> dict:
 
 
 def is_operation(value) -> bool:
+    """Whether a value of the spec's paths is an operation with an operationId."""
     return isinstance(value, dict) and "operationId" in value
 
 

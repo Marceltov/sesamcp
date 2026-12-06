@@ -27,7 +27,7 @@ from sesamcp.tools.urls import yaml_where
 
 
 class ConfigError(Exception):
-    pass
+    """The configuration can't be used: the message says which setting and why, for the person who wrote it."""
 
 
 class _Strict(BaseModel):
@@ -35,16 +35,22 @@ class _Strict(BaseModel):
 
 
 class Link(_Strict):
+    """A link on a login field's label line, e.g. to the app's page where the key is made."""
+
     text: str
     url: str
 
 
 class Bullets(_Strict):
+    """A short list under a login field, e.g. the scopes a token needs."""
+
     label: str
     items: list[str]
 
 
 class FormField(_Strict):
+    """One field of the login form, as the config writes it; `to_login_field` turns it into what the page shows."""
+
     name: str
     label: str
     type: Literal["text", "password", "email"] = "text"
@@ -65,6 +71,7 @@ class FormField(_Strict):
         return self
 
     def to_login_field(self) -> LoginField:
+        """The field as the sign-in pages take it; its own checks run here, so a bad field stops the start."""
         return LoginField(
             self.name,
             self.label,
@@ -111,10 +118,13 @@ class Theme(_Strict):
 
     @property
     def page_theme(self) -> PageTheme:
+        """The theme as the sign-in pages take it, the logo read in as a data URL."""
         return self._page_theme
 
 
 class HttpRequest(_Strict):
+    """A request sesamcp makes to the app itself, e.g. to revoke a key or in a step of an exchange; its strings may hold placeholders."""
+
     method: str = "POST"
     url: str
     headers: dict[str, str] = {}
@@ -140,6 +150,7 @@ class Exchange(_Strict):
 
     @property
     def taken(self) -> set[str]:
+        """Every variable the steps take from the app's answers."""
         return {name for step in self.steps for name in step.take}
 
 
@@ -176,6 +187,8 @@ CREDENTIAL_INPUTS = {"access_token", "user"}
 
 
 class Oidc(_Strict):
+    """Sign-in at an OpenID Connect provider (Authentik, Keycloak, …), and who of its users may come in."""
+
     issuer: str  # exactly as the provider publishes it; Authentik: https://<host>/application/o/<slug>/
     client_id: str
     client_secret: str | None = None
@@ -225,6 +238,7 @@ class App(_Strict):
 
     @property
     def credential(self) -> dict[str, str]:
+        """The variables of `take` that make the credential: all but `user`."""
         return {n: p for n, p in self.take.items() if n != "user"}
 
 
@@ -259,6 +273,8 @@ FORM_KINDS = ("users", "upstream", "exchange", "verify")
 
 
 class Login(_Strict):
+    """The ways in: one check of the form (users, upstream, exchange or verify, or verify and exchange together), and at most one of oidc, app or email."""
+
     users: str | None = None
     upstream: dict[str, Any] | None = None
     exchange: Exchange | None = None
@@ -400,6 +416,7 @@ class OpenApi(_Strict):
 
     @property
     def annotation_sets(self) -> dict[str, list[str]]:
+        """Which operations get which MCP annotation, by the name of the annotation set."""
         return {"read_only": self.read_only, "destructive": self.destructive, "not_destructive": self.not_destructive, "open_world": self.open_world}
 
 
@@ -412,6 +429,8 @@ class IconRef(_Strict):
 
 
 class ServiceConfig(_Strict):
+    """The YAML file: what sesamcp stands in front of, how a person signs in, and what each request to the app carries."""
+
     service_name: str
     upstream: str | None = None  # an MCP server to stand in front of
     openapi: OpenApi | None = None  # or an API to generate tools from
@@ -440,6 +459,8 @@ class ServiceConfig(_Strict):
 
 @dataclass(frozen=True)
 class Config:
+    """Everything the service needs to start: the YAML file and the environment variables."""
+
     service: ServiceConfig
     base_url: str  # MCP_BASE_URL: the public URL, and the OAuth issuer
     oauth_secret: str  # MCP_OAUTH_SECRET: encrypts the OAuth store
@@ -653,6 +674,7 @@ def _resolve_paths(data: Any, base: Path) -> None:
 
 
 def load_service_config(path: Path, env: Mapping[str, str]) -> ServiceConfig:
+    """Read and check the YAML file, with `${NAME}` filled from `env`; anything wrong is a ConfigError that says where."""
     try:
         text = path.read_text()
     except OSError as e:
@@ -680,6 +702,7 @@ def load_proxy_hops(env: Mapping[str, str]) -> int:
 
 
 def load_config(env: Mapping[str, str] = os.environ) -> Config:
+    """The whole configuration from the environment: the URLs and secret, and the YAML file SESAMCP_CONFIG names."""
     base_url = _required(env, "MCP_BASE_URL", "the proxy's public URL, which is also the OAuth issuer, e.g. https://mcp.example.com").rstrip("/")
     try:
         validate_issuer_url(AnyHttpUrl(base_url))

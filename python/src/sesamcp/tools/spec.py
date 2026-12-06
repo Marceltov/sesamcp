@@ -18,11 +18,13 @@ from sesamcp.tools.urls import host_of, yaml_where
 
 
 class SpecError(RuntimeError):
-    pass
+    """The spec can't be had or read; the message says from where and why."""
 
 
 @dataclass(frozen=True)
 class SpecSource:
+    """Where the spec comes from: a URL, a file, a URL made from the running app's version, or the bundled copy to fall back on."""
+
     url: str | None = None
     file: Path | None = None
     version_url: str | None = None
@@ -58,6 +60,7 @@ def parse_spec(text: str, origin: str) -> dict:
 
 
 def load_spec(path: Path) -> dict:
+    """The spec in a file, JSON or YAML; a SpecError when it is missing or unreadable."""
     if not path.exists():
         raise SpecError(f"OpenAPI spec not found at {path}.")
     return parse_spec(path.read_text(), str(path))

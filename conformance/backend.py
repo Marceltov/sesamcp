@@ -18,6 +18,7 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4
 
 
 def op(operation, summary="", params=(), body=None, **more):
+    """An operation of the fake API's spec, with its parameters and JSON body when it has them."""
     out = {"operationId": operation, "summary": summary, "responses": {"200": {"description": "ok"}}, **more}
     if params:
         out["parameters"] = list(params)
@@ -27,14 +28,17 @@ def op(operation, summary="", params=(), body=None, **more):
 
 
 def query(name, schema=None, **more):
+    """A query parameter of the spec, a string unless `schema` says otherwise."""
     return {"name": name, "in": "query", "schema": schema or {"type": "string"}, **more}
 
 
 def path(name):
+    """A required string path parameter of the spec."""
     return {"name": name, "in": "path", "required": True, "schema": {"type": "string"}}
 
 
 def obj(required=(), **properties):
+    """An object schema with these properties, and the ones `required` names."""
     return {"type": "object", "properties": properties, **({"required": list(required)} if required else {})}
 
 
@@ -115,7 +119,10 @@ SPEC = {
 
 
 class Backend:
+    """The faked app, provider and MCP server on one port; a test changes what they answer through its attributes."""
+
     def __init__(self):
+        """Ada signed in at the provider, and every answer as it is by default."""
         self.requests: list[dict] = []
         self.codes: dict[str, dict] = {}
         self.person = {"sub": "sub-ada", "preferred_username": "ada", "groups": ["pets"]}
@@ -159,13 +166,16 @@ class Backend:
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
 
     def close(self):
+        """Stop the server."""
         self.http.shutdown()
         self.http.server_close()
 
     def to(self, path: str) -> list[dict]:
+        """The requests that reached this path, oldest first."""
         return [r for r in self.requests if r["path"] == path]
 
     def answer(self, h, r, q):
+        """The answer of the fake API, by path; the MCP server, the provider and the app's sign-in each have their own."""
         p = r["path"]
         if p == "/openapi.json":
             return h.send(200, SPEC)
@@ -233,6 +243,7 @@ class Backend:
         return h.send(200, {"ok": True})
 
     def mcp(self, h, r):
+        """The fake MCP server, for a known key only: an initialize result with instructions of its own, a stream, and `{"ok": true}` for the rest."""
         sent = json.loads(r["raw"] or b"{}")
         if r["headers"].get("x-api-key", "key-ada") not in KEYS | (self.minted if self.taking else set()):
             return h.send(401, {"error": "bad key"})
@@ -258,6 +269,7 @@ class Backend:
     # -- the OpenID Connect provider: whoever is asked is `person`, already signed in -------------
 
     def oidc(self, h, r, q, p):
+        """The fake OpenID Connect provider: discovery, keys, the redirect and the token endpoint, with ID tokens for `person`."""
         issuer = f"{self.url}/oidc/"
         if p == "/.well-known/openid-configuration":
             return h.send(
@@ -293,6 +305,7 @@ class Backend:
     # -- the app's own sign-in: whoever is asked is ada, already signed in at the app ------------------
 
     def app(self, h, r, q, p):
+        """The app's own sign-in: the redirect hands out a code, and the token endpoint trades it, or a refresh token, for an API key."""
         if p == "/authorize":
             code = f"a{len(self.codes)}"
             self.codes[code] = q
@@ -317,6 +330,7 @@ class Backend:
         return h.send(200, self.app_tokens("key-ada"))
 
     def app_tokens(self, key: str) -> dict:
+        """The app's token answer for an API key, with a new refresh token, as `app_answer` changes it."""
         refresh = f"rt-{len(self.requests)}"
         self.app_refreshes[refresh] = "key-anna"
         answer = {

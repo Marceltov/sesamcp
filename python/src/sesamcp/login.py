@@ -67,11 +67,14 @@ INITIALIZE = {
 
 
 def hash_password(password: str) -> str:
+    """The argon2id hash of a password, as `users:` in the config takes it."""
     return _HASHER.hash(password)
 
 
 @dataclass(frozen=True)
 class LoginHooks:
+    """How a sign-in is checked and kept, as the config's `login` says: what the sign-in pages and the token checks call."""
+
     check_login: Callable[[dict], Awaitable[dict]]  # the form; the identity check when there is no form
     check_identity: Callable[[dict], Awaitable[dict | None]] | None  # the provider's claims; None: no provider
     on_revoke: Callable[[dict], Awaitable[None]] | None
@@ -368,6 +371,7 @@ def _app_check(proxy: ServiceConfig, key: str = ""):
 
 
 def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = "") -> LoginHooks:
+    """The login hooks the config's `login` describes; `client` makes the requests to the app and the identity provider."""
     keep = grant_variables(proxy)
     renew = remint = check_identity = None
     if proxy.login.app:

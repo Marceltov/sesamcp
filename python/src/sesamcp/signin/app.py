@@ -50,6 +50,7 @@ class AppClient:
     """The redirect, the code exchange and a refresh at one app."""
 
     def __init__(self, login: AppLogin, transport: httpx.AsyncBaseTransport | None = None):
+        """TLS is checked against the system's trust store unless the login switches it off; `transport` is for tests."""
         self.login = login
         verify: ssl.SSLContext | bool = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT) if login.verify_tls else False
         self.http = httpx.AsyncClient(verify=verify, transport=transport, timeout=httpx.Timeout(15))
@@ -70,11 +71,13 @@ class AppClient:
         return f"{self.login.authorize_url}{sep}{urlencode(query)}"
 
     async def exchange(self, *, code: str, verifier: str, redirect_uri: str) -> dict:
+        """Trade the code from the redirect for the app's token answer; an AppRefused or OidcError says why not."""
         return await self._token(
             {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri, "code_verifier": verifier}, "refused the sign-in"
         )
 
     async def refresh(self, refresh_token: str) -> dict:
+        """A new token answer for a refresh token, when the credential is due; an AppRefused or OidcError says why not."""
         return await self._token({"grant_type": "refresh_token", "refresh_token": refresh_token}, "refused the refresh")
 
     async def claims(self, tokens: dict, nonce: str) -> dict:
@@ -103,4 +106,5 @@ class AppClient:
         return answer
 
     async def aclose(self) -> None:
+        """Close the HTTP client, at shutdown."""
         await self.http.aclose()

@@ -46,6 +46,7 @@ class OidcLogin:
 
 
 def pkce_pair() -> tuple[str, str]:
+    """A new PKCE verifier and its S256 challenge."""
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     return verifier, challenge
@@ -55,6 +56,7 @@ class OidcClient:
     """Discovery, the redirect, the code exchange and the ID token check for one provider."""
 
     def __init__(self, login: OidcLogin, transport: httpx.AsyncBaseTransport | None = None):
+        """TLS is checked against the system's trust store unless the login switches it off; `transport` is for tests."""
         self.login = login
         verify: ssl.SSLContext | bool = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT) if login.verify_tls else False
         self.http = httpx.AsyncClient(verify=verify, transport=transport, timeout=httpx.Timeout(15))
@@ -62,6 +64,7 @@ class OidcClient:
         self._keys: dict[str, jwt.PyJWK] = {}
 
     async def metadata(self) -> dict:
+        """The provider's discovery document, fetched once; an OidcError when it can't be reached or lacks an endpoint."""
         if self._metadata is None:
             url = self.login.issuer.rstrip("/") + "/.well-known/openid-configuration"
             try:
@@ -77,6 +80,7 @@ class OidcClient:
         return self._metadata
 
     async def authorize_url(self, *, state: str, nonce: str, challenge: str, redirect_uri: str) -> str:
+        """Where the browser goes to sign in at the provider, with the state, nonce and PKCE challenge of this sign-in."""
         meta = await self.metadata()
         query = urlencode(
             {
@@ -178,4 +182,5 @@ class OidcClient:
         return claims
 
     async def aclose(self) -> None:
+        """Close the HTTP client, at shutdown."""
         await self.http.aclose()

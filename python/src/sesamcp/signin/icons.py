@@ -28,6 +28,7 @@ FIELD_ICONS = frozenset(FieldIcon.__args__)
 
 
 def icon(name: str) -> str:
+    """The inline SVG of one of the icons by name, drawn in the text colour and hidden from screen readers."""
     return (
         '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
         f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{_NODES[name]}</svg>'

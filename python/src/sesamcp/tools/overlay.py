@@ -15,7 +15,7 @@ log = logging.getLogger("sesamcp")
 
 
 class OverlayError(ValueError):
-    pass
+    """The overlay can't be applied: not an Overlay 1.0 document, or an action with a bad target."""
 
 
 def _merge(target: dict, update: dict) -> None:

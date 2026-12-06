@@ -83,6 +83,7 @@ class Forwarder:
         instructions: str | None = None,
         reissue: Callable[[str, dict], Awaitable[dict | None]] | None = None,
     ):
+        """`upstream` reaches the MCP server at `path`; `reissue`, when given, makes a refused credential again once before the call is refused."""
         self.upstream = upstream
         self.path = path
         self.headers_for = headers_for
@@ -90,6 +91,7 @@ class Forwarder:
         self.reissue = reissue  # (access token, refused grant) -> the grant with its credential made again
 
     async def __call__(self, scope, receive, send):
+        """Send one MCP request upstream with the person's headers, and stream the answer back, the house rules added to an initialize result."""
         access = scope["user"].access_token
         grant = access.claims["grant"]
         try:

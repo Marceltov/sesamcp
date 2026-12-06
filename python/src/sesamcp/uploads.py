@@ -69,16 +69,20 @@ class Taken:
     """Files in use, until the `with` block ends: `used()` inside it deletes them, else they are left for another try."""
 
     def __init__(self, found: list[_Upload], path_of: Callable[[_Upload], Path], drop: Callable[[_Upload], None]):
+        """`path_of` says where an upload's bytes are, `drop` deletes one for good."""
         self._drop, self._found, self._used = drop, found, False
         self.files = [SentFile(u.id, u.filename, path_of(u), u.size) for u in found]
 
     def used(self) -> None:
+        """Mark the files used: they are deleted when the block ends."""
         self._used = True
 
     def __enter__(self) -> "Taken":
+        """The files, held until the block ends."""
         return self
 
     def __exit__(self, *_) -> None:
+        """Delete the files when they were used, else give them back to be taken again."""
         for u in self._found:
             if self._used:
                 self._drop(u)
@@ -115,6 +119,8 @@ def _no(status: int, why: str) -> JSONResponse:
 
 
 class Uploads:
+    """Files sent ahead of a tool call, by PUT to a URL that holds a secret: kept on disk for `ttl` seconds, within a room per person and a room for all."""
+
     def __init__(
         self,
         directory: Path,
@@ -270,6 +276,7 @@ class Uploads:
         return Taken(found, self._path, self._drop)
 
     def register_route(self, mcp: FastMCP) -> None:
+        """Add the PUT route uploads are sent to."""
         mcp.custom_route(PATH + "/{token}", methods=["PUT"])(self.receive)
 
 

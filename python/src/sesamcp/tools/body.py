@@ -68,6 +68,7 @@ class _Refusing(_PassingDirector):
 
 
 def pass_undeclared(route, tool) -> None:
+    """Let a generated tool pass fields its spec doesn't declare into an object body, and refuse them where there is none."""
     if not isinstance(tool, OpenAPITool):
         return
     declared = set(tool.parameters.get("properties", {}))

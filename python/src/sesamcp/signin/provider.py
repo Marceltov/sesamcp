@@ -81,6 +81,8 @@ class LoginRejected(Exception):
 
 
 class LoginOAuthProvider(OAuthProvider):
+    """The MCP SDK's OAuth server with sesamcp's sign-in: the login page, an identity provider or a code by email, and tokens that carry the person's grant."""
+
     def __init__(
         self,
         *,
@@ -109,6 +111,10 @@ class LoginOAuthProvider(OAuthProvider):
         renew: Renew | None = None,
         remint: Remint | None = None,
     ):
+        """`check_login` turns the form into a grant, `check_identity` a provider's claims; `token_prefix` marks sesamcp's own tokens.
+
+        The rest are the other ways in, and the limits.
+        """
         super().__init__(
             base_url=base_url, client_registration_options=ClientRegistrationOptions(enabled=True), revocation_options=RevocationOptions(enabled=True)
         )
@@ -157,10 +163,12 @@ class LoginOAuthProvider(OAuthProvider):
     # -- clients and codes ------------------------------------------------------------------
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
+        """The registered client by its id, or None."""
         data = await self.store.get(client_id, collection="clients")
         return OAuthClientInformationFull.model_validate(data) if data else None
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
+        """Register a client, refused when its name could disguise itself on the login page or the registration is too large."""
         # The name is shown on the login page, so no control or format characters (a bidi override could disguise it).
         # A registration is a row anyone can make, so it stays small.
         name, uris = client_info.client_name, client_info.redirect_uris or []
@@ -174,6 +182,7 @@ class LoginOAuthProvider(OAuthProvider):
         await self.store.put(client_info.client_id, client_info.model_dump(mode="json"), collection="clients")
 
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
+        """Keep the authorization request as a pending login, and send the browser to the login page for it."""
         pending_id = secrets.token_urlsafe(32)
         await self.store.put(
             pending_id, {"client_id": client.client_id, "params": params.model_dump(mode="json"), "attempts": 0}, collection="pending", ttl=self.pending_ttl
@@ -181,12 +190,14 @@ class LoginOAuthProvider(OAuthProvider):
         return f"{str(self.base_url).rstrip('/')}/login?id={pending_id}"
 
     async def load_authorization_code(self, client: OAuthClientInformationFull, authorization_code: str) -> AuthorizationCode | None:
+        """The authorization code, when it is this client's."""
         data = await self.store.get(authorization_code, collection="codes")
         if not data or data["code"]["client_id"] != client.client_id:
             return None
         return AuthorizationCode.model_validate(data["code"])
 
     async def exchange_authorization_code(self, client: OAuthClientInformationFull, authorization_code: AuthorizationCode) -> OAuthToken:
+        """Trade an authorization code for tokens, once: of two exchanges at the same moment, one gets them."""
         async with self._counting:  # of two that come at once, one gets tokens
             data = await self.store.get(authorization_code.code, collection="codes")
             if not data:
@@ -199,12 +210,14 @@ class LoginOAuthProvider(OAuthProvider):
     # -- tokens -----------------------------------------------------------------------------
 
     async def load_refresh_token(self, client: OAuthClientInformationFull, refresh_token: str) -> RefreshToken | None:
+        """The refresh token, when it is this client's."""
         data = await self.store.get(refresh_token, collection="refresh")
         if not data or data["client_id"] != client.client_id:
             return None
         return RefreshToken(token=refresh_token, client_id=data["client_id"], scopes=data["scopes"], expires_at=data["expires_at"])
 
     async def exchange_refresh_token(self, client: OAuthClientInformationFull, refresh_token: RefreshToken, scopes: list[str]) -> OAuthToken:
+        """A new token pair for a refresh token that is for this server and whose connection stands; the old pair dies."""
         data = await self.store.get(refresh_token.token, collection="refresh")
         if not data:
             raise TokenError("invalid_grant", "Refresh token not found or already used.")
@@ -222,6 +235,7 @@ class LoginOAuthProvider(OAuthProvider):
         return await self._issue(client.client_id, scopes or refresh_token.scopes, data["grant"], data.get("resource"))
 
     async def load_access_token(self, token: str) -> AccessToken | None:
+        """The access token with the person's grant, when it is for this server, its connection stands, and a grant due for renewal could be renewed."""
         data = await self.store.get(token, collection="access")
         if not data or not self._for_us(data.get("resource")) or not await self._stands(data["grant"]):
             return None
@@ -314,6 +328,7 @@ class LoginOAuthProvider(OAuthProvider):
             await self.store.put(data["refresh"], {**pair, "grant": grant}, collection="refresh", ttl=max(1, pair["expires_at"] - now))
 
     async def verify_token(self, token: str) -> AccessToken | None:
+        """Our own token, or a raw credential `verify_static` accepts; never a stale token of ours passed on as a credential."""
         if token.startswith(self.token_prefix):
             # Ours, or a stale one of ours: never hand it to verify_static as a service credential.
             return await self.load_access_token(token)
@@ -327,6 +342,7 @@ class LoginOAuthProvider(OAuthProvider):
         return AccessToken(token=token, client_id=STATIC_CLIENT_ID, scopes=[], claims={"grant": grant}) if grant is not None else None
 
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
+        """Drop the token and its pair, and call `on_revoke` with the grant unless it holds a linked key."""
         if isinstance(token, RefreshToken):
             data = await self.store.get(token.token, collection="refresh")
             pair = (data["access"], token.token) if data else None
@@ -345,6 +361,7 @@ class LoginOAuthProvider(OAuthProvider):
     # -- the login page ---------------------------------------------------------------------
 
     def get_routes(self, mcp_path: str | None = None) -> list[Route]:
+        """The SDK's OAuth routes, with the metadata and /revoke made sesamcp's own, and the login page's routes."""
         routes = []
         for r in super().get_routes(mcp_path):
             path = getattr(r, "path", None)
