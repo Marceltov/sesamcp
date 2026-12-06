@@ -1,4 +1,6 @@
-"""The tools both languages generate from one awkward spec, compared with each other: names, descriptions, hints and inputs."""
+"""The tools the languages generate from one awkward spec, compared with Python's: names, descriptions, hints and inputs. The
+TypeScript run compares TypeScript with Python, the Go run Go with Python; Go's tools are Python's as they are, title and key order
+included (as JSON values: the key order of a schema is not compared)."""
 
 import copy
 import json
@@ -9,8 +11,6 @@ import backend as fake
 from service import running
 from test_service import config
 from wire import body_of
-
-pytestmark = pytest.mark.openapi
 
 REF = "#/components/schemas/"
 
@@ -94,18 +94,24 @@ def told(tool: dict) -> dict:
     return same({k: tool.get(k) for k in ("name", "description", "annotations", "inputSchema")})
 
 
+def exactly(tool: dict) -> dict:
+    """Everything a client reads but FastMCP's own `_meta` (its tags)."""
+    return {k: v for k, v in tool.items() if k != "_meta"}
+
+
 @pytest.mark.parametrize("version", ["3.0.3", "3.1.0"])
-def test_both_languages_generate_the_same_tools(request, version, tmp_path):
-    if request.config.getoption("--target") != "typescript":
-        return  # only that run has both installed
+def test_the_languages_generate_the_same_tools(request, version, tmp_path):
+    other = request.config.getoption("--target")
+    if other == "python":
+        return  # the other runs compare with it
     paths = copy.deepcopy(PATHS)
     if version == "3.1.0":
         del paths["/nullable"]  # 3.0's keywords
     spec = {"openapi": version, "info": {"title": "t", "version": "1"}, "paths": paths, "components": {"schemas": SCHEMAS}}
     lists = {}
-    for target in ("python", "typescript"):
+    for target in ("python", other):
         (tmp_path / target).mkdir()
-        lists[target] = {t["name"]: told(t) for t in generated(target, spec, tmp_path / target)}
-    assert list(lists["python"]) == list(lists["typescript"]) and len(lists["python"]) > 15
+        lists[target] = {t["name"]: (exactly if other == "go" else told)(t) for t in generated(target, spec, tmp_path / target)}
+    assert list(lists["python"]) == list(lists[other]) and len(lists["python"]) > 15
     for name, tool in lists["python"].items():
-        assert lists["typescript"][name] == tool, name
+        assert lists[other][name] == tool, name

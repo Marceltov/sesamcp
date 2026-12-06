@@ -8,7 +8,7 @@ import pytest
 
 import backend as fake
 from service import check, running
-from test_service import config, guesses, key, proxy, signing, startup_error
+from test_service import config, guesses, key, proxy, startup_error
 from wire import body_of
 
 PATH_ID = {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}
@@ -45,17 +45,11 @@ def bundled(backend, tmp_path, **openapi):
 
 @pytest.fixture
 def small(target, backend, tmp_path):
-    """A service with a small spec; for Go, the same sign-in in front of the MCP server (its tests about tools are skipped there)."""
-    if target == "go":
-        with running(target, proxy(backend.url), backend, tmp_path) as s:
-            yield s
-        return
     with running(target, bundled(backend, tmp_path, read_only=["search-pets"], guides={"search-pets": "Search well."}), backend, tmp_path) as s:
         yield s
 
 
 @pytest.mark.parametrize("tool, args", [("deletePet", {"id": ""}), ("listTags", {"ids": []}), ("listTags", {"ids": [""]})])
-@pytest.mark.openapi
 def test_an_empty_path_argument_never_reaches_the_app(small, backend, tool, args):
     token = small.connect(api_key="key-ada").access
     backend.requests.clear()
@@ -64,27 +58,23 @@ def test_an_empty_path_argument_never_reaches_the_app(small, backend, tool, args
     assert not [q for q in backend.requests if "/pets" in str(q) or "/tags" in str(q)]
 
 
-@pytest.mark.openapi
 def test_names_in_the_config_are_the_operations_own(small):
     token = small.connect(api_key="key-ada").access
     tool = {t["name"]: t for t in body_of(small.rpc("tools/list", token=token))["result"]["tools"]}["search_pets"]
     assert tool["annotations"]["readOnlyHint"] is True and "Search well." in tool["description"]
 
 
-@pytest.mark.openapi
 def test_toolsets_ignore_case(target, backend, tmp_path):
     with running(target, bundled(backend, tmp_path), backend, tmp_path, MCP_TOOLSETS="Search") as s:
         tools = body_of(s.rpc("tools/list", token=s.connect(api_key="key-ada").access))["result"]["tools"]
         assert [t["name"] for t in tools] == ["search_pets"]
 
 
-@pytest.mark.openapi
 def test_toolsets_of_commas_are_the_default(target, backend, tmp_path):
     with running(target, bundled(backend, tmp_path), backend, tmp_path, MCP_TOOLSETS=" , ") as s:
         assert len(body_of(s.rpc("tools/list", token=s.connect(api_key="key-ada").access))["result"]["tools"]) == 3
 
 
-@pytest.mark.openapi
 def test_a_start_that_failed_keeps_its_secrets(target, backend, tmp_path):
     c = config(backend.url)
     c["openapi"]["spec"] = {"url": "http://user:hunter2@localhost:1/openapi.json?token=hunter3", "wait": 0}
@@ -130,13 +120,12 @@ def test_a_client_name_is_short_and_printable(small, name):
     assert r.status_code == 400
 
 
-@pytest.mark.openapi
 def test_a_malformed_upload_name_is_not_found(target, backend, tmp_path):
     with running(target, config(backend.url), backend, tmp_path) as s:
         assert httpx.post(f"{s.base}/upload/%ff", headers={"authorization": "Bearer x"}).status_code == 404
 
 
-@pytest.mark.parametrize("make", [proxy, pytest.param(config, marks=pytest.mark.openapi)])
+@pytest.mark.parametrize("make", [proxy, config])
 def test_a_request_has_a_limit(target, backend, tmp_path, make):
     with running(target, make(backend.url), backend, tmp_path) as s:
         def chunks():
@@ -157,7 +146,7 @@ HINT = "MCP_PROXY_HOPS"
 
 
 def test_too_few_hops_are_warned_about_once(target, backend, tmp_path):
-    with running(target, signing(target, backend.url), backend, tmp_path) as s:
+    with running(target, config(backend.url), backend, tmp_path) as s:
         guesses(s, backend, [("203.0.113.9, 10.0.0.2", key(n)) for n in range(3)])
         assert (tmp_path / "server.log").read_text().count(HINT) == 1
         assert "203.0.113.9" not in (tmp_path / "server.log").read_text()
@@ -165,7 +154,7 @@ def test_too_few_hops_are_warned_about_once(target, backend, tmp_path):
 
 @pytest.mark.parametrize("header", ["203.0.113.9", "198.51.100.1, 203.0.113.9", "10.0.0.2"])
 def test_hops_that_fit_are_not_warned_about(target, backend, tmp_path, header):
-    with running(target, signing(target, backend.url), backend, tmp_path) as s:
+    with running(target, config(backend.url), backend, tmp_path) as s:
         guesses(s, backend, [(header, key(1))])
         assert HINT not in (tmp_path / "server.log").read_text()
 
@@ -222,7 +211,6 @@ def limited(target, backend, tmp_path):
 
 @pytest.mark.parametrize("mime", ["text/plain", "application/json"])
 @pytest.mark.parametrize("status", [200, 403, 500])
-@pytest.mark.openapi
 def test_text_and_errors_keep_the_limit_too(limited, mime, status):
     s, app, token = limited
     for size, over in ((1500, False), (5000, True)):
@@ -236,7 +224,6 @@ def test_text_and_errors_keep_the_limit_too(limited, mime, status):
 
 
 @pytest.mark.parametrize("status", [200, 403, 500])
-@pytest.mark.openapi
 def test_the_upload_routes_answer_keeps_the_limit(limited, status):
     s, app, token = limited
     app.answers["/send"] = (status, "text/plain", b"z" * 5000)
@@ -244,7 +231,6 @@ def test_the_upload_routes_answer_keeps_the_limit(limited, status):
     assert r.status_code == (403 if status == 403 else 502) and "zzz" not in r.text
 
 
-@pytest.mark.openapi
 def test_one_person_takes_half_of_the_upload_room(limited):
     s, _, first = limited  # room for 4 files of 1000
     logins = [first, *(s.connect(api_key="key-ada").access for _ in range(2))]
@@ -254,7 +240,6 @@ def test_one_person_takes_half_of_the_upload_room(limited):
 
 
 @pytest.mark.parametrize("name, fits", [("search-pets", True), ("search_pets", True), ("serch-pets", False)])
-@pytest.mark.openapi
 def test_a_guide_for_no_operation_is_refused(target, backend, tmp_path, name, fits):
     with running(target, bundled(backend, tmp_path, guides={name: "Search well."}), backend, tmp_path) as s:
         if fits:
@@ -272,7 +257,6 @@ URLS = ["http://localhost:1/hunter2/openapi.json", "http://localhost:1/a?k=hunte
 
 @pytest.mark.parametrize("url", URLS)
 @pytest.mark.parametrize("fallback", [False, True])
-@pytest.mark.openapi
 def test_no_part_of_a_url_but_its_host_is_told(target, backend, tmp_path, url, fallback):
     c = bundled(backend, tmp_path)
     c["openapi"]["spec"] = {"url": url, "wait": 0, **({"bundled": "spec.json"} if fallback else {})}
@@ -282,7 +266,6 @@ def test_no_part_of_a_url_but_its_host_is_told(target, backend, tmp_path, url, f
 
 
 @pytest.mark.parametrize("answer", [(404, "text/plain", b""), (200, "application/json", b"[]"), (200, "text/plain", b"a: [")])
-@pytest.mark.openapi
 def test_nor_of_one_that_answers(target, backend, tmp_path, answer):
     app = App()
     app.answers["/hunter2/spec?k=hunter2"] = answer
@@ -295,7 +278,7 @@ def test_nor_of_one_that_answers(target, backend, tmp_path, answer):
     app.server.shutdown()
 
 
-@pytest.mark.parametrize("make", [pytest.param(config, marks=pytest.mark.openapi), proxy])
+@pytest.mark.parametrize("make", [config, proxy])
 @pytest.mark.parametrize("value", ["kéy", "k€y", "k\U0001f600", "k\ny", "k\x00y"])
 def test_a_key_no_header_can_hold_is_a_wrong_key(target, backend, tmp_path, make, value):
     with running(target, make(backend.url), backend, tmp_path) as s:
@@ -313,7 +296,6 @@ def upload(s, token):
     return httpx.put(made["upload_url"], content=b"x" * 1000).status_code
 
 
-@pytest.mark.openapi
 def test_signing_in_again_makes_no_new_person(target, backend, tmp_path):
     app = App()
     app.answers["/openapi.json"] = (200, "application/json", json.dumps(ANSWERS).encode())
@@ -329,7 +311,6 @@ def test_signing_in_again_makes_no_new_person(target, backend, tmp_path):
     app.server.shutdown()
 
 
-@pytest.mark.openapi
 def test_a_failed_disk_tells_no_upload_url(target, backend, tmp_path):
     with running(target, config(backend.url), backend, tmp_path) as s:
         token = s.connect(api_key="key-ada").access
@@ -341,7 +322,6 @@ def test_a_failed_disk_tells_no_upload_url(target, backend, tmp_path):
 
 
 @pytest.mark.parametrize("broken", ["spec", "overlay"])
-@pytest.mark.openapi
 def test_a_broken_file_is_not_quoted(target, backend, tmp_path, broken):
     (tmp_path / "broken.yaml").write_text("a: 1\nb: hunter2: oops: [\n")
     c = bundled(backend, tmp_path)

@@ -286,15 +286,16 @@ func New(opts *Options) (*Server, error) {
 		options.Instructions = *svc.Instructions
 	}
 	s.MCP = mcp.NewServer(impl, options)
-	byName := map[string]*generated{}
-	for _, g := range all {
-		byName[g.op.Name] = g
-	}
 	known := map[string]bool{}
+	order := map[string]int{}
+	add := func(t *mcp.Tool, h mcp.ToolHandler) {
+		s.MCP.AddTool(t, h)
+		known[t.Name] = true
+		order[t.Name] = len(order)
+	}
 	s.urls = urls
 	if urls {
-		s.MCP.AddTool(createTool(), s.createUpload)
-		known[createName] = true
+		add(createTool(), s.createUpload)
 	}
 	if o.Discovery {
 		d, err := newDiscovery(all, o.ToolsetPrefix, s)
@@ -302,23 +303,26 @@ func New(opts *Options) (*Server, error) {
 			return nil, err
 		}
 		for _, t := range d.tools {
-			s.MCP.AddTool(t.tool, t.handler)
-			known[t.tool.Name] = true
+			add(t.tool, t.handler)
 		}
 	}
 	for _, g := range all {
 		if g.listed {
-			s.MCP.AddTool(g.tool, s.handler(g))
-			known[g.op.Name] = true
+			add(g.tool, s.handler(g))
 		}
 	}
-	// An unknown tool is a tool's error, as FastMCP says it, not a JSON-RPC error.
+	// An unknown tool is a tool's error, as FastMCP says it, not a JSON-RPC error; the tools are listed in the order of the spec,
+	// as FastMCP lists them, not sorted by name.
 	s.MCP.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && !known[call.Params.Name] {
 				return failed(fmt.Sprintf("Unknown tool: %s", pyQuote(call.Params.Name))), nil
 			}
-			return next(ctx, method, req)
+			result, err := next(ctx, method, req)
+			if list, ok := result.(*mcp.ListToolsResult); ok && err == nil {
+				slices.SortStableFunc(list.Tools, func(a, b *mcp.Tool) int { return order[a.Name] - order[b.Name] })
+			}
+			return result, err
 		}
 	})
 	s.Uploads = map[string]*generated{}

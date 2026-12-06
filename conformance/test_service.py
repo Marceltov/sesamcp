@@ -55,22 +55,6 @@ def oidc(url: str, **more) -> dict:
     return {"issuer": f"{url}/oidc/", "client_id": "sesam", "client_secret": "oidc-secret", "name": "Authentik", "allowed_groups": ["pets"], **more}
 
 
-def signing(target: str, url: str, **more) -> dict:
-    """A config about signing in: in OpenAPI mode, or for Go, which has only proxy mode yet (ADR 0011), in front of the MCP server."""
-    return proxy(url, **more) if target == "go" else config(url, **more)
-
-
-def reached(s, token: str | None = None, **headers) -> dict:
-    """The request a call with this token sent the app: a tool from the spec, or the MCP request the proxy passed on."""
-    if s.mode == "proxy":
-        r = s.rpc("tools/list", token=token, **headers)
-        assert r.status_code == 200, r.text
-        return s.backend.to("/mcp")[-1]
-    r = s.rpc("tools/call", {"name": "listPets", "arguments": {}}, token=token, **headers)
-    assert "Rex" in r.text, r.text
-    return s.backend.requests[-1]
-
-
 @pytest.fixture(scope="module")
 def target(request):
     return request.config.getoption("--target")
@@ -96,7 +80,7 @@ def fresh(backend):
 
 @pytest.fixture(scope="module")
 def pets(target, backend, tmp_path_factory):
-    with running(target, signing(target, backend.url), backend, tmp_path_factory.mktemp("pets")) as s:
+    with running(target, config(backend.url), backend, tmp_path_factory.mktemp("pets")) as s:
         yield s
 
 
@@ -187,7 +171,8 @@ def test_an_exchange_names_its_key_after_the_client(pets, backend):
 
 def test_a_minted_key_is_revoked_with_the_token_and_a_pasted_one_is_not(pets, backend):
     minted = pets.connect(email="ada", password="pw")
-    assert reached(pets, minted.access)["headers"]["x-api-key"] == "key-minted"
+    assert pets.call(minted.access, "listPets")["structuredContent"]
+    assert backend.requests[-1]["headers"]["x-api-key"] == "key-minted"
     assert pets.revoke(minted).status_code == 200
     (gone,) = backend.to("/api/keys/7")
     assert gone["method"] == "DELETE" and gone["headers"]["x-api-key"] == "key-minted"
@@ -229,7 +214,8 @@ def test_two_sign_ins_at_one_client_keep_their_own_keys(pets, backend):
     client = pets.new_client()
     ada, anna = pets.connect(client_id=client, api_key="key-ada"), pets.connect(client_id=client, api_key="key-anna")
     for t, key in ((ada, "key-ada"), (anna, "key-anna"), (ada, "key-ada")):
-        assert reached(pets, t.access)["headers"]["x-api-key"] == key
+        pets.call(t.access, "listPets")
+        assert backend.requests[-1]["headers"]["x-api-key"] == key
     pets.revoke(ada)
     assert pets.rpc("tools/list", token=anna.access).status_code == 200
 
@@ -237,13 +223,15 @@ def test_two_sign_ins_at_one_client_keep_their_own_keys(pets, backend):
 def test_a_refreshed_token_keeps_the_key(pets, backend):
     t = pets.connect(api_key="key-anna")
     new = pets.refresh(t).json()
-    assert reached(pets, new["access_token"])["headers"]["x-api-key"] == "key-anna"
+    pets.call(new["access_token"], "listPets")
+    assert backend.requests[-1]["headers"]["x-api-key"] == "key-anna"
 
 
 @pytest.mark.parametrize("sent", ["key-ada", "Bearer key-ada"])
 def test_a_raw_key_is_passed_on(pets, backend, sent):
-    sent_on = reached(pets, authorization=sent)
-    assert sent_on["headers"]["x-api-key"] == "key-ada" and "authorization" not in sent_on["headers"]
+    r = pets.rpc("tools/call", {"name": "listPets", "arguments": {}}, authorization=sent)
+    assert "Rex" in r.text and backend.requests[-1]["headers"]["x-api-key"] == "key-ada"
+    assert "authorization" not in backend.requests[-1]["headers"]
 
 
 @pytest.mark.parametrize("sent", [None, "Basic a2V5LWFkYTo="])
@@ -254,7 +242,7 @@ def test_anything_else_is_challenged(pets, sent):
 
 def test_a_changed_access_token_never_reaches_the_app(pets, backend, ada):
     r = pets.rpc("tools/call", {"name": "listPets", "arguments": {}}, token=ada[:-6] + "AAAAAA")
-    assert r.status_code == 401 and not backend.to("/api/pets") and not backend.to("/mcp")
+    assert r.status_code == 401 and not backend.to("/api/pets")
 
 
 def test_another_sites_page_is_refused(pets, ada):
@@ -614,7 +602,6 @@ def test_a_credential_that_cannot_be_made_before_it_ends_is_used_as_it_is(renewi
     assert backend.to("/mcp")[-1]["headers"]["x-api-key"] == f"rp-ada-{backend.made}"
 
 
-@pytest.mark.openapi
 def test_tools_from_a_spec_get_the_credential_made_again(target, backend, tmp_path):
     c = config(backend.url, fields=[], login=renewed(backend.url), revoke=None, static_tokens=None)
     with running(target, c, backend, tmp_path) as s:
@@ -674,7 +661,7 @@ def guesses(s, backend, jobs, width=20):
 
 @pytest.fixture
 def guarded(target, backend, tmp_path):
-    with running(target, signing(target, backend.url), backend, tmp_path) as s:
+    with running(target, config(backend.url), backend, tmp_path) as s:
         yield s
 
 
@@ -705,7 +692,7 @@ def test_an_ipv6_network_counts_as_one_address(guarded, backend):
 
 
 def test_behind_two_proxies(target, backend, tmp_path):
-    with running(target, signing(target, backend.url), backend, tmp_path, MCP_PROXY_HOPS="2") as s:
+    with running(target, config(backend.url), backend, tmp_path, MCP_PROXY_HOPS="2") as s:
         told = guesses(s, backend, [(f"198.51.100.{n}, 203.0.113.7", key(n)) for n in range(25)], 25)
         assert told == [401] * 25
         told = guesses(s, backend, [(f"192.0.2.{n}, 203.0.113.8, 203.0.113.7", key(n)) for n in range(25)], 25)
@@ -730,7 +717,7 @@ def test_logins_that_work_are_not_counted(guarded, backend):
 @pytest.mark.parametrize("hops", ["0", "-1", "x"])
 def test_proxy_hops_are_a_number(target, backend, tmp_path, hops):
     with pytest.raises(AssertionError, match="MCP_PROXY_HOPS"):
-        with running(target, signing(target, backend.url), backend, tmp_path, MCP_PROXY_HOPS=hops):
+        with running(target, config(backend.url), backend, tmp_path, MCP_PROXY_HOPS=hops):
             pass
 
 
@@ -778,7 +765,6 @@ def test_the_app_signs_in_on_its_own_page_and_calls_carry_its_credential(own, ba
     assert not {"key-ada", "app-secret", "rt-"} & set(re.findall(r"key-ada|app-secret|rt-", own.log.read_text()))
 
 
-@pytest.mark.openapi
 def test_tools_from_a_spec_run_as_the_person_the_app_signed_in(target, backend, tmp_path):
     c = config(backend.url, fields=[], login={"app": app_login(backend.url, "form", groups=None, allowed_groups=[], allowed_users=["ada"])},
                revoke=None, static_tokens=None)
@@ -909,13 +895,11 @@ def tools(pets, ada):
     return {t["name"]: t for t in body_of(pets.rpc("tools/list", token=ada))["result"]["tools"]}
 
 
-@pytest.mark.openapi
 def test_which_operations_become_tools(tools):
     assert set(tools) == {"listPets", "createPet", "getPet", "updatePet", "deletePet", "searchPets", "movePet", "detachOwner", "addPhoto",
                           "addPhotos", "addNote", "sendForm", "setTags", "getFile", "create_upload"}
 
 
-@pytest.mark.openapi
 def test_MCP_TOOLSETS_chooses(target, backend, tmp_path):
     with running(target, config(backend.url), backend, tmp_path, MCP_TOOLSETS="default,owners") as s:
         t = s.connect(api_key="key-ada").access
@@ -923,7 +907,6 @@ def test_MCP_TOOLSETS_chooses(target, backend, tmp_path):
         assert {"listOwners", "listPets", "getFile"} <= names and "resetAll" not in names
 
 
-@pytest.mark.openapi
 def test_descriptions(tools):
     assert tools["getPet"]["description"] == "GET /pets/{petId}\n\nLook one up."
     assert tools["listPets"]["description"].startswith("GET /pets\n\nList pets.") and "nextCursor" in tools["listPets"]["description"]
@@ -936,7 +919,6 @@ def test_descriptions(tools):
     ("listPets", True, False, True, False), ("searchPets", True, False, True, False), ("createPet", False, False, False, True),
     ("updatePet", False, False, True, False), ("deletePet", False, True, True, False), ("detachOwner", False, False, True, False),
     ("movePet", False, True, True, False)])
-@pytest.mark.openapi
 def test_annotations(tools, name, reads, destroys, again, world):
     a = tools[name]["annotations"]
     assert (a["readOnlyHint"], a["destructiveHint"], a["idempotentHint"], a["openWorldHint"]) == (reads, destroys, again, world)
@@ -947,7 +929,6 @@ def schema(tools, name):
     return s, s["properties"]
 
 
-@pytest.mark.openapi
 def test_inputs(tools):
     s, p = schema(tools, "listPets")
     assert set(p) == {"cursor", "tag", "ids"} and not s.get("required")  # X-Version is sent by this server
@@ -988,7 +969,6 @@ def sent(pets, backend, ada, tool, **arguments):
     ("setTags", {"body": ["a", "b"]}, "PUT", "/api/pets/tags", [], ["a", "b"]),
     ("searchPets", {}, "POST", "/api/pets/search", [], {}),
 ])
-@pytest.mark.openapi
 def test_calls(pets, backend, ada, tool, arguments, method, path, query, body):
     r = sent(pets, backend, ada, tool, **arguments)
     assert (r["method"], r["path"]) == (method, path) and httpx.QueryParams(r["query"]).multi_items() == query
@@ -999,7 +979,6 @@ def test_calls(pets, backend, ada, tool, arguments, method, path, query, body):
     assert h["x-api-key"] == "key-ada" and h["x-version"] == "v2.5.1" and h["x-static"] == "yes" and "authorization" not in h
 
 
-@pytest.mark.openapi
 def test_other_bodies(pets, backend, ada):
     r = sent(pets, backend, ada, "addNote", body="hällo")
     assert r["raw"] == "hällo".encode() and r["headers"]["content-type"].startswith("text/plain")
@@ -1012,7 +991,6 @@ def test_other_bodies(pets, backend, ada):
     ("getPet", {"petId": ".."}, "dot segments"), ("getPet", {"petId": "%2e%2e"}, "dot segments"), ("getPet", {"petId": "a/../b"}, "dot segments"),
     ("getPet", {}, "petId"), ("getPet", {"petId": "p1", "x": 1}, "x"), ("listPets", {"X-Api-Key": "key-anna"}, "X-Api-Key"),
     ("setTags", {"body": [], "more": 1}, "more")])
-@pytest.mark.openapi
 def test_calls_that_are_never_sent(pets, backend, ada, tool, arguments, says):
     backend.requests.clear()
     r = pets.call(ada, tool, **arguments)
@@ -1056,7 +1034,6 @@ def styled(target, backend, tmp_path_factory):
 
 
 @pytest.mark.parametrize("i", range(len(STYLES)))
-@pytest.mark.openapi
 def test_parameter_styles(styled, backend, i):
     p, value, arrives = STYLES[i]
     styled.call("key-ada", f"style{i}", **{p["name"]: value})
@@ -1069,7 +1046,6 @@ def test_parameter_styles(styled, backend, i):
         assert r["headers"]["cookie" if p["in"] == "cookie" else p["name"].lower()] == arrives
 
 
-@pytest.mark.openapi
 def test_results(pets, ada):
     r = pets.call(ada, "listPets")
     assert r["structuredContent"] == {"result": [{"id": "p1", "name": "Rex"}]} and "Rex" in r["content"][0]["text"]
@@ -1078,7 +1054,6 @@ def test_results(pets, ada):
     assert not pets.call(ada, "getFile", id="empty").get("isError")
 
 
-@pytest.mark.openapi
 def test_files(pets, ada):
     (image,) = pets.call(ada, "getFile", id="image")["content"]
     assert image["type"] == "image" and image["mimeType"] == "image/png" and base64.b64decode(image["data"]) == fake.PNG
@@ -1095,13 +1070,11 @@ def test_files(pets, ada):
     ("key-nope", "text", ["Pets no longer accepts this login (GET /files/text)", "sign in again"]),
     ("key-ada", "forbidden", ["Pets refused GET /files/forbidden (HTTP 403): not yours", "permission"]),
     ("key-ada", "gone", ["404", "no such file"])])
-@pytest.mark.openapi
 def test_refusals_of_the_app(pets, token, id, says):
     r = pets.call(token, "getFile", id=id)
     assert r["isError"] and all(s in r["content"][0]["text"] for s in says), r
 
 
-@pytest.mark.openapi
 def test_overlays(target, backend, tmp_path):
     (tmp_path / "fix.yaml").write_text(json.dumps({"overlay": "1.0.0", "info": {"title": "t", "version": "1"}, "actions": [
         {"target": "$.paths['/broken']", "remove": True},
@@ -1125,7 +1098,6 @@ def startup_error(s) -> str:
 @pytest.mark.parametrize("change, says", [
     ({"spec": {"url": "URL/nothing", "wait": 0}}, "answered HTTP 401"), ({"overlays": ["missing.yaml"]}, "missing.yaml"),
     ({"headers": {"X": "{spec.info.nope}"}}, "info.nope"), ({"headers": {"X": {"value": "{spec.info.version}", "match": "^(x)"}}}, "does not match")])
-@pytest.mark.openapi
 def test_a_start_that_failed_explains_itself(target, backend, tmp_path, change, says):
     c = config(backend.url)
     c["openapi"] = {**c["openapi"], **json.loads(json.dumps(change).replace("URL", backend.url))}
@@ -1133,7 +1105,6 @@ def test_a_start_that_failed_explains_itself(target, backend, tmp_path, change, 
         assert says in startup_error(s)
 
 
-@pytest.mark.openapi
 def test_a_version_route_with_a_bundled_spec(target, backend, tmp_path):
     (tmp_path / "bundled.yaml").write_text(json.dumps(fake.SPEC))
     c = config(backend.url)
@@ -1146,7 +1117,6 @@ def test_a_version_route_with_a_bundled_spec(target, backend, tmp_path):
         assert "bundled" in spec or backend.to("/openapi.json")[0]["query"] == "v=9"
 
 
-@pytest.mark.openapi
 def test_allowed_hosts(target, backend, tmp_path):
     with running(target, config(backend.url), backend, tmp_path, MCP_ALLOWED_HOSTS="pets.example") as s:
         assert s.rpc("tools/list", token="key-ada", host="pets.example").status_code == 200
@@ -1166,7 +1136,6 @@ def b64(data: bytes) -> str:
     return base64.b64encode(data).decode()
 
 
-@pytest.mark.openapi
 def test_a_file_from_the_conversation(pets, backend, ada):
     r = sent(pets, backend, ada, "addPhoto", petId="p1", note="n", title="T", filename="a.png", content_base64=b64(fake.PNG))
     assert (r["method"], r["path"], r["query"]) == ("POST", "/api/pets/p1/photo", "note=n")
@@ -1182,14 +1151,12 @@ def test_a_file_from_the_conversation(pets, backend, ada):
     ({"url": "http://files.example/a"}, "must be https on one of"), ({"url": "https://evil.example/a"}, "must be https on one of"),
     ({"url": "https://u@files.example/a"}, "must be https on one of"), ({"url": "https://files.example:8443/a"}, "must be https on one of"),
     ({"url": "https://localhost/a"}, "does not download from (private or local)"), ({"url": "https://files.example/a"}, "could not be resolved")])
-@pytest.mark.openapi
 def test_files_that_are_refused(pets, backend, ada, arguments, says):
     backend.requests.clear()
     r = pets.call(ada, "addPhoto", petId="p1", **arguments)
     assert r["isError"] and says in r["content"][0]["text"] and not backend.requests, r
 
 
-@pytest.mark.openapi
 def test_without_hosts_there_is_no_url(target, backend, tmp_path):
     c = config(backend.url)
     c["openapi"]["fetch_hosts"] = "${HOSTS:-}"
@@ -1206,7 +1173,6 @@ def upload(s, token, operation="addPhoto", params=None, **kw):
 
 
 @pytest.mark.parametrize("raw", [False, True])
-@pytest.mark.openapi
 def test_the_upload_route(pets, backend, ada, raw):
     r = upload(pets, "key-ada" if raw else ada, params={"petId": "p1", "note": "n"}, files={"file": ("a.png", fake.PNG)}, data={"title": "T"})
     assert r.status_code == 200 and r.json() == {"ok": True} and r.headers["x-content-type-options"] == "nosniff"
@@ -1221,7 +1187,6 @@ def test_the_upload_route(pets, backend, ada, raw):
     ({"token": "key-ada", "files": {"file": ("a", b"x")}, "data": {"other": "1"}}, 400),
     ({"token": "key-ada", "files": [("a", ("a", b"x")), ("b", ("b", b"y"))]}, 400),
     ({"token": "key-ada", "files": {"file": ("a", b"x" * 9000)}}, 413), ({"token": "key-nope"}, 403)])
-@pytest.mark.openapi
 def test_uploads_that_are_refused(pets, backend, kw, status):
     backend.requests.clear()
     assert upload(pets, **kw).status_code == status
@@ -1230,7 +1195,6 @@ def test_uploads_that_are_refused(pets, backend, kw, status):
 
 # -- uploads by URL ----------------------------------------------------------------------------------------
 
-@pytest.mark.openapi
 def test_an_upload_by_url(pets, backend, ada):
     assert pets.call(ada, "create_upload", filename="a.png", other=1)["isError"]
     made = pets.call(ada, "create_upload", filename="a.png", size=None)["structuredContent"]
@@ -1247,7 +1211,6 @@ def test_an_upload_by_url(pets, backend, ada):
     assert r["isError"] and "no upload" in r["content"][0]["text"]
 
 
-@pytest.mark.openapi
 def test_a_call_the_app_refuses_leaves_the_upload(pets, backend, ada):
     made = pets.call(ada, "create_upload", filename="a.png")["structuredContent"]
     assert httpx.put(made["upload_url"], content=fake.PNG).status_code == 201
@@ -1258,7 +1221,6 @@ def test_a_call_the_app_refuses_leaves_the_upload(pets, backend, ada):
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 413, 500])
-@pytest.mark.openapi
 def test_a_file_the_app_itself_refuses_may_be_tried_again(pets, backend, ada, status, monkeypatch):
     made = pets.call(ada, "create_upload", filename="a.png")["structuredContent"]
     assert httpx.put(made["upload_url"], content=fake.PNG).status_code == 201
@@ -1270,7 +1232,6 @@ def test_a_file_the_app_itself_refuses_may_be_tried_again(pets, backend, ada, st
     assert ("photo", "a.png", fake.PNG) in parts(seen)
 
 
-@pytest.mark.openapi
 def test_an_apps_own_key_makes_no_upload(pets, backend, ada):
     made = pets.call(ada, "create_upload", filename="a.png")["structuredContent"]
     assert httpx.put(made["upload_url"], content=fake.PNG).status_code == 201
@@ -1279,7 +1240,6 @@ def test_an_apps_own_key_makes_no_upload(pets, backend, ada):
         assert r["isError"] and "need a sign-in" in r["content"][0]["text"], r
 
 
-@pytest.mark.openapi
 def test_create_upload_is_there_for_uploads_only(target, backend, tmp_path):
     def names(spec, where):
         (tmp_path / where).mkdir()
@@ -1407,7 +1367,6 @@ def test_a_start_without_its_settings(target, backend, tmp_path, env, says):
             pass
 
 
-@pytest.mark.openapi
 def test_an_operation_with_an_upload_id_of_its_own_keeps_it(target, backend, tmp_path):
     def form(**more):
         properties = {"f": {"type": "string", "format": "binary"}, **more}
@@ -1434,13 +1393,11 @@ def test_an_operation_with_an_upload_id_of_its_own_keeps_it(target, backend, tmp
 
 
 @pytest.mark.parametrize("given", [["x"], {"a": 1}, 5])
-@pytest.mark.openapi
 def test_an_upload_id_is_a_text(pets, ada, given):
     r = pets.call(ada, "addPhoto", petId="p1", upload_id=given)
     assert r["isError"] and "no upload" in r["content"][0]["text"]
 
 
-@pytest.mark.openapi
 def test_a_fastapi_file_field_is_a_file(target, backend, tmp_path):
     """OpenAPI 3.1 as FastAPI writes it: a file is `contentMediaType`, not `format: binary`; with a `contentEncoding` it is text."""
     octets = {"type": "string", "contentMediaType": "application/octet-stream"}

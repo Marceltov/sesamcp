@@ -73,7 +73,6 @@ NOT_IN_GO = {"library": "only a library has it: API tokens, uploads and tools wr
 
 
 def pytest_configure(config):
-    config.addinivalue_line("markers", "openapi: OpenAPI mode")
     for marker, reason in NOT_IN_GO.items():
         config.addinivalue_line("markers", f"{marker}: {reason}")
 
