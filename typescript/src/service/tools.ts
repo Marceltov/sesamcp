@@ -33,8 +33,10 @@ type Generated = { op: Operation; tool: Tool; upload?: Upload };
 
 // The config names operations as the spec does; the tool's name is made from that.
 const lists = (names: string[], op: Operation): boolean => names.includes(op.name) || (op.id !== undefined && names.includes(op.id));
-const named = (texts: Record<string, string>, op: Operation): string | undefined =>
-  op.id !== undefined && has(texts, op.id) ? texts[op.id] : has(texts, op.name) ? texts[op.name] : undefined;
+function named(texts: Record<string, string>, op: Operation): string | undefined {
+  const key = [op.id, op.name].find(k => k !== undefined && has(texts, k));
+  return key === undefined ? undefined : texts[key];
+}
 
 /** The endpoint, then a guide where there is one, else the spec's text; a DELETE says it is final. */
 function description(op: Operation, s: Service): string {
@@ -102,7 +104,17 @@ const takesId = ({ op, upload }: Pick<Generated, "op" | "upload">) => upload !==
 
 const KEY_ONLY = "Uploads by URL need a sign-in. With the app's own key, send the file to POST /upload/<tool> with that key.";
 
-const icons = (s: Service) => s.icons.map(i => ({ src: i.src, ...(i.mime_type ? { mimeType: i.mime_type } : {}), ...(i.sizes ? { sizes: i.sizes } : {}) }));
+const icons = (s: Service) =>
+  s.icons.map(i => {
+    const icon: { src: string; mimeType?: string; sizes?: string[] } = { src: i.src };
+    if (i.mime_type) {
+      icon.mimeType = i.mime_type;
+    }
+    if (i.sizes) {
+      icon.sizes = i.sizes;
+    }
+    return icon;
+  });
 
 const CREATE = {
   name: "create_upload",
@@ -151,9 +163,12 @@ export async function openTools(s: Service, env: Env, log: Log, files: Uploads):
   const tools = new Map(generated.map(t => [t.op.name, t]));
   // Discovery: every operation is found and called through discovery's tools; those `direct` names are tools of their own as well.
   const own = (t: Generated) => !o.discovery || lists(o.direct, t.op);
-  const found: Discovery | undefined = o.discovery
-    ? discovery(generated.map(t => ({ name: t.op.name, toolset: toolsetOf(t.op.path, o.toolset_prefix), tool: t.tool, call: callOf(t.tool), direct: own(t) })))
-    : undefined;
+  let found: Discovery | undefined;
+  if (o.discovery) {
+    found = discovery(
+      generated.map(t => ({ name: t.op.name, toolset: toolsetOf(t.op.path, o.toolset_prefix), tool: t.tool, call: callOf(t.tool), direct: own(t) })),
+    );
+  }
   const listed = [...tools.values()].filter(own);
   log(`OpenAPI spec: ${origin}, ${tools.size} tools`);
 

@@ -46,7 +46,11 @@ export class Login {
   ) {
     this.look = { service: service.service_name, theme: service.theme };
     const { oidc, app } = service.login;
-    this.oidc = oidc ? new OidcClient(oidc) : app ? new AppClient(app) : null;
+    if (oidc) {
+      this.oidc = new OidcClient(oidc);
+    } else {
+      this.oidc = app ? new AppClient(app) : null;
+    }
     this.away = (oidc ?? app)?.name;
     this.email = service.login.email ? new EmailLogin(service.login.email, service.service_name, log) : null;
   }
@@ -465,6 +469,10 @@ export class Login {
       return this.expired();
     }
     const { oidc, service_name } = { ...this.service.login, service_name: this.service.service_name };
+    let note = `Signed in at ${oidc!.name} as ${l.user}. Link your ${service_name} login once: from then on, signing in at ${oidc!.name} is enough.`;
+    if (this.email) {
+      note = `Signed in as ${l.user}. Link your ${service_name} login once: from then on, a code by email is enough.`;
+    }
     return loginPage(this.look, {
       fields: this.service.fields,
       id: linking,
@@ -473,9 +481,7 @@ export class Login {
       error,
       status,
       action: "/login/link",
-      note: this.email
-        ? `Signed in as ${l.user}. Link your ${service_name} login once: from then on, a code by email is enough.`
-        : `Signed in at ${oidc!.name} as ${l.user}. Link your ${service_name} login once: from then on, signing in at ${oidc!.name} is enough.`,
+      note,
     });
   }
 

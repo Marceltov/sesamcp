@@ -195,9 +195,10 @@ export class Uploads {
     if (u.expires <= this.now()) {
       await this.drop(u);
     }
+    // this server's fault, not the sender's: the app's own 500 and log
     if (failed) {
       throw failed.cause;
-    } // this server's fault, not the sender's: the app's own 500 and log
+    }
     return refused;
   }
 

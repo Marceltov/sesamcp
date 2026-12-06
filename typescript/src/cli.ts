@@ -82,7 +82,18 @@ function check(path: string): number {
 function secret(prompt: string): Promise<string> {
   const { stdin, stderr } = process;
   stderr.write(prompt);
-  const lines = createInterface({ input: stdin, output: stdin.isTTY ? new Writable({ write: (_c, _e, done) => done() }) : undefined, terminal: stdin.isTTY });
+  // on a terminal nothing typed is echoed
+  let output: Writable | undefined;
+  if (stdin.isTTY) {
+    output = new Writable({
+      write: (_c, _e, done) => done(),
+    });
+  }
+  const lines = createInterface({
+    input: stdin,
+    output,
+    terminal: stdin.isTTY,
+  });
   return new Promise(done => {
     lines.once("line", line => {
       lines.close();

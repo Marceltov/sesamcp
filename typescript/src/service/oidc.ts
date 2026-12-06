@@ -34,7 +34,9 @@ export const call = (url: string, init: CallInit, verifyTls: boolean): Promise<R
       res.on("error", fail);
       res.on("end", () => {
         const status = res.statusCode ?? 502;
-        done(new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), { status: status < 200 ? 502 : status }));
+        const body = [204, 205, 304].includes(status) ? null : Buffer.concat(chunks);
+        const shown = status < 200 ? 502 : status;
+        done(new Response(body, { status: shown }));
       });
     });
     req.on("timeout", () => req.destroy(new Error("timeout")));

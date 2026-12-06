@@ -35,7 +35,11 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
   let files: Uploads | null = null;
   if (s.openapi) {
     try {
-      files = new Uploads({ dir: join(dir, "uploads"), url: token => `${base}/uploads/${token}`, maxBytes: s.openapi.max_upload_bytes });
+      files = new Uploads({
+        dir: join(dir, "uploads"),
+        url: token => `${base}/uploads/${token}`,
+        maxBytes: s.openapi.max_upload_bytes,
+      });
       tools = await openTools(s, env, log, files);
     } catch (e) {
       log(`sesamcp: ${(e as Error).message}`);
@@ -71,9 +75,10 @@ export async function openService(config: Config, dir: string, env: Env, log: Lo
 
   return async req => {
     const { pathname } = new URL(req.url);
+    // a container's health check sends whatever Host it likes
     if (pathname === "/health") {
       return health();
-    } // a container's health check sends whatever Host it likes
+    }
     if (hosts.length && !named(req.headers.get("host") ?? "", hosts)) {
       return new Response("unknown host", { status: 421 });
     }
@@ -202,9 +207,10 @@ export function httpServer(handler: Handler, base: string, log: Log): Server {
       }
       await outgoing(await handler(req), res);
     } catch (e) {
+      // the client left
       if (res.destroyed) {
         return;
-      } // the client left
+      }
       log(`${r.method} ${r.url?.split("?")[0]!.replace(/^\/uploads\/.*/, "/uploads/…")}: ${(e as Error).stack}`);
       if (res.headersSent) {
         res.destroy();

@@ -153,11 +153,11 @@ export const MAIL_NOT_SENT = { status: 502, code: "MAIL_NOT_SENT", message: "The
 
 async function refuse(s: SignInSettings, why: Refusal, what: string): Promise<false> {
   await REFUSAL.set(why).catch(() => {});
-  s.log(
-    why === "email_not_verified"
-      ? `sign-in: refused ${what}: the provider did not send email_verified: true for the address (in Authentik: the email scope mapping)`
-      : `sign-in: refused ${what}: the address is not on ${s.prefix}_ALLOWED_EMAILS`,
-  );
+  let reason = `the address is not on ${s.prefix}_ALLOWED_EMAILS`;
+  if (why === "email_not_verified") {
+    reason = "the provider did not send email_verified: true for the address (in Authentik: the email scope mapping)";
+  }
+  s.log(`sign-in: refused ${what}: ${reason}`);
   return false;
 }
 
@@ -276,7 +276,8 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
           if (typeof error === "string" && error) {
             const id = String((ctx.params as { id?: unknown } | undefined)?.id ?? "");
             const known = s.providers.find(p => p.id === id);
-            s.log(`sign-in: refused by provider ${known ? `${known.label} (${known.id})` : "unknown"}: ${OAUTH_CODE.test(error) ? error : "unknown_error"}`);
+            const code = OAUTH_CODE.test(error) ? error : "unknown_error";
+            s.log(`sign-in: refused by provider ${known ? `${known.label} (${known.id})` : "unknown"}: ${code}`);
           }
         }
       }),
@@ -346,9 +347,12 @@ function options<F extends UserFields>(s: SignInSettings, o: OpenAuthOptions<F>,
           before: async (session: Record<string, unknown>, ctx: unknown) => {
             const adapter = await adapterIn(ctx);
             const id = String(session.userId);
-            const user = adapter
-              ? await adapter.findOne({ model: "user", where: [{ field: "id", value: id }] })
-              : ((database.prepare(`select "email", "emailVerified" from "user" where "id" = ?`).get(id) as Record<string, unknown> | undefined) ?? null);
+            let user: Record<string, unknown> | null;
+            if (adapter) {
+              user = await adapter.findOne({ model: "user", where: [{ field: "id", value: id }] });
+            } else {
+              user = (database.prepare(`select "email", "emailVerified" from "user" where "id" = ?`).get(id) as Record<string, unknown> | undefined) ?? null;
+            }
             if (!user || !emailAllowed(s.allowed, String(user.email))) {
               return refuse(s, "email_not_allowed", "a session");
             }

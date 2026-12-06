@@ -427,11 +427,18 @@ export function grantNames(s: Service): Set<string> {
   if (formKind(s.login)) {
     ways.push(formGrantNames(s));
   }
+  // a raw token is all such a request brings
   if (s.static_tokens) {
     ways.push(new Set([s.static_tokens]));
-  } // a raw token is all such a request brings
+  }
   if (oidc) {
-    ways.push(new Set(["user", ...(oidc.link ? formGrantNames(s) : oidc.credential ? [oidc.credential.variable] : [])]));
+    let linked: Iterable<string> = [];
+    if (oidc.link) {
+      linked = formGrantNames(s);
+    } else if (oidc.credential) {
+      linked = [oidc.credential.variable];
+    }
+    ways.push(new Set(["user", ...linked]));
   }
   if (app) {
     ways.push(new Set(Object.keys(app.take)));
@@ -493,11 +500,12 @@ function check(s: Service): void {
     }
   }
   if (!form) {
-    const [way, who, asks] = oidc
-      ? ["oidc", "someone the provider signed in", "the provider asks"]
-      : app
-        ? ["app", "someone the app signed in", "the app asks"]
-        : ["email", "someone with a code", "the code says"];
+    let [way, who, asks] = ["email", "someone with a code", "the code says"];
+    if (oidc) {
+      [way, who, asks] = ["oidc", "someone the provider signed in", "the provider asks"];
+    } else if (app) {
+      [way, who, asks] = ["app", "someone the app signed in", "the app asks"];
+    }
     if (s.fields.length) {
       fail(`fields can't be used with login.${way} alone: ${asks} who you are`);
     }

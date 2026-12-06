@@ -7,7 +7,15 @@ import { plainName, uploadOwner, Uploads, type NewUpload } from "./index.js";
 let now = 0;
 let dir = "";
 let uploads: Uploads;
-const open = (o: object = {}) => new Uploads({ dir, url: t => `https://x.test/uploads/${t}`, maxBytes: 100, ttlSeconds: 60, now: () => now, ...o });
+const open = (o: object = {}) =>
+  new Uploads({
+    dir,
+    url: t => `https://x.test/uploads/${t}`,
+    maxBytes: 100,
+    ttlSeconds: 60,
+    now: () => now,
+    ...o,
+  });
 beforeEach(() => {
   now = Date.UTC(2026, 10, 29);
   dir = join(mkdtempSync(join(process.env.DATA_DIR!, "up-")), "waiting");
@@ -68,7 +76,9 @@ describe("Uploads", () => {
   it("drops a body that never ends once the time is up", async () => {
     uploads = open({ ttlSeconds: 0.05, now: Date.now });
     const u = await create();
-    const endless = new ReadableStream({ start: c => c.enqueue(new Uint8Array(10)) });
+    const endless = new ReadableStream({
+      start: c => c.enqueue(new Uint8Array(10)),
+    });
     expect((await put(u, endless)).status).toBe(404);
     expect(uploads.open).toBe(0);
     expect(readdirSync(dir)).toEqual([]);
@@ -77,7 +87,9 @@ describe("Uploads", () => {
   it("takes no part of a file when the timer is ahead of the clock", async () => {
     uploads = open({ ttlSeconds: 0.05 }); // the clock stands still, the timer doesn't
     const u = await create();
-    const endless = new ReadableStream({ start: c => c.enqueue(new Uint8Array(10)) });
+    const endless = new ReadableStream({
+      start: c => c.enqueue(new Uint8Array(10)),
+    });
     expect((await put(u, endless)).status).toBe(404);
     expect(await take(u)).toHaveProperty("error");
     expect(readdirSync(dir)).toEqual([]);
@@ -236,7 +248,9 @@ describe("making room", () => {
   it("a body that dawdles makes room too", async () => {
     const u = open({ maxTotalBytes: 200 });
     const slow = await make(u, "a");
-    const body = new ReadableStream({ start: c => c.enqueue(new Uint8Array(99)) });
+    const body = new ReadableStream({
+      start: c => c.enqueue(new Uint8Array(99)),
+    });
     const waiting = u.receive(new Request(slow.upload_url, { method: "PUT", body, duplex: "half" } as RequestInit), url(slow));
     await new Promise(go => setTimeout(go, 50));
     expect(await send(u, "b", 60)).toBe(201);

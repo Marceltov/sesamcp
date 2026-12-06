@@ -140,7 +140,7 @@ export async function authenticate(req: Request, ctx: McpContext): Promise<Who |
   const checked = await requireMcpAuth(
     ctx.auth as Auth,
     async (_req, claims) => {
-      const clientId = typeof claims.azp === "string" ? claims.azp : typeof claims.client_id === "string" ? claims.client_id : null;
+      const clientId = [claims.azp, claims.client_id].find((v): v is string => typeof v === "string") ?? null;
       if (typeof claims.sub === "string" && clientId) {
         who = await whoFor(ctx, claims.sub, clientId, claims.iat);
       }
@@ -151,9 +151,10 @@ export async function authenticate(req: Request, ctx: McpContext): Promise<Who |
   if (checked.status !== 204) {
     return checked;
   }
-  return typeof who === "string"
-    ? rpcError(401, who, { "www-authenticate": `Bearer error="invalid_token", resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` })
-    : who;
+  if (typeof who === "string") {
+    return rpcError(401, who, { "www-authenticate": `Bearer error="invalid_token", resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` });
+  }
+  return who;
 }
 
 /** POST /mcp: answers for whoever `authenticate` finds, or with its refusal. */

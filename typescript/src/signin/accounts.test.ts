@@ -262,7 +262,11 @@ test("apiTokenPrefixNotEmptyNorJwtLike", async () => {
 test("languageOfPicksTheMailLanguage", async () => {
   // An app with a language switch passes languageOf: its cookie wins over Accept-Language. Without it, Accept-Language alone decides.
   const mail = new Map<string, SignInMail>();
-  const settings = { ...h.settings, file: join(freshDir("lang"), "auth.sqlite"), mailer: async (m: SignInMail) => void mail.set(m.to, m) };
+  const settings = {
+    ...h.settings,
+    file: join(freshDir("lang"), "auth.sqlite"),
+    mailer: async (m: SignInMail) => void mail.set(m.to, m),
+  };
   const languageOf = (headers: Headers) =>
     /(?:^|;\s*)lang=(\w+)/.exec(headers.get("cookie") ?? "")?.[1] ?? mailLanguage(headers.get("accept-language"), ["en", "de"]);
   const auth = await openAuth(settings, { apiTokenPrefix: API_TOKEN_PREFIX, texts: TEXTS, languageOf });

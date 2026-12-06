@@ -44,7 +44,12 @@ const FINDS = { readOnlyHint: true, destructiveHint: false, idempotentHint: true
 
 export type Entry = { name: string; toolset: string; tool: Tool; call: Call; direct: boolean };
 
-export const callOf = (tool: Tool): Call => (tool.annotations?.destructiveHint ? DESTROY : tool.annotations?.readOnlyHint ? READ : WRITE);
+export function callOf(tool: Tool): Call {
+  if (tool.annotations?.destructiveHint) {
+    return DESTROY;
+  }
+  return tool.annotations?.readOnlyHint ? READ : WRITE;
+}
 
 const found = (e: Entry) => ({
   name: e.name,
@@ -66,10 +71,10 @@ export function search(entries: Entry[], query: string, toolset: string | null, 
     .map(e => {
       const name = e.name.toLowerCase();
       const text = (e.tool.description ?? "").toLowerCase();
-      return { e, score: wanted.reduce((n, w) => n + (name.includes(w) ? 2 : 0) + (text.includes(w) ? 1 : 0), 0) };
+      return { e, score: wanted.reduce((n, w) => n + 2 * Number(name.includes(w)) + Number(text.includes(w)), 0) };
     })
     .filter(({ score }) => score > 0 || !wanted.length)
-    .sort((a, b) => b.score - a.score || (a.e.name < b.e.name ? -1 : a.e.name > b.e.name ? 1 : 0));
+    .sort((a, b) => b.score - a.score || Number(a.e.name > b.e.name) - Number(a.e.name < b.e.name));
   return { tools: scored.slice(0, limit).map(({ e }) => found(e)), more: Math.max(0, scored.length - limit) };
 }
 

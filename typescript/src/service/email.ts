@@ -51,10 +51,14 @@ export function parseSmtp(url: string): Smtp {
     wrong("smtp needs a user and a password, or neither");
   }
   const implicit = u.protocol === "smtps:";
+  let tls: Smtp["tls"] = implicit ? "implicit" : "starttls";
+  if (off) {
+    tls = "off";
+  }
   return {
     host: u.hostname.replace(/^\[|\]$/g, ""),
     port: Number(u.port) || (implicit ? 465 : 587),
-    tls: off ? "off" : implicit ? "implicit" : "starttls",
+    tls,
     ...(u.username ? { user: decodeURIComponent(u.username) } : {}),
     password: decodeURIComponent(u.password),
   };

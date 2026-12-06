@@ -57,8 +57,13 @@ function resolved(spec: Spec, node: unknown): Node {
 }
 
 /** The component schema a reference leads to, by the whole pointer behind it; "" for any other reference. */
-const refTo = (ref: unknown): string =>
-  typeof ref !== "string" ? "" : ref.startsWith(DEF) ? ref.slice(DEF.length) : ref.startsWith(COMPONENT) ? ref.slice(COMPONENT.length) : "";
+function refTo(ref: unknown): string {
+  if (typeof ref !== "string") {
+    return "";
+  }
+  const prefix = [DEF, COMPONENT].find(p => ref.startsWith(p));
+  return prefix ? ref.slice(prefix.length) : "";
+}
 
 /** References into the components become references into `$defs`. */
 function toDefs(node: unknown): unknown {
@@ -360,7 +365,10 @@ function variants(schema: Node, defs: Record<string, Node>): Record<string, Node
   const values: string[] = [];
   const uses: string[] = [];
   for (const [value, target] of Object.entries(d.mapping)) {
-    const name = typeof target !== "string" ? "" : refTo(target) || (/^#|\//.test(target) ? "" : target);
+    let name = "";
+    if (typeof target === "string") {
+      name = refTo(target) || (/^#|\//.test(target) ? "" : target);
+    }
     const subtype = name && has(defs, name) ? defs[name] : undefined;
     if (!isObject(subtype)) {
       continue;

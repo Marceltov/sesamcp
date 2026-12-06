@@ -164,9 +164,7 @@ const docs = (exempt = "") => {
         "TSInterfaceDeclaration",
         "TSTypeAliasDeclaration",
         "TSEnumDeclaration",
-        exempt
-          ? `ExportNamedDeclaration > VariableDeclaration:not(:has(VariableDeclarator[id.name=${exempt}] > :function))`
-          : "ExportNamedDeclaration > VariableDeclaration",
+        `ExportNamedDeclaration > VariableDeclaration${exempt && `:not(:has(VariableDeclarator[id.name=${exempt}] > :function))`}`,
         "ExportDefaultDeclaration > :function",
         `MethodDefinition:not([kind='constructor'])${member}${exempt && `:not([key.name=${exempt}])`}`,
         `PropertyDefinition${member}`,

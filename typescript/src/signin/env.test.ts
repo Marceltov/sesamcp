@@ -43,7 +43,13 @@ test("settingsFromEnv", () => {
   expect(logs).toEqual([]);
   expect(signInMethods(s)).toEqual({ email: true, passkey: true, providers: [] });
 
-  const defaults = signInFromEnv({ ...ENV, TEST_SMTP_URL: "smtp://m", TEST_ALLOWED_EMAILS: "" }, { ...opts(), log: l => void logs.push(l) });
+  const defaults = signInFromEnv(
+    { ...ENV, TEST_SMTP_URL: "smtp://m", TEST_ALLOWED_EMAILS: "" },
+    {
+      ...opts(),
+      log: l => void logs.push(l),
+    },
+  );
   expect(defaults.smtp!.from).toBe("Test App <noreply@localhost>");
   expect(logs).toEqual(["warning: TEST_ALLOWED_EMAILS is empty, so nobody can sign in"]);
 });
@@ -81,7 +87,13 @@ test("providersFromEnv", () => {
 
 test("devUserForDevelopment", () => {
   const logs: string[] = [];
-  const s = signInFromEnv({ TEST_DEV_USER: "dev@example.com" }, { ...opts(), log: l => void logs.push(l) });
+  const s = signInFromEnv(
+    { TEST_DEV_USER: "dev@example.com" },
+    {
+      ...opts(),
+      log: l => void logs.push(l),
+    },
+  );
   expect(s.baseUrl).toBe("http://localhost:3000");
   expect(s.devUser).toBe("dev@example.com");
   // Without a secret, a new one at every start.

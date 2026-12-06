@@ -8,7 +8,9 @@ export const has = (o: object, k: string): boolean => Object.hasOwn(o, k);
 export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The functions a `vars:` entry may use: {"name": {"<function>": "<template>"}}. */
-export const VAR_FUNCTIONS: Record<string, (s: string) => string> = { base64: s => Buffer.from(s).toString("base64") };
+export const VAR_FUNCTIONS: Record<string, (s: string) => string> = {
+  base64: s => Buffer.from(s).toString("base64"),
+};
 
 type Part = { text: string } | { name: string };
 

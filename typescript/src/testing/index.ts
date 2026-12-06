@@ -149,7 +149,8 @@ export function testSignInRoute(prefix: string, getAuth: () => Auth | Promise<Au
     try {
       cookie = await sessionCookie(await getAuth(), email);
     } catch (e) {
-      return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: e instanceof SignInRefused ? 403 : 500 });
+      const status = e instanceof SignInRefused ? 403 : 500;
+      return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status });
     }
     return new Response(null, {
       status: 303,

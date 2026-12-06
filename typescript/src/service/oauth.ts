@@ -302,9 +302,10 @@ export class OAuth {
     if (!stored) {
       return null;
     }
+    // another call made it again meanwhile
     if (!sameGrant(stored.grant, refused)) {
       return stored.grant;
-    } // another call made it again meanwhile
+    }
     let grant: Grant | null;
     try {
       grant = await this.hooks.remint(stored.grant);
@@ -329,7 +330,12 @@ export class OAuth {
     type Row = { userId: string; clientId: string };
     const hashed = createHash("sha256").update(token).digest("base64url");
     const row = token ? ((await adapter.findOne({ model: "oauthRefreshToken", where: [{ field: "token", value: hashed }] })) as Row | null) : null;
-    const of = row ? { person: row.userId, client: row.clientId } : token ? await this.claims(token) : null;
+    let of: { person: string; client: string } | null = null;
+    if (row) {
+      of = { person: row.userId, client: row.clientId };
+    } else if (token) {
+      of = await this.claims(token);
+    }
 
     const basic = /^basic (.*)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
     const caller = basic ? decodeURIComponent(Buffer.from(basic, "base64").toString().split(":")[0]!) : form.get("client_id");
@@ -337,7 +343,7 @@ export class OAuth {
     const error = res.ok ? null : ((await res.clone().json().catch(() => null)) as { error?: string } | null)?.error; // prettier-ignore
     const checked = res.ok || error === "unsupported_token_type"; // the caller is the client it says it is
     const mine = of && of.client === caller && (!form.get("client_id") || form.get("client_id") === caller);
-    if (checked && mine) {
+    if (checked && of && mine) {
       await this.end(of.person, true);
     }
     return checked ? new Response(null, { status: 200 }) : res;
@@ -352,9 +358,10 @@ export class OAuth {
     const stored = this.store.take<Stored>("grants", person);
     await adapter.deleteMany({ model: "session", where: [{ field: "userId", value: person }] });
     await adapter.deleteMany({ model: "user", where: [{ field: "id", value: person }] });
+    // a linked key is the next sign-in's
     if (!atTheApp || !stored || stored.linked) {
       return;
-    } // a linked key is the next sign-in's
+    }
     // The connection is gone already; a failed clean-up only leaves a stray credential.
     await this.hooks.revoke(stored.grant).catch((e: Error) => this.log(`revoke at the app failed: ${e.name}`));
   }
@@ -390,7 +397,10 @@ export class OAuth {
     const c = await this.auth.api.getOAuthClientPublicPrelogin({ body: { client_id: id, oauth_query: query } }).catch(() => null);
     const redirectHost = hostOf(q.get("redirect_uri") ?? "");
     const name = c?.client_name;
-    return c ? { name: typeof name === "string" && name && printable(name) ? name : redirectHost, redirectHost } : null;
+    if (!c) {
+      return null;
+    }
+    return { name: typeof name === "string" && name && printable(name) ? name : redirectHost, redirectHost };
   }
 
   /** Where the browser takes a code to the client, after an accepted login; null when the request expired meanwhile. */

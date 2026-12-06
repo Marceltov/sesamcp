@@ -95,13 +95,14 @@ export const ACCOUNT = "@account"; // no placeholder's name
 /** Who signed in, where each sign-in gets a key of its own: a hash only this deployment can make, so their sign-ins count as one person's. */
 function account(key: string, names: string[]): Vars {
   const plain = names.map(n => n.trim().toLowerCase());
-  return plain.some(Boolean)
-    ? {
-        [ACCOUNT]: createHmac("sha256", key)
-          .update(["account", ...plain].join("\0"))
-          .digest("hex"),
-      }
-    : {};
+  if (!plain.some(Boolean)) {
+    return {};
+  }
+  return {
+    [ACCOUNT]: createHmac("sha256", key)
+      .update(["account", ...plain].join("\0"))
+      .digest("hex"),
+  };
 }
 
 const today = (): string => {
@@ -290,14 +291,16 @@ export function loginHooks(s: Service, log: Log, secret: string): Hooks {
 
   const needed = s.revoke ? [...placeholders(s.revoke)].filter(n => !Object.hasOwn(s.vars, n)) : [];
 
+  // text fields are trimmed (a pasted code), passwords never are
+  let form: Hooks["form"] = null;
+  if (check) {
+    form = (sent, clientName) => {
+      const values = s.fields.map(f => [f.name, (f.trim ?? f.type !== "password") ? (sent[f.name] ?? "").trim() : (sent[f.name] ?? "")]);
+      return check(Object.fromEntries(values) as Vars, clientName);
+    };
+  }
   return {
-    // text fields are trimmed (a pasted code), passwords never are
-    form: check
-      ? (form, clientName) => {
-          const values = s.fields.map(f => [f.name, (f.trim ?? f.type !== "password") ? (form[f.name] ?? "").trim() : (form[f.name] ?? "")]);
-          return check(Object.fromEntries(values) as Vars, clientName);
-        }
-      : null,
+    form,
     async identity(claims) {
       if (app) {
         return byApp(claims);

@@ -86,9 +86,7 @@ export async function startHarness(allowed: string[]): Promise<Harness> {
       chunks.push(c as Buffer);
     }
     const body = chunks.length ? Buffer.concat(chunks) : undefined;
-    const headers = new Headers(
-      Object.entries(req.headers).flatMap(([k, v]) => (Array.isArray(v) ? v.map(x => [k, x]) : v === undefined ? [] : [[k, v]])) as [string, string][],
-    );
+    const headers = new Headers(Object.entries(req.headers).flatMap(([k, v]) => [v ?? []].flat().map(x => [k, x])) as [string, string][]);
     const reply = await route(
       new Request(new URL(req.url!, base), { method: req.method, headers, body: req.method === "GET" || req.method === "HEAD" ? undefined : body }),
     ).catch(e => (console.error(e), new Response("thrown", { status: 599 })));

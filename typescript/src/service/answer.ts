@@ -88,7 +88,10 @@ function message(text: string, status: number): string {
       return typeof body === "string" ? body : JSON.stringify(body);
     }
     const found = body.message || body.detail || body.error;
-    return found ? (typeof found === "string" ? found : JSON.stringify(found)) : JSON.stringify(body);
+    if (!found) {
+      return JSON.stringify(body);
+    }
+    return typeof found === "string" ? found : JSON.stringify(found);
   } catch {
     return text.slice(0, 300) || `HTTP ${status}`;
   }

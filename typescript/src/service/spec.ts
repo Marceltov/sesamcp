@@ -280,7 +280,12 @@ export function resolveToolsets(configured: string[] | undefined, env: string | 
  * else (a $ref, a variant that isn't an inline object) is left as it is.
  */
 export function flattenUnion(schema: Node): Node {
-  const parts = (Array.isArray(schema.allOf) && schema.allOf.length ? schema.allOf : has(schema, "oneOf") ? [schema] : []) as Node[];
+  let parts: Node[] = [];
+  if (Array.isArray(schema.allOf) && schema.allOf.length) {
+    parts = schema.allOf as Node[];
+  } else if (has(schema, "oneOf")) {
+    parts = [schema];
+  }
   if (!parts.length || parts.some(p => has(p, "$ref"))) {
     return schema;
   }

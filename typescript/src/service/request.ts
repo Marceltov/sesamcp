@@ -7,7 +7,13 @@ import type { Node } from "./spec.js";
 export type Args = Record<string, unknown>;
 export type Outgoing = { url: string; method: string; headers: Headers; body: string | FormData | Uint8Array<ArrayBuffer> | undefined };
 
-const scalar = (v: unknown): string => (typeof v === "string" ? v : v === null ? "None" : typeof v === "object" ? JSON.stringify(v) : String(v));
+/** A value as one parameter's text: null as Python writes it, an object as JSON. */
+function scalar(v: unknown): string {
+  if (v === null) {
+    return "None";
+  }
+  return typeof v === "object" ? JSON.stringify(v) : String(v);
+}
 
 /** Unreserved characters only; a dot too is escaped, so no value can be a dot segment. */
 const escaped = (s: string): string => encodeURIComponent(s).replace(/[!'()*.]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
@@ -32,7 +38,12 @@ function refuseDots(name: string, value: string): void {
 }
 
 /** An empty value would address another resource: DELETE /pets/{id} would become DELETE /pets/. */
-const empty = (v: unknown): boolean => (Array.isArray(v) ? !v.length || v.some(empty) : isObject(v) ? Object.values(v).every(empty) : v === "");
+function empty(v: unknown): boolean {
+  if (Array.isArray(v)) {
+    return !v.length || v.some(empty);
+  }
+  return isObject(v) ? Object.values(v).every(empty) : v === "";
+}
 
 function pathValue(p: Place, value: unknown): string {
   const explode = p.explode === true;
@@ -66,14 +77,16 @@ function pathValue(p: Place, value: unknown): string {
   return label ? `.${out}` : out;
 }
 
-const simple = (value: unknown, explode: boolean): string =>
-  Array.isArray(value)
-    ? value.map(scalar).join(",")
-    : isObject(value)
-      ? explode
-        ? Object.entries(value).map(([k, v]) => `${k}=${scalar(v)}`).join(",") // prettier-ignore
-        : Object.entries(value).flat().map(scalar).join(",") // prettier-ignore
-      : scalar(value);
+function simple(value: unknown, explode: boolean): string {
+  if (Array.isArray(value)) {
+    return value.map(scalar).join(",");
+  }
+  if (!isObject(value)) {
+    return scalar(value);
+  }
+  const entries = Object.entries(value);
+  return (explode ? entries.map(([k, v]) => `${k}=${scalar(v)}`) : entries.flat().map(scalar)).join(",");
+}
 
 const DELIMITERS: Record<string, string> = { spaceDelimited: " ", pipeDelimited: "|" };
 
@@ -112,11 +125,17 @@ function cookies(p: Place, value: unknown): string[] {
   const explode = p.explode ?? true;
   const item = (v: unknown) => cookieText(v).replaceAll(",", "%2C").replaceAll("=", "%3D");
   if (Array.isArray(value)) {
-    return explode ? value.map(v => `${p.name}=${cookieText(v)}`) : value.length ? [`${p.name}=${value.map(item).join(",")}`] : [];
+    if (explode) {
+      return value.map(v => `${p.name}=${cookieText(v)}`);
+    }
+    return value.length ? [`${p.name}=${value.map(item).join(",")}`] : [];
   }
   if (isObject(value)) {
     const pairs = Object.entries(value);
-    return explode ? pairs.map(([k, v]) => `${k}=${cookieText(v)}`) : pairs.length ? [`${p.name}=${pairs.flat().map(item).join(",")}`] : [];
+    if (explode) {
+      return pairs.map(([k, v]) => `${k}=${cookieText(v)}`);
+    }
+    return pairs.length ? [`${p.name}=${pairs.flat().map(item).join(",")}`] : [];
   }
   return [`${p.name}=${cookieText(value)}`];
 }
@@ -166,12 +185,14 @@ function urlencoded(op: Operation, body: Args): string {
   for (const [name, value] of Object.entries(body)) {
     const type = op.body!.encoding[name]?.contentType;
     const schema = isObject(op.body!.schema.properties) ? op.body!.schema.properties[name] : undefined;
-    const json =
-      typeof type === "string"
-        ? isJson(type)
-        : isObject(value) || value === null
-          ? isObjectSchema(schema, op.schemas)
-          : Array.isArray(value) && (value.some(isObject) || (!value.length && any(schema, op.schemas, s => isObjectSchema(s.items, op.schemas))));
+    let json: boolean;
+    if (typeof type === "string") {
+      json = isJson(type);
+    } else if (isObject(value) || value === null) {
+      json = isObjectSchema(schema, op.schemas);
+    } else {
+      json = Array.isArray(value) && (value.some(isObject) || (!value.length && any(schema, op.schemas, s => isObjectSchema(s.items, op.schemas))));
+    }
     if (json) {
       out.append(name, JSON.stringify(value));
     } else if (Array.isArray(value)) {
@@ -267,7 +288,8 @@ export function build(op: Operation, base: string, args: Args, extra: Args = {})
   if (jar.length) {
     headers.set("cookie", [headers.get("cookie"), ...jar].filter(Boolean).join("; "));
   }
-  const url = base + op.path.replace(/\{([^{}]+)\}/g, (m, name: string) => (has(path, name) ? path[name]! : m)) + (search.size ? `?${encoded(search)}` : "");
+  const queryText = search.size ? `?${encoded(search)}` : "";
+  const url = base + op.path.replace(/\{([^{}]+)\}/g, (m, name: string) => (has(path, name) ? path[name]! : m)) + queryText;
   let body: Outgoing["body"];
   if (op.body) {
     const json = isJson(op.body.type);

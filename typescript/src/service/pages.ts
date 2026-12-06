@@ -69,9 +69,10 @@ function input(f: FormField, first: boolean): string {
     described.length && `aria-describedby="${described.join(" ")}"`,
     first && "autofocus",
   ].filter(Boolean);
-  const link = f.link
-    ? `<a href="${escapeHtml(f.link.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(f.link.text)}${icon("arrow-up-right")}</a>`
-    : "";
+  let link = "";
+  if (f.link) {
+    link = `<a href="${escapeHtml(f.link.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(f.link.text)}${icon("arrow-up-right")}</a>`;
+  }
   const label = `<label for="${id}">${f.icon ? icon(f.icon) : ""}${escapeHtml(f.label)}</label>`;
   return `<div class="field"><div class="head">${label}${link}</div>${about.join("")}<input ${attrs.join(" ")}></div>`;
 }
@@ -129,20 +130,31 @@ export function loginPage(look: Look, p: LoginPage): Response {
   const hidden = `<input type="hidden" name="id" value="${escapeHtml(p.id)}">`;
   const open = `<form method="post" action="${escapeHtml(p.action)}">${hidden}`;
   const button = (way: string, text: string) => `<button name="way" value="${way}">${icon("log-in")}${escapeHtml(text)}</button></form>`;
-  let ways = p.oidcName ? `${open}${p.relink ? RELINK : ""}${button("oidc", `Continue with ${p.oidcName}`)}` : "";
+  const relink = p.relink ? RELINK : "";
+  let ways = "";
+  if (p.oidcName) {
+    ways = `${open}${relink}${button("oidc", `Continue with ${p.oidcName}`)}`;
+  }
   if (p.email) {
-    ways += `${open}${input(EMAIL_FIELD, true)}${p.relink ? RELINK : ""}<button name="way" value="email">${icon("mail")}Send me a code</button></form>`;
+    ways += `${open}${input(EMAIL_FIELD, true)}${relink}<button name="way" value="email">${icon("mail")}Send me a code</button></form>`;
   }
   if (p.fields.length) {
     const form = `${open}${inputs(p.fields)}${button("form", "Authorize")}`;
-    ways += p.oidcName || p.email ? `<details${p.error ? " open" : ""}><summary>Use an API key or password instead</summary>${form}</details>` : form;
+    if (p.oidcName || p.email) {
+      const opened = p.error ? " open" : "";
+      ways += `<details${opened}><summary>Use an API key or password instead</summary>${form}</details>`;
+    } else {
+      ways += form;
+    }
   }
+  const error = p.error ? `<p class="error" role="alert">${escapeHtml(p.error)}</p>` : "";
+  const note = p.note ? `<p class="consent">${escapeHtml(p.note)}</p>` : "";
   const inner =
-    (p.error ? `<p class="error" role="alert">${escapeHtml(p.error)}</p>` : "") +
+    error +
     `<p class="consent"><b>${escapeHtml(p.clientName)}</b> wants access to your ${escapeHtml(look.service)}. ` +
     `After login you will be sent to <b class="host">${escapeHtml(p.redirectHost)}</b>. ` +
     '<span class="warn">Only continue if you started this.</span></p>' +
-    (p.note ? `<p class="consent">${escapeHtml(p.note)}</p>` : "") +
+    note +
     ways;
   return page(look, "Sign in", inner, p.status ?? 200);
 }

@@ -32,12 +32,15 @@ const ECHO = defineTool({
   description: "Says the text back; refuses an empty one, and a lone question mark with guidance.",
   input: z.object({ text: z.string() }),
   output: z.object({ text: z.string() }),
-  handle: async ({ text }) =>
-    text === "?"
-      ? refuse("a question mark is no text", { guidance: ["Ask the user what to say.", "Then call echo with their words."] })
-      : text
-        ? { text, guidance: [`Said "${text}".`] }
-        : refuse("nothing to say"),
+  handle: async ({ text }) => {
+    if (text === "?") {
+      return refuse("a question mark is no text", { guidance: ["Ask the user what to say.", "Then call echo with their words."] });
+    }
+    if (!text) {
+      return refuse("nothing to say");
+    }
+    return { text, guidance: [`Said "${text}".`] };
+  },
 });
 
 let h: Harness;
