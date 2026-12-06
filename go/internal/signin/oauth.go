@@ -165,8 +165,6 @@ func safeRedirect(uri string) bool {
 	return u.Scheme != "" && !scripting[u.Scheme]
 }
 
-type regError struct{ code, msg string }
-
 func fieldErr(errs *[]string, loc, msg string) { *errs = append(*errs, loc+": "+msg) }
 
 // readRegistration is OAuthClientMetadata.model_validate_json.

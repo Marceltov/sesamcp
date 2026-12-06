@@ -32,6 +32,7 @@ func parseFormat(s string) ([]field, error) {
 				i++
 				continue
 			}
+			//lint:ignore ST1005 Python's message, word for word
 			return nil, errors.New("Single '}' encountered in format string")
 		}
 		if c != '{' {
