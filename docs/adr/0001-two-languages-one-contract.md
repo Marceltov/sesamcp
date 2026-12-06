@@ -19,6 +19,14 @@ Differences that stay:
 | A tool's `title` | FastMCP's rendering of its name | none |
 | A service's store | encrypted files in `SESAMCP_DATA` | `auth.sqlite` in `SESAMCP_DATA`, what it holds sealed |
 
+The Go service (ADR 0011, `go/`; proxy mode so far) is a third implementation of the service, not of the library. Where Python and TypeScript differ above, it behaves as Python does, except:
+
+| | Python service | Go service |
+|---|---|---|
+| A service's store | FastMCP's OAuth objects, encrypted, in `SESAMCP_DATA` | its own encrypted files in `SESAMCP_DATA/go`; it does not read Python's, so switching from the Python image means signing in once again |
+| `openapi.headers` `match` in `sesamcp check` | Python's regular expressions | Go's (RE2): no lookarounds or backreferences, so `check` refuses such a pattern that Python accepts |
+| `LOG_LEVEL` | Python's level names | Python's names and Go's (`WARN`) |
+
 A person signing in to the service does so on the same page, at every connection, in both. The stores are not exchangeable: moving a service from one language to the other means signing in again.
 
 Both generate their tools from a spec on their own (Python with FastMCP, TypeScript with its own code), so `conformance/test_inputs.py` compares what they generate from one awkward spec. On Karakeep's, Paperless-ngx's and InvoiceNinja's specs (566 tools) the names, descriptions, hints and inputs were the same when this was written; only number spelling (`10.0`, `10`) and `title` differed.
