@@ -53,25 +53,7 @@ func (s *Server) Upload(w http.ResponseWriter, r *http.Request, a *signin.Access
 		refuse(w, 404, "no such upload operation")
 		return
 	}
-	args := jsonv.New()
-	var wrong, missing []string
-	query := r.URL.Query()
-	for _, pair := range strings.Split(r.URL.RawQuery, "&") {
-		k, _, _ := strings.Cut(pair, "=")
-		if k, err = url.QueryUnescape(k); err != nil || k == "" || args.Has(k) {
-			continue
-		}
-		args.Set(k, query.Get(k))
-		if p := g.op.Places[k]; p == nil || p.In == openapi.InBody {
-			wrong = append(wrong, k)
-		}
-	}
-	props := g.op.Input.Obj("properties")
-	for _, k := range props.Names() {
-		if p := g.op.Places[k]; p != nil && p.In == "path" && (args.Get(k) == nil || args.Get(k) == "") {
-			missing = append(missing, k)
-		}
-	}
+	args, wrong, missing := queryArgs(g, r.URL)
 	if len(wrong) > 0 || len(missing) > 0 {
 		refuse(w, 400, fmt.Sprintf("query: unknown %s, missing %s", pyList(wrong), pyList(missing)))
 		return
@@ -82,42 +64,10 @@ func (s *Server) Upload(w http.ResponseWriter, r *http.Request, a *signin.Access
 		refuse(w, 413, tooLarge)
 		return
 	}
-	body := http.MaxBytesReader(w, r.Body, limit)
-	var files []openapi.File
-	fields := jsonv.New()
-	media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err == nil && media == "multipart/form-data" && params["boundary"] != "" {
-		reader := multipart.NewReader(body, params["boundary"])
-		for {
-			part, perr := reader.NextPart()
-			if perr == io.EOF {
-				break
-			}
-			var tooBig *http.MaxBytesError
-			if errors.As(perr, &tooBig) {
-				refuse(w, 413, tooLarge)
-				return
-			}
-			if perr != nil {
-				break
-			}
-			data, rerr := io.ReadAll(part)
-			if errors.As(rerr, &tooBig) {
-				refuse(w, 413, tooLarge)
-				return
-			}
-			if hasFilename(part) {
-				file := part.FileName()
-				if file == "" {
-					file = "file"
-				}
-				files = append(files, openapi.File{Name: file, Data: data})
-				continue
-			}
-			k := part.FormName()
-			list, _ := fields.Get(k).([]any)
-			fields.Set(k, append(list, string(data)))
-		}
+	files, fields, tooBig := multipartForm(r.Header.Get("Content-Type"), http.MaxBytesReader(w, r.Body, limit))
+	if tooBig {
+		refuse(w, 413, tooLarge)
+		return
 	}
 	if len(files) == 0 || (len(files) > 1 && !g.form.Many) {
 		why := "send the file as multipart/form-data"
@@ -145,20 +95,95 @@ func (s *Server) Upload(w http.ResponseWriter, r *http.Request, a *signin.Access
 		var read *openapi.Read
 		if read, err = s.send(r.Context(), out, a, true); err == nil {
 			if err = s.app.Refusal(read, out.Method, out.URL); err == nil {
-				w.Header().Set("X-Content-Type-Options", "nosniff")
-				w.Header().Set("Content-Security-Policy", "sandbox") // the app's file, on the sign-in's own address
-				mime := read.Header.Get("Content-Type")
-				if mime == "" {
-					mime = "text/plain; charset=utf-8"
-				}
-				w.Header().Set("Content-Type", mime)
-				w.Header().Set("Content-Length", strconv.Itoa(len(read.Body)))
-				w.WriteHeader(read.Status)
-				_, _ = w.Write(read.Body)
+				relay(w, read)
 				return
 			}
 		}
 	}
+	uploadFailed(w, err)
+}
+
+// queryArgs is an upload's arguments from the query, the first of each name; wrong are the names that are no argument
+// of the query or path, missing the path parameters not given.
+func queryArgs(g *generated, u *url.URL) (args *jsonv.Object, wrong, missing []string) {
+	args = jsonv.New()
+	query := u.Query()
+	for _, pair := range strings.Split(u.RawQuery, "&") {
+		k, _, _ := strings.Cut(pair, "=")
+		k, err := url.QueryUnescape(k)
+		if err != nil || k == "" || args.Has(k) {
+			continue
+		}
+		args.Set(k, query.Get(k))
+		if p := g.op.Places[k]; p == nil || p.In == openapi.InBody {
+			wrong = append(wrong, k)
+		}
+	}
+	props := g.op.Input.Obj("properties")
+	for _, k := range props.Names() {
+		if p := g.op.Places[k]; p != nil && p.In == openapi.InPath && (args.Get(k) == nil || args.Get(k) == "") {
+			missing = append(missing, k)
+		}
+	}
+	return args, wrong, missing
+}
+
+// multipartForm is the files and the other fields of a multipart/form-data body; tooBig when the body is over the limit.
+// Any other body has neither.
+func multipartForm(contentType string, body io.Reader) (files []openapi.File, fields *jsonv.Object, tooBig bool) {
+	fields = jsonv.New()
+	media, params, err := mime.ParseMediaType(contentType)
+	if err != nil || media != "multipart/form-data" || params["boundary"] == "" {
+		return nil, fields, false
+	}
+	reader := multipart.NewReader(body, params["boundary"])
+	var over *http.MaxBytesError
+	for {
+		part, perr := reader.NextPart()
+		if perr == io.EOF {
+			break
+		}
+		if errors.As(perr, &over) {
+			return nil, nil, true
+		}
+		if perr != nil {
+			break
+		}
+		data, rerr := io.ReadAll(part)
+		if errors.As(rerr, &over) {
+			return nil, nil, true
+		}
+		if hasFilename(part) {
+			file := part.FileName()
+			if file == "" {
+				file = "file"
+			}
+			files = append(files, openapi.File{Name: file, Data: data})
+			continue
+		}
+		k := part.FormName()
+		list, _ := fields.Get(k).([]any)
+		fields.Set(k, append(list, string(data)))
+	}
+	return files, fields, false
+}
+
+// relay answers with the app's answer to an upload, sandboxed: it is the app's file, on the sign-in's own address.
+func relay(w http.ResponseWriter, read *openapi.Read) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	mime := read.Header.Get("Content-Type")
+	if mime == "" {
+		mime = "text/plain; charset=utf-8"
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Content-Length", strconv.Itoa(len(read.Body)))
+	w.WriteHeader(read.Status)
+	_, _ = w.Write(read.Body)
+}
+
+// uploadFailed answers an upload the app didn't take: unreachable, over the limit, or refused.
+func uploadFailed(w http.ResponseWriter, err error) {
 	var te *openapi.ToolError
 	var ce *connError
 	switch {

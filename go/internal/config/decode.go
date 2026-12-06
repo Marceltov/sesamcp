@@ -881,32 +881,9 @@ func (d *decoder) openapi(v any, path []string) *OpenAPI {
 		out.Overlays = append(out.Overlays, d.file(overlay))
 	}
 	out.HeaderNames, out.Headers = d.specHeaders(o)
-	for _, f := range []struct {
-		name string
-		into *int64
-	}{{"max_file_bytes", &out.MaxFileBytes}, {"max_upload_bytes", &out.MaxUploadBytes}} {
-		name, into := f.name, f.into
-		if v, p, ok := o.optional(name); ok {
-			if n, good := d.integer(v, p); good && n <= 0 {
-				d.fail(p, "Input should be greater than 0")
-			} else if good {
-				*into = n
-			}
-		}
-	}
-	if v, p, ok := o.optional("fetch_hosts"); ok {
-		var hosts []string
-		if text, isText := v.(string); isText || v == nil {
-			hosts = strings.Split(text, ",")
-		} else {
-			hosts, _ = d.strList(v, p)
-		}
-		for _, h := range hosts {
-			if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
-				out.FetchHosts = append(out.FetchHosts, h)
-			}
-		}
-	}
+	d.positive(o, "max_file_bytes", &out.MaxFileBytes)
+	d.positive(o, "max_upload_bytes", &out.MaxUploadBytes)
+	out.FetchHosts = d.fetchHosts(o)
 	out.FetchPrivate = o.optBool("fetch_private", false)
 	out.ReadOnly = o.optList("read_only")
 	out.Destructive = o.optList("destructive")
@@ -963,6 +940,61 @@ func (d *decoder) specSource(v any, path []string) SpecSource {
 	return s
 }
 
+// positive is the number name into into, if it is given and above 0.
+func (d *decoder) positive(o *obj, name string, into *int64) {
+	if v, p, ok := o.optional(name); ok {
+		if n, good := d.integer(v, p); good && n <= 0 {
+			d.fail(p, "Input should be greater than 0")
+		} else if good {
+			*into = n
+		}
+	}
+}
+
+// fetchHosts is openapi.fetch_hosts: a list, or a text with commas; lower case, without blanks.
+func (d *decoder) fetchHosts(o *obj) []string {
+	var out []string
+	v, p, ok := o.optional("fetch_hosts")
+	if !ok {
+		return out
+	}
+	var hosts []string
+	if text, isText := v.(string); isText || v == nil {
+		hosts = strings.Split(text, ",")
+	} else {
+		hosts, _ = d.strList(v, p)
+	}
+	for _, h := range hosts {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// mask is one of redact.mask: how many characters to show at the first and the last end.
+func (d *decoder) mask(name string, v any, path []string) *Mask {
+	mo := d.object(v, path)
+	if mo == nil {
+		return nil
+	}
+	mask := Mask{Name: name}
+	for _, end := range []struct {
+		name string
+		into *int
+	}{{"first", &mask.First}, {"last", &mask.Last}} {
+		if v, p, ok := mo.optional(end.name); ok {
+			if n, good := d.integer(v, p); good && n < 0 {
+				d.fail(p, "Input should be greater than or equal to 0")
+			} else if good {
+				*end.into = int(n)
+			}
+		}
+	}
+	mo.done()
+	return &mask
+}
+
 func (d *decoder) redact(v any, path []string) (remove []string, masks []Mask) {
 	o := d.object(v, path)
 	if o == nil {
@@ -974,26 +1006,9 @@ func (d *decoder) redact(v any, path []string) (remove []string, masks []Mask) {
 		if m, good := v.(*Map); good {
 			for _, k := range m.Keys {
 				masked = append(masked, k)
-				mo := d.object(m.Values[k], at(p, k))
-				if mo == nil {
-					continue
+				if mask := d.mask(k, m.Values[k], at(p, k)); mask != nil {
+					masks = append(masks, *mask)
 				}
-				mask := Mask{Name: k}
-				for _, end := range []string{"first", "last"} {
-					into := &mask.First
-					if end == "last" {
-						into = &mask.Last
-					}
-					if v, p, ok := mo.optional(end); ok {
-						if n, good := d.integer(v, p); good && n < 0 {
-							d.fail(p, "Input should be greater than or equal to 0")
-						} else if good {
-							*into = int(n)
-						}
-					}
-				}
-				mo.done()
-				masks = append(masks, mask)
 			}
 		} else {
 			d.fail(p, "Input should be a valid dictionary")

@@ -132,38 +132,8 @@ func pathValue(p *Place, value any) (string, error) {
 		}
 		return escaped(s)
 	}
-	join := func(l []string, sep string) string { return strings.Join(l, sep) }
 	if p.Style == "matrix" {
-		n := escaped(p.Name)
-		var out string
-		switch t := value.(type) {
-		case []any:
-			parts := make([]string, 0, len(t))
-			for _, v := range t {
-				parts = append(parts, enc(v))
-			}
-			if explode {
-				for _, x := range parts {
-					out += ";" + n + "=" + x
-				}
-			} else {
-				out = ";" + n + "=" + join(parts, ",")
-			}
-		case *jsonv.Object:
-			if explode {
-				for _, k := range t.Names() {
-					out += ";" + enc(k) + "=" + enc(t.Values[k])
-				}
-			} else {
-				flat := make([]string, 0, 2*len(t.Names()))
-				for _, k := range t.Names() {
-					flat = append(flat, enc(k), enc(t.Values[k]))
-				}
-				out = ";" + n + "=" + join(flat, ",")
-			}
-		default:
-			out = ";" + n + "=" + enc(value)
-		}
+		out := matrixValue(escaped(p.Name), value, explode, enc)
 		return out, failed
 	}
 	label := p.Style == "label"
@@ -171,14 +141,54 @@ func pathValue(p *Place, value any) (string, error) {
 	if label && explode {
 		sep = "."
 	}
+	out := simpleValue(value, explode, sep, enc)
+	if label {
+		out = "." + out
+	}
+	return out, failed
+}
+
+// matrixValue is a path parameter in matrix style (;name=value), n its escaped name.
+func matrixValue(n string, value any, explode bool, enc func(any) string) string {
 	var out string
 	switch t := value.(type) {
 	case []any:
-		var parts []string
+		parts := make([]string, 0, len(t))
 		for _, v := range t {
 			parts = append(parts, enc(v))
 		}
-		out = join(parts, sep)
+		if !explode {
+			return ";" + n + "=" + strings.Join(parts, ",")
+		}
+		for _, x := range parts {
+			out += ";" + n + "=" + x
+		}
+	case *jsonv.Object:
+		if !explode {
+			flat := make([]string, 0, 2*len(t.Names()))
+			for _, k := range t.Names() {
+				flat = append(flat, enc(k), enc(t.Values[k]))
+			}
+			return ";" + n + "=" + strings.Join(flat, ",")
+		}
+		for _, k := range t.Names() {
+			out += ";" + enc(k) + "=" + enc(t.Values[k])
+		}
+	default:
+		out = ";" + n + "=" + enc(value)
+	}
+	return out
+}
+
+// simpleValue is a path parameter in simple or label style, its items joined with sep.
+func simpleValue(value any, explode bool, sep string, enc func(any) string) string {
+	switch t := value.(type) {
+	case []any:
+		parts := make([]string, 0, len(t))
+		for _, v := range t {
+			parts = append(parts, enc(v))
+		}
+		return strings.Join(parts, sep)
 	case *jsonv.Object:
 		var parts []string
 		for _, k := range t.Names() {
@@ -188,14 +198,9 @@ func pathValue(p *Place, value any) (string, error) {
 				parts = append(parts, enc(k), enc(t.Values[k]))
 			}
 		}
-		out = join(parts, sep)
-	default:
-		out = enc(value)
+		return strings.Join(parts, sep)
 	}
-	if label {
-		out = "." + out
-	}
-	return out, failed
+	return enc(value)
 }
 
 func simple(value any, explode bool) string {
@@ -488,59 +493,63 @@ func encodedPairs(pairs [][2]string) string {
 }
 
 func urlencoded(op *Operation, body *jsonv.Object) string {
-	var out [][2]string
+	out := make([][2]string, 0, len(body.Names()))
 	props := op.Body.Schema.Obj("properties")
 	for _, name := range body.Names() {
 		value := body.Values[name]
-		enc := op.Body.Encoding.Obj(name)
-		schema := props.Get(name)
-		var json bool
-		if t, ok := enc.Get("contentType").(string); ok {
-			json = isJSON(t)
-		} else {
-			switch v := value.(type) {
-			case *jsonv.Object, nil:
-				json = isObjectSchema(schema, op.Schemas)
-			case []any:
-				hasObj := false
-				for _, x := range v {
-					if _, ok := x.(*jsonv.Object); ok {
-						hasObj = true
-					}
-				}
-				json = hasObj || (len(v) == 0 && anySchema(schema, op.Schemas, func(s *jsonv.Object) bool {
-					return isObjectSchema(s.Get("items"), op.Schemas)
-				}, false, nil))
-			}
-		}
-		switch v := value.(type) {
-		case nil:
-			if json {
-				out = append(out, [2]string{name, textNull})
-			} else {
-				out = append(out, [2]string{name, ""})
-			}
-		case []any:
-			if json {
-				out = append(out, [2]string{name, string(jsonv.Marshal(v))})
-			} else {
-				for _, x := range v {
-					if x == nil {
-						out = append(out, [2]string{name, ""})
-					} else {
-						out = append(out, [2]string{name, scalar(x)})
-					}
-				}
-			}
-		default:
-			if json {
-				out = append(out, [2]string{name, string(jsonv.Marshal(v))})
-			} else {
-				out = append(out, [2]string{name, FormText(v)})
-			}
-		}
+		json := sentAsJSON(op, op.Body.Encoding.Obj(name), props.Get(name), value)
+		out = append(out, formPairs(name, value, json)...)
 	}
 	return encodedPairs(out)
+}
+
+// sentAsJSON is whether a form field goes as JSON: its encoding says so, or it is an object, or a list of objects.
+func sentAsJSON(op *Operation, enc *jsonv.Object, schema, value any) bool {
+	if t, ok := enc.Get("contentType").(string); ok {
+		return isJSON(t)
+	}
+	switch v := value.(type) {
+	case *jsonv.Object, nil:
+		return isObjectSchema(schema, op.Schemas)
+	case []any:
+		for _, x := range v {
+			if _, ok := x.(*jsonv.Object); ok {
+				return true
+			}
+		}
+		return len(v) == 0 && anySchema(schema, op.Schemas, func(s *jsonv.Object) bool {
+			return isObjectSchema(s.Get("items"), op.Schemas)
+		}, false, nil)
+	}
+	return false
+}
+
+// formPairs is one form field's name=value pairs: as JSON, or a list as one pair per item.
+func formPairs(name string, value any, json bool) [][2]string {
+	switch v := value.(type) {
+	case nil:
+		if json {
+			return [][2]string{{name, textNull}}
+		}
+		return [][2]string{{name, ""}}
+	case []any:
+		if json {
+			return [][2]string{{name, string(jsonv.Marshal(v))}}
+		}
+		out := make([][2]string, 0, len(v))
+		for _, x := range v {
+			if x == nil {
+				out = append(out, [2]string{name, ""})
+			} else {
+				out = append(out, [2]string{name, scalar(x)})
+			}
+		}
+		return out
+	}
+	if json {
+		return [][2]string{{name, string(jsonv.Marshal(value))}}
+	}
+	return [][2]string{{name, FormText(value)}}
 }
 
 func (o *Outgoing) encode(op *Operation, body any) {
@@ -627,89 +636,105 @@ func Build(op *Operation, base string, args, extra *jsonv.Object) (*Outgoing, er
 		return nil, toolErr("Missing required arguments: %s", strings.Join(missing, ", "))
 	}
 	out := &Outgoing{Method: op.Method, Header: map[string]string{}}
-	path := map[string]string{}
-	var search [][2]string
-	var jar []string
-	fields := jsonv.New()
-	var whole any
-	hasWhole := false
+	pl := &placed{path: map[string]string{}, fields: jsonv.New()}
 	for _, arg := range args.Names() {
-		value := args.Values[arg]
-		p := op.Places[arg]
-		if p == nil {
-			continue
-		}
-		if p.In == InBody {
-			// null says "clear this field", where the API has that; elsewhere it is an argument left out
-			if value == nil && !(isJSON(op.Body.Type) && takesNull(p.Schema, op.Schemas)) {
-				continue
-			}
-			if op.Body.Properties {
-				fields.Set(p.Name, value)
-			} else {
-				whole, hasWhole = value, true
-			}
-			continue
-		}
-		if value == nil {
-			continue
-		}
-		switch p.In {
-		case InPath:
-			if empty(value) {
-				return nil, toolErr("Path parameter '%s' cannot be empty", arg)
-			}
-			v, err := pathValue(p, value)
-			if err != nil {
+		if p := op.Places[arg]; p != nil {
+			if err := pl.add(op, out, p, arg, args.Values[arg]); err != nil {
 				return nil, err
 			}
-			path[p.Name] = v
-		case InQuery:
-			search = append(search, query(p, value)...)
-		case InHeader:
-			out.setHeader(p.Name, simple(value, p.Explode != nil && *p.Explode))
-		default:
-			jar = append(jar, cookies(p, value)...)
 		}
 	}
-	if len(jar) > 0 {
-		all := jar
+	if len(pl.jar) > 0 {
+		all := pl.jar
 		if c := out.Header[InCookie]; c != "" {
-			all = append([]string{c}, jar...)
+			all = append([]string{c}, pl.jar...)
 		}
 		out.setHeader(InCookie, strings.Join(all, "; "))
 	}
 	u := base + pathTemplate.ReplaceAllStringFunc(op.Path, func(m string) string {
-		if v, ok := path[m[1:len(m)-1]]; ok {
+		if v, ok := pl.path[m[1:len(m)-1]]; ok {
 			return v
 		}
 		return m
 	})
-	if len(search) > 0 {
-		u += "?" + encodedPairs(search)
+	if len(pl.search) > 0 {
+		u += "?" + encodedPairs(pl.search)
 	}
 	out.URL = u
 	if op.Body != nil {
-		json := isJSON(op.Body.Type)
-		if extra.Len() > 0 {
-			merged := fields.Copy()
-			if wo, ok := whole.(*jsonv.Object); ok {
-				for _, k := range wo.Names() {
-					merged.Set(k, wo.Values[k])
-				}
-			}
-			for _, k := range extra.Names() {
-				merged.Set(k, extra.Values[k])
-			}
-			fields = merged
-		}
-		if fields.Len() > 0 || (op.Body.Properties && op.Body.Required && json) {
-			out.encode(op, fields)
-		} else if hasWhole {
-			out.encode(op, whole)
-		}
+		out.encodeBody(op, pl, extra)
 	}
 	return out, nil
+}
+
+// placed is the arguments sorted to where they go: the path, the query, the cookies and the body.
+type placed struct {
+	path     map[string]string
+	search   [][2]string
+	jar      []string
+	fields   *jsonv.Object
+	whole    any
+	hasWhole bool
+}
+
+// add puts one argument where it goes; a header goes onto out straight away.
+func (pl *placed) add(op *Operation, out *Outgoing, p *Place, arg string, value any) error {
+	if p.In == InBody {
+		// null says "clear this field", where the API has that; elsewhere it is an argument left out
+		if value == nil && !(isJSON(op.Body.Type) && takesNull(p.Schema, op.Schemas)) {
+			return nil
+		}
+		if op.Body.Properties {
+			pl.fields.Set(p.Name, value)
+		} else {
+			pl.whole, pl.hasWhole = value, true
+		}
+		return nil
+	}
+	if value == nil {
+		return nil
+	}
+	switch p.In {
+	case InPath:
+		if empty(value) {
+			return toolErr("Path parameter '%s' cannot be empty", arg)
+		}
+		v, err := pathValue(p, value)
+		if err != nil {
+			return err
+		}
+		pl.path[p.Name] = v
+	case InQuery:
+		pl.search = append(pl.search, query(p, value)...)
+	case InHeader:
+		out.setHeader(p.Name, simple(value, p.Explode != nil && *p.Explode))
+	default:
+		pl.jar = append(pl.jar, cookies(p, value)...)
+	}
+	return nil
+}
+
+// encodeBody encodes the body: the fields, with the whole body's and extra's keys over them when there is extra.
+func (o *Outgoing) encodeBody(op *Operation, pl *placed, extra *jsonv.Object) {
+	json := isJSON(op.Body.Type)
+	fields := pl.fields
+	if extra.Len() > 0 {
+		merged := fields.Copy()
+		if wo, ok := pl.whole.(*jsonv.Object); ok {
+			for _, k := range wo.Names() {
+				merged.Set(k, wo.Values[k])
+			}
+		}
+		for _, k := range extra.Names() {
+			merged.Set(k, extra.Values[k])
+		}
+		fields = merged
+	}
+	if fields.Len() > 0 || (op.Body.Properties && op.Body.Required && json) {
+		o.encode(op, fields)
+	} else if pl.hasWhole {
+		o.encode(op, pl.whole)
+	}
 }
 
 func pathParamOrder(op *Operation) []string {

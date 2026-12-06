@@ -91,42 +91,13 @@ func ApplyOverlay(input Spec, overlay any, warn func(string)) (Spec, error) {
 			warn(fmt.Sprintf("overlay action %d: %s matches nothing in this spec", n, target))
 		}
 		if remove {
-			for j := len(matches) - 1; j >= 0; j-- {
-				m := matches[j]
-				switch p := m.parent.(type) {
-				case *jsonv.Object:
-					p.Delete(m.key)
-				case []any:
-					p[m.index] = gone{}
-				}
-			}
+			removeAll(matches)
 			spec = dropGone(spec).(*jsonv.Object)
 			continue
 		}
 		for _, m := range matches {
-			switch v := m.value.(type) {
-			case []any:
-				add := []any{update}
-				if l, ok := update.([]any); ok {
-					add = l
-				}
-				grown := append(append([]any{}, v...), jsonv.Clone(add).([]any)...)
-				switch p := m.parent.(type) {
-				case *jsonv.Object:
-					p.Set(m.key, grown)
-				case []any:
-					p[m.index] = grown
-				case nil:
-					return nil, fmt.Errorf("action %d (%s): the target is no object or list to merge this into", n, target)
-				}
-			case *jsonv.Object:
-				u, ok := update.(*jsonv.Object)
-				if !ok {
-					return nil, fmt.Errorf("action %d (%s): the target is no object or list to merge this into", n, target)
-				}
-				merge(v, u)
-			default:
-				return nil, fmt.Errorf("action %d (%s): the target is no object or list to merge this into", n, target)
+			if err := updateOne(m, update); err != nil {
+				return nil, fmt.Errorf("action %d (%s): %w", n, target, err)
 			}
 		}
 	}
@@ -154,4 +125,48 @@ func Patched(spec Spec, path string, warn func(string)) (Spec, error) {
 		return nil, &ConfigError{fmt.Sprintf("overlay %s: %s", name, err)}
 	}
 	return out, nil
+}
+
+// removeAll takes the matches out of their parents, the last first, so a list's indexes stay right.
+func removeAll(matches []match) {
+	for j := len(matches) - 1; j >= 0; j-- {
+		m := matches[j]
+		switch p := m.parent.(type) {
+		case *jsonv.Object:
+			p.Delete(m.key)
+		case []any:
+			p[m.index] = gone{}
+		}
+	}
+}
+
+var errNotMergeable = errors.New("the target is no object or list to merge this into")
+
+// updateOne merges the update into one match: a list grows by it, an object takes its keys.
+func updateOne(m match, update any) error {
+	switch v := m.value.(type) {
+	case []any:
+		add := []any{update}
+		if l, ok := update.([]any); ok {
+			add = l
+		}
+		grown := append(append([]any{}, v...), jsonv.Clone(add).([]any)...)
+		switch p := m.parent.(type) {
+		case *jsonv.Object:
+			p.Set(m.key, grown)
+		case []any:
+			p[m.index] = grown
+		case nil:
+			return errNotMergeable
+		}
+	case *jsonv.Object:
+		u, ok := update.(*jsonv.Object)
+		if !ok {
+			return errNotMergeable
+		}
+		merge(v, u)
+	default:
+		return errNotMergeable
+	}
+	return nil
 }

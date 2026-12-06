@@ -361,39 +361,11 @@ func write(b *bytes.Buffer, v any, s Style) {
 			b.WriteString(PyFloat(t))
 		}
 	case *Object:
-		keys := t.Keys
-		if s.Sorted {
-			keys = append([]string(nil), keys...)
-			sort.Strings(keys)
-		}
-		b.WriteByte('{')
-		for i, k := range keys {
-			if i > 0 {
-				b.WriteString(comma)
-			}
-			quote(b, k, s.ASCII)
-			b.WriteString(colon)
-			write(b, t.Values[k], s)
-		}
-		b.WriteByte('}')
+		writeObject(b, t, s, comma, colon)
 	case []any:
-		b.WriteByte('[')
-		for i, x := range t {
-			if i > 0 {
-				b.WriteString(comma)
-			}
-			write(b, x, s)
-		}
-		b.WriteByte(']')
+		writeList(b, len(t), comma, func(i int) { write(b, t[i], s) })
 	case []string:
-		b.WriteByte('[')
-		for i, x := range t {
-			if i > 0 {
-				b.WriteString(comma)
-			}
-			quote(b, x, s.ASCII)
-		}
-		b.WriteByte(']')
+		writeList(b, len(t), comma, func(i int) { quote(b, t[i], s.ASCII) })
 	case map[string]any:
 		keys := make([]string, 0, len(t))
 		for k := range t {
@@ -418,6 +390,37 @@ func write(b *bytes.Buffer, v any, s Style) {
 		}
 		write(b, back, s)
 	}
+}
+
+// writeObject writes an object, its keys in order, or sorted with s.Sorted.
+func writeObject(b *bytes.Buffer, t *Object, s Style, comma, colon string) {
+	keys := t.Keys
+	if s.Sorted {
+		keys = append([]string(nil), keys...)
+		sort.Strings(keys)
+	}
+	b.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteString(comma)
+		}
+		quote(b, k, s.ASCII)
+		b.WriteString(colon)
+		write(b, t.Values[k], s)
+	}
+	b.WriteByte('}')
+}
+
+// writeList writes n items in brackets, each with item.
+func writeList(b *bytes.Buffer, n int, comma string, item func(int)) {
+	b.WriteByte('[')
+	for i := range n {
+		if i > 0 {
+			b.WriteString(comma)
+		}
+		item(i)
+	}
+	b.WriteByte(']')
 }
 
 const hex = "0123456789abcdef"

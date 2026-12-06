@@ -85,21 +85,7 @@ func (p *parser) step() ([]step, error) {
 	switch {
 	case strings.HasPrefix(p.s[p.i:], ".."):
 		p.i += 2
-		if p.i < len(p.s) && p.s[p.i] == '[' {
-			sub, err := p.step()
-			if err != nil {
-				return nil, err
-			}
-			return append([]step{{kind: stepDeep}}, sub...), nil
-		}
-		if p.eat("*") {
-			return []step{{kind: stepDeep}, {kind: stepWild}}, nil
-		}
-		name := p.ident()
-		if name == "" {
-			return nil, perr("a name after .. at %d", p.i)
-		}
-		return []step{{kind: stepDeep}, {kind: stepName, names: []string{name}}}, nil
+		return p.deep()
 	case strings.HasPrefix(p.s[p.i:], "."):
 		p.i++
 		if p.eat("*") {
@@ -113,62 +99,99 @@ func (p *parser) step() ([]step, error) {
 	case strings.HasPrefix(p.s[p.i:], "["):
 		p.i++
 		p.space()
-		if p.eat("*") {
-			if !p.eat("]") {
-				return nil, perr("] expected at %d", p.i)
-			}
-			return []step{{kind: stepWild}}, nil
-		}
-		if p.eat("?") {
-			paren := p.eat("(")
-			e, err := p.or()
-			if err != nil {
-				return nil, err
-			}
-			if paren && !p.eat(")") {
-				return nil, perr(") expected at %d", p.i)
-			}
-			if !p.eat("]") {
-				return nil, perr("] expected at %d", p.i)
-			}
-			return []step{{kind: "filter", filter: e}}, nil
-		}
-		var st step
-		for {
-			p.space()
-			if p.i >= len(p.s) {
-				return nil, perr("] expected at the end")
-			}
-			if c := p.s[p.i]; c == '\'' || c == '"' {
-				text, err := p.quoted()
-				if err != nil {
-					return nil, err
-				}
-				st.kind = stepName
-				st.names = append(st.names, text)
-			} else {
-				start := p.i
-				for p.i < len(p.s) && (p.s[p.i] == '-' || (p.s[p.i] >= '0' && p.s[p.i] <= '9')) {
-					p.i++
-				}
-				n, err := strconv.Atoi(p.s[start:p.i])
-				if err != nil {
-					return nil, perr("a name or number expected at %d", start)
-				}
-				st.kind = "index"
-				st.indexes = append(st.indexes, n)
-			}
-			if p.eat(",") {
-				continue
-			}
-			if p.eat("]") {
-				break
-			}
-			return nil, perr("] expected at %d", p.i)
-		}
-		return []step{st}, nil
+		return p.bracket()
 	}
 	return nil, perr("unexpected %q at %d", p.s[p.i:p.i+1], p.i)
+}
+
+// deep is what follows ..: a bracket, a wildcard or a name, at any depth.
+func (p *parser) deep() ([]step, error) {
+	if p.i < len(p.s) && p.s[p.i] == '[' {
+		sub, err := p.step()
+		if err != nil {
+			return nil, err
+		}
+		return append([]step{{kind: stepDeep}}, sub...), nil
+	}
+	if p.eat("*") {
+		return []step{{kind: stepDeep}, {kind: stepWild}}, nil
+	}
+	name := p.ident()
+	if name == "" {
+		return nil, perr("a name after .. at %d", p.i)
+	}
+	return []step{{kind: stepDeep}, {kind: stepName, names: []string{name}}}, nil
+}
+
+// bracket is what follows [: a wildcard, a filter, or names and indexes.
+func (p *parser) bracket() ([]step, error) {
+	if p.eat("*") {
+		if !p.eat("]") {
+			return nil, perr("] expected at %d", p.i)
+		}
+		return []step{{kind: stepWild}}, nil
+	}
+	if p.eat("?") {
+		return p.filter()
+	}
+	var st step
+	for {
+		p.space()
+		if p.i >= len(p.s) {
+			return nil, perr("] expected at the end")
+		}
+		if err := p.selector(&st); err != nil {
+			return nil, err
+		}
+		if p.eat(",") {
+			continue
+		}
+		if p.eat("]") {
+			break
+		}
+		return nil, perr("] expected at %d", p.i)
+	}
+	return []step{st}, nil
+}
+
+// filter is [?(…)], the [? read already.
+func (p *parser) filter() ([]step, error) {
+	paren := p.eat("(")
+	e, err := p.or()
+	if err != nil {
+		return nil, err
+	}
+	if paren && !p.eat(")") {
+		return nil, perr(") expected at %d", p.i)
+	}
+	if !p.eat("]") {
+		return nil, perr("] expected at %d", p.i)
+	}
+	return []step{{kind: "filter", filter: e}}, nil
+}
+
+// selector is one name or index of a bracket, added to st.
+func (p *parser) selector(st *step) error {
+	if c := p.s[p.i]; c == '\'' || c == '"' {
+		text, err := p.quoted()
+		if err != nil {
+			return err
+		}
+		st.kind = stepName
+		st.names = append(st.names, text)
+		return nil
+	}
+	start := p.i
+	for p.i < len(p.s) && (p.s[p.i] == '-' || (p.s[p.i] >= '0' && p.s[p.i] <= '9')) {
+		p.i++
+	}
+	n, err := strconv.Atoi(p.s[start:p.i])
+	if err != nil {
+		return perr("a name or number expected at %d", start)
+	}
+	st.kind = "index"
+	st.indexes = append(st.indexes, n)
+	return nil
 }
 
 func (p *parser) quoted() (string, error) {

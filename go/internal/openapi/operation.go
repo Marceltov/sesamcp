@@ -3,6 +3,7 @@ package openapi
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -281,38 +282,47 @@ func contains(l []any, v any) bool {
 }
 
 // from30 is OpenAPI 3.0's `nullable` and boolean exclusive bounds.
+// nullable is OpenAPI 3.0's nullable as 3.1 says it: null among the types, the variants or the values.
+func nullable(out *jsonv.Object) {
+	switch t := out.Get("type").(type) {
+	case string:
+		out.Set("type", []any{t, typeNull})
+	case []any:
+		if !contains(t, typeNull) {
+			out.Set("type", append(append([]any{}, t...), typeNull))
+		}
+	default:
+		if one, ok := out.Get(keyOneOf).([]any); ok {
+			out.Set(keyAnyOf, append(append([]any{}, one...), nullType()))
+			out.Delete(keyOneOf)
+		} else if anyOf, ok := out.Get(keyAnyOf).([]any); ok {
+			if !hasNullType(anyOf) {
+				out.Set(keyAnyOf, append(append([]any{}, anyOf...), nullType()))
+			}
+		} else if all, ok := out.Get(keyAllOf).([]any); ok {
+			out.Set(keyAnyOf, []any{jsonv.Of(keyAllOf, all), nullType()})
+			out.Delete(keyAllOf)
+		}
+	}
+	if enum, ok := out.Get("enum").([]any); ok && !contains(enum, nil) {
+		out.Set("enum", append(append([]any{}, enum...), nil))
+	}
+}
+
+// hasNullType is whether one of the schemas is of type null.
+func hasNullType(schemas []any) bool {
+	for _, m := range schemas {
+		if mo, ok := m.(*jsonv.Object); ok && mo.Get("type") == typeNull {
+			return true
+		}
+	}
+	return false
+}
+
 func from30(schema *jsonv.Object) *jsonv.Object {
 	out := schema.Without("nullable")
 	if truthyJS(schema.Get("nullable")) {
-		switch t := out.Get("type").(type) {
-		case string:
-			out.Set("type", []any{t, typeNull})
-		case []any:
-			if !contains(t, typeNull) {
-				out.Set("type", append(append([]any{}, t...), typeNull))
-			}
-		default:
-			if one, ok := out.Get(keyOneOf).([]any); ok {
-				out.Set(keyAnyOf, append(append([]any{}, one...), nullType()))
-				out.Delete(keyOneOf)
-			} else if anyOf, ok := out.Get(keyAnyOf).([]any); ok {
-				has := false
-				for _, m := range anyOf {
-					if mo, ok := m.(*jsonv.Object); ok && mo.Get("type") == typeNull {
-						has = true
-					}
-				}
-				if !has {
-					out.Set(keyAnyOf, append(append([]any{}, anyOf...), nullType()))
-				}
-			} else if all, ok := out.Get(keyAllOf).([]any); ok {
-				out.Set(keyAnyOf, []any{jsonv.Of(keyAllOf, all), nullType()})
-				out.Delete(keyAllOf)
-			}
-		}
-		if enum, ok := out.Get("enum").([]any); ok && !contains(enum, nil) {
-			out.Set("enum", append(append([]any{}, enum...), nil))
-		}
+		nullable(out)
 	}
 	for _, pair := range [][2]string{{"exclusiveMinimum", "minimum"}, {"exclusiveMaximum", "maximum"}} {
 		flag, bound := pair[0], pair[1]
@@ -421,69 +431,8 @@ func inlined(root *jsonv.Object) *jsonv.Object {
 	if defs == nil {
 		defs = jsonv.New()
 	}
-	nodes := 0
-	var walk func(node any, open []string, depth int, top bool) (any, error)
-	walk = func(node any, open []string, depth int, top bool) (any, error) {
-		nodes++
-		if nodes > maxNodes || depth > maxDepth {
-			return nil, errCannotInline
-		}
-		switch t := node.(type) {
-		case []any:
-			out := make([]any, len(t))
-			for i, x := range t {
-				v, err := walk(x, open, depth+1, false)
-				if err != nil {
-					return nil, err
-				}
-				out[i] = v
-			}
-			return out, nil
-		case *jsonv.Object:
-			if ref := refTo(t.Get("$ref")); ref != "" {
-				target, found := at(defs, ref)
-				for _, o := range open {
-					if o == ref {
-						found = false
-					}
-				}
-				if !found {
-					return nil, errCannotInline
-				}
-				base, err := walk(target, append(append([]string{}, open...), ref), depth+1, false)
-				if err != nil {
-					return nil, err
-				}
-				beside, err := walk(t.Without("$ref"), open, depth+1, false)
-				if err != nil {
-					return nil, err
-				}
-				if bo, ok := base.(*jsonv.Object); ok {
-					merged := bo.Copy()
-					bs := beside.(*jsonv.Object)
-					for _, k := range bs.Names() {
-						merged.Set(k, bs.Values[k])
-					}
-					return merged, nil
-				}
-				return base, nil
-			}
-			out := jsonv.New()
-			for _, k := range t.Names() {
-				if top && k == "$defs" {
-					continue
-				}
-				v, err := walk(t.Values[k], open, depth+1, false)
-				if err != nil {
-					return nil, err
-				}
-				out.Set(k, v)
-			}
-			return out, nil
-		}
-		return node, nil
-	}
-	out, err := walk(root, nil, 0, true)
+	in := &inliner{defs: defs}
+	out, err := in.walk(root, nil, 0, true)
 	if err != nil {
 		return nil
 	}
@@ -491,6 +440,78 @@ func inlined(root *jsonv.Object) *jsonv.Object {
 		return nil
 	}
 	return out.(*jsonv.Object)
+}
+
+// inliner puts each $ref's definition in its place, and gives up on a loop or on a schema too big.
+type inliner struct {
+	defs  *jsonv.Object
+	nodes int
+}
+
+func (in *inliner) walk(node any, open []string, depth int, top bool) (any, error) {
+	in.nodes++
+	if in.nodes > maxNodes || depth > maxDepth {
+		return nil, errCannotInline
+	}
+	switch t := node.(type) {
+	case []any:
+		out := make([]any, len(t))
+		for i, x := range t {
+			v, err := in.walk(x, open, depth+1, false)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = v
+		}
+		return out, nil
+	case *jsonv.Object:
+		if ref := refTo(t.Get("$ref")); ref != "" {
+			return in.ref(t, ref, open, depth)
+		}
+		out := jsonv.New()
+		for _, k := range t.Names() {
+			if top && k == "$defs" {
+				continue
+			}
+			v, err := in.walk(t.Values[k], open, depth+1, false)
+			if err != nil {
+				return nil, err
+			}
+			out.Set(k, v)
+		}
+		return out, nil
+	}
+	return node, nil
+}
+
+// ref is the definition t refers to, with what stands beside the $ref in t over it.
+func (in *inliner) ref(t *jsonv.Object, ref string, open []string, depth int) (any, error) {
+	target, found := at(in.defs, ref)
+	for _, o := range open {
+		if o == ref {
+			found = false
+		}
+	}
+	if !found {
+		return nil, errCannotInline
+	}
+	base, err := in.walk(target, append(append([]string{}, open...), ref), depth+1, false)
+	if err != nil {
+		return nil, err
+	}
+	beside, err := in.walk(t.Without("$ref"), open, depth+1, false)
+	if err != nil {
+		return nil, err
+	}
+	if bo, ok := base.(*jsonv.Object); ok {
+		merged := bo.Copy()
+		bs := beside.(*jsonv.Object)
+		for _, k := range bs.Names() {
+			merged.Set(k, bs.Values[k])
+		}
+		return merged, nil
+	}
+	return base, nil
 }
 
 // reached is the definitions these schemas reach, directly or through each other.
@@ -543,18 +564,7 @@ func members(schema, defs *jsonv.Object, open []string) []*jsonv.Object {
 	}
 	own := schema.Without("$ref", keyAllOf)
 	name := refTo(schema.Get("$ref"))
-	var target *jsonv.Object
-	if name != "" {
-		in := false
-		for _, o := range open {
-			in = in || o == name
-		}
-		if !in {
-			if t, ok := at(defs, name); ok {
-				target, _ = t.(*jsonv.Object)
-			}
-		}
-	}
+	target := refTarget(defs, name, open)
 	if target != nil {
 		add(members(target, defs, append(append([]string{}, open...), name)))
 		beside := schema.Without("$ref")
@@ -576,6 +586,24 @@ func members(schema, defs *jsonv.Object, open []string) []*jsonv.Object {
 	return out
 }
 
+// refTarget is the definition name refers to, unless it is one of open (a loop) or there is none.
+func refTarget(defs *jsonv.Object, name string, open []string) *jsonv.Object {
+	if name == "" {
+		return nil
+	}
+	for _, o := range open {
+		if o == name {
+			return nil
+		}
+	}
+	t, ok := at(defs, name)
+	if !ok {
+		return nil
+	}
+	target, _ := t.(*jsonv.Object)
+	return target
+}
+
 var anchoredOrPath = regexp.MustCompile(`^#|/`)
 
 // variants is a schema whose discriminator.mapping names its variants, with their fields merged in as optional ones and
@@ -595,40 +623,12 @@ func variants(schema, defs *jsonv.Object) *jsonv.Object {
 	var values, uses []string
 	for _, value := range mapping.Names() {
 		target := mapping.Values[value]
-		name := ""
-		if s, ok := target.(string); ok {
-			name = refTo(s)
-			if name == "" && !anchoredOrPath.MatchString(s) {
-				name = s
-			}
-		}
+		name := mappedName(target)
 		subtype, _ := defs.Get(name).(*jsonv.Object)
 		if name == "" || subtype == nil {
 			continue
 		}
-		var fields []string
-		seenField := map[string]bool{}
-		for _, m := range members(subtype, defs, nil) {
-			props := m.Obj("properties")
-			for _, p := range props.Names() {
-				if own.Has(p) {
-					continue
-				}
-				if !seenField[p] {
-					seenField[p] = true
-					fields = append(fields, p)
-				}
-				seen, _ := found.Get(p).([]any)
-				s := props.Values[p]
-				dup := false
-				for _, o := range seen {
-					dup = dup || string(jsonv.Marshal(o)) == string(jsonv.Marshal(s))
-				}
-				if !dup {
-					found.Set(p, append(seen, s))
-				}
-			}
-		}
+		fields := variantFields(subtype, defs, own, found)
 		values = append(values, "'"+value+"'")
 		if len(fields) > 0 {
 			uses = append(uses, "'"+value+"' uses "+strings.Join(fields, ", "))
@@ -650,19 +650,70 @@ func variants(schema, defs *jsonv.Object) *jsonv.Object {
 	if len(uses) > 0 {
 		note += " " + strings.Join(uses, "; ") + ". Send only the fields belonging to the selected variant."
 	}
-	tag, ok := properties.Get(tagName).(*jsonv.Object)
+	properties.Set(tagName, withNote(properties.Get(tagName), note))
+	return properties
+}
+
+// mappedName is the definition a discriminator.mapping value names: a $ref, or a bare name.
+func mappedName(target any) string {
+	s, ok := target.(string)
 	if !ok {
-		tag = jsonv.Of("type", "string")
+		return ""
 	}
-	text, _ := tag.Get("description").(string)
-	t := tag.Copy()
+	name := refTo(s)
+	if name == "" && !anchoredOrPath.MatchString(s) {
+		name = s
+	}
+	return name
+}
+
+// variantFields is the fields a variant has beyond the parent's own, in order; each one's distinct schemas go into found.
+func variantFields(subtype, defs, own, found *jsonv.Object) []string {
+	var fields []string
+	seenField := map[string]bool{}
+	for _, m := range members(subtype, defs, nil) {
+		props := m.Obj("properties")
+		for _, p := range props.Names() {
+			if own.Has(p) {
+				continue
+			}
+			if !seenField[p] {
+				seenField[p] = true
+				fields = append(fields, p)
+			}
+			seen, _ := found.Get(p).([]any)
+			if s := props.Values[p]; !containsJSON(seen, s) {
+				found.Set(p, append(seen, s))
+			}
+		}
+	}
+	return fields
+}
+
+// containsJSON is whether the list holds a value that is the same JSON as v.
+func containsJSON(list []any, v any) bool {
+	for _, o := range list {
+		if string(jsonv.Marshal(o)) == string(jsonv.Marshal(v)) {
+			return true
+		}
+	}
+	return false
+}
+
+// withNote is the tag's schema (a string if it has none) with the note after its description.
+func withNote(tag any, note string) *jsonv.Object {
+	schema, ok := tag.(*jsonv.Object)
+	if !ok {
+		schema = jsonv.Of("type", "string")
+	}
+	text, _ := schema.Get("description").(string)
+	t := schema.Copy()
 	if text != "" {
 		t.Set("description", text+" "+note)
 	} else {
 		t.Set("description", note)
 	}
-	properties.Set(tagName, t)
-	return properties
+	return t
 }
 
 // withVariants is the same for the definitions. A variant that is made of its parent keeps the parent's own fields only
@@ -891,33 +942,75 @@ func NewOperation(spec Spec, name, method, path string, op, item *jsonv.Object) 
 		return nil, err
 	}
 	own := schemas
-	if body != nil {
-		if d := body.Schema.Obj("$defs"); d != nil {
-			own = schemas.Copy()
-			for _, k := range d.Names() {
-				own.Set(k, d.Values[k])
-			}
-		}
-		body.Schema = mergedBody(described(body.Schema, bodyText), own)
-	}
 	fields := jsonv.New()
 	if body != nil {
+		own = withBodyDefs(schemas, body)
+		body.Schema = mergedBody(described(body.Schema, bodyText), own)
 		if p := body.Schema.Obj("properties"); p != nil {
 			fields = p
 		}
 		body.Properties = fields.Len() > 0
 	}
-	whole := ""
-	if body != nil && !body.Properties {
-		title, ok := body.Schema.Get("title").(string)
-		if !ok {
-			title = InBody
-		}
-		whole = notIdent.ReplaceAllString(strings.ToLower(title), "_")
-		if whole == "" || (whole[0] >= '0' && whole[0] <= '9') {
-			whole = "body_data"
-		}
+	whole := wholeName(body)
+	a := argsOf(params, fields, whole)
+	a.addBody(body, fields, whole)
+	v30 := strings.HasPrefix(jsonv.PyStr(spec.Get("openapi")), "3.0")
+	if !spec.Has("openapi") {
+		v30 = false
 	}
+	defs := reached(a.properties, withVariants(own))
+	input := toolInput(a, fields, own, v30, defs)
+	if in := inlined(input); in != nil {
+		input = in
+	}
+	o := &Operation{Name: name, Method: method, Path: path, Text: operationText(op, method, path), Input: input, Places: a.places,
+		PathArgs: a.pathArgs, Body: body, Schemas: own}
+	if id, ok := op.Get("operationId").(string); ok {
+		o.ID, o.HasID = id, true
+	}
+	return o, nil
+}
+
+// withBodyDefs is the spec's schemas with the body schema's own $defs.
+func withBodyDefs(schemas *jsonv.Object, body *Body) *jsonv.Object {
+	d := body.Schema.Obj("$defs")
+	if d == nil {
+		return schemas
+	}
+	own := schemas.Copy()
+	for _, k := range d.Names() {
+		own.Set(k, d.Values[k])
+	}
+	return own
+}
+
+// wholeName is the argument a body without fields is sent in, named after its title; "" if the body has fields.
+func wholeName(body *Body) string {
+	if body == nil || body.Properties {
+		return ""
+	}
+	title, ok := body.Schema.Get("title").(string)
+	if !ok {
+		title = InBody
+	}
+	whole := notIdent.ReplaceAllString(strings.ToLower(title), "_")
+	if whole == "" || (whole[0] >= '0' && whole[0] <= '9') {
+		whole = "body_data"
+	}
+	return whole
+}
+
+// args is a tool's arguments: their schemas, where each one goes, the required ones, and the path parameters' names.
+type args struct {
+	properties *jsonv.Object
+	places     map[string]*Place
+	required   []string
+	pathArgs   map[string]string
+}
+
+// argsOf is the parameters as arguments; one whose name a field, the whole body or another parameter has too is called
+// name__in.
+func argsOf(params []param, fields *jsonv.Object, whole string) *args {
 	taken := map[string]bool{}
 	for _, k := range fields.Names() {
 		taken[k] = true
@@ -929,59 +1022,84 @@ func NewOperation(spec Spec, name, method, path string, op, item *jsonv.Object) 
 	for _, p := range params {
 		count[p.Name]++
 	}
-	properties := jsonv.New()
-	places := map[string]*Place{}
-	var required []string
-	pathArgs := map[string]string{}
+	a := &args{properties: jsonv.New(), places: map[string]*Place{}, pathArgs: map[string]string{}}
 	for _, p := range params {
 		arg := p.Name
+		schema := described(p.Schema, p.description)
 		if taken[p.Name] || count[p.Name] > 1 {
 			arg = p.Name + "__" + p.In
+			schema = withWhere(schema, p.In)
 		}
-		schema := described(p.Schema, p.description)
-		if arg != p.Name {
-			where := "(" + strings.ToUpper(p.In[:1]) + p.In[1:] + " parameter)"
-			c := schema.Copy()
-			if d, ok := schema.Get("description").(string); ok {
-				c.Set("description", d+" "+where)
-			} else {
-				c.Set("description", where)
-			}
-			schema = c
-		}
-		properties.Set(arg, schema)
+		a.properties.Set(arg, schema)
 		place := p.Place
-		places[arg] = &place
+		a.places[arg] = &place
 		if p.required {
-			required = append(required, arg)
+			a.required = append(a.required, arg)
 		}
 		if p.In == InPath {
-			pathArgs[p.Name] = arg
+			a.pathArgs[p.Name] = arg
 		}
 	}
+	return a
+}
+
+// withWhere is a renamed parameter's schema, its description saying where it goes.
+func withWhere(schema *jsonv.Object, in string) *jsonv.Object {
+	where := "(" + strings.ToUpper(in[:1]) + in[1:] + " parameter)"
+	c := schema.Copy()
+	if d, ok := schema.Get("description").(string); ok {
+		c.Set("description", d+" "+where)
+	} else {
+		c.Set("description", where)
+	}
+	return c
+}
+
+// addBody adds the body's fields, or the whole body, to the arguments.
+func (a *args) addBody(body *Body, fields *jsonv.Object, whole string) {
 	for _, f := range fields.Names() {
 		s, _ := fields.Values[f].(*jsonv.Object)
-		properties.Set(f, fields.Values[f])
-		places[f] = &Place{In: InBody, Name: f, Schema: s}
+		a.properties.Set(f, fields.Values[f])
+		a.places[f] = &Place{In: InBody, Name: f, Schema: s}
 	}
 	if whole != "" {
-		properties.Set(whole, body.Schema)
-		places[whole] = &Place{In: InBody, Name: whole, Schema: body.Schema}
+		a.properties.Set(whole, body.Schema)
+		a.places[whole] = &Place{In: InBody, Name: whole, Schema: body.Schema}
 	}
 	if body != nil && body.Required {
 		if whole != "" {
-			required = append(required, whole)
+			a.required = append(a.required, whole)
 		} else {
-			required = append(required, strs(body.Schema.Get("required"))...)
+			a.required = append(a.required, strs(body.Schema.Get("required"))...)
 		}
 	}
+}
 
-	v30 := strings.HasPrefix(jsonv.PyStr(spec.Get("openapi")), "3.0")
-	if !spec.Has("openapi") {
-		v30 = false
+// toolInput is the tool's input schema: every argument but the fields only the server sets, in the JSON Schema of the
+// spec's version.
+func toolInput(a *args, fields, own *jsonv.Object, v30 bool, defs *jsonv.Object) *jsonv.Object {
+	left, inReq := sentFields(a.required, fields, own)
+	inputProps := jsonv.New()
+	input := jsonv.Of("type", "object", "properties", inputProps, "required", inReq)
+	for _, arg := range a.properties.Names() {
+		if fields.Has(arg) && !left.Has(arg) {
+			continue
+		}
+		inputProps.Set(arg, convert(a.properties.Values[arg], v30, defs))
 	}
-	defs := reached(properties, withVariants(own))
-	// Only a body's fields are properties of an object, so only they can be the server's to set.
+	if defs.Len() > 0 {
+		kept := jsonv.New()
+		for _, k := range defs.Names() {
+			kept.Set(k, convert(defs.Values[k], v30, defs))
+		}
+		input.Set("$defs", kept)
+	}
+	return input
+}
+
+// sentFields is the body's fields the client may send (not the read-only ones), and which arguments are required then.
+// Only a body's fields are properties of an object, so only they can be the server's to set.
+func sentFields(required []string, fields, own *jsonv.Object) (*jsonv.Object, []any) {
 	var fieldReq []any
 	for _, r := range required {
 		if fields.Has(r) {
@@ -1002,50 +1120,21 @@ func NewOperation(spec Spec, name, method, path string, op, item *jsonv.Object) 
 	sentReq := strs(sent.Get("required"))
 	inReq := []any{}
 	for _, r := range required {
-		if !fields.Has(r) {
+		if !fields.Has(r) || slices.Contains(sentReq, r) {
 			inReq = append(inReq, r)
-			continue
-		}
-		for _, s := range sentReq {
-			if s == r {
-				inReq = append(inReq, r)
-				break
-			}
 		}
 	}
-	inputProps := jsonv.New()
-	input := jsonv.Of("type", "object", "properties", inputProps, "required", inReq)
-	for _, arg := range properties.Names() {
-		if fields.Has(arg) && !left.Has(arg) {
-			continue
-		}
-		inputProps.Set(arg, convert(properties.Values[arg], v30, defs))
-	}
-	if defs.Len() > 0 {
-		kept := jsonv.New()
-		for _, k := range defs.Names() {
-			kept.Set(k, convert(defs.Values[k], v30, defs))
-		}
-		input.Set("$defs", kept)
-	}
-	text := ""
+	return left, inReq
+}
+
+// operationText is the tool's description: the operation's, its summary, or what it does.
+func operationText(op *jsonv.Object, method, path string) string {
 	for _, k := range []string{"description", "summary"} {
 		if s, ok := op.Get(k).(string); ok && s != "" {
-			text = s
-			break
+			return s
 		}
 	}
-	if text == "" {
-		text = "Executes " + method + " " + path
-	}
-	if in := inlined(input); in != nil {
-		input = in
-	}
-	o := &Operation{Name: name, Method: method, Path: path, Text: text, Input: input, Places: places, PathArgs: pathArgs, Body: body, Schemas: own}
-	if id, ok := op.Get("operationId").(string); ok {
-		o.ID, o.HasID = id, true
-	}
-	return o, nil
+	return "Executes " + method + " " + path
 }
 
 // Namer makes the tools' names: the operationId (up to `__`), or the summary, or the endpoint; a name taken gets a number.

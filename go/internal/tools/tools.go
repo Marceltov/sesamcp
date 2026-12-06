@@ -190,6 +190,54 @@ func (s *Server) generate(spec openapi.Spec, toolsets map[string]bool, withID bo
 func New(opts *Options) (*Server, error) {
 	svc := opts.Service
 	o := svc.OpenAPI
+	s := &Server{o: opts, limit: int(o.MaxFileBytes)}
+	spec, err := s.loadSpec()
+	if err != nil {
+		return nil, err
+	}
+	s.redact = redaction(o)
+	s.base = strings.TrimRight(o.APIURL, "/")
+	s.app = &openapi.App{Service: svc.ServiceName, Prefix: pathPrefix(s.base), Hint: svc.PermissionHint}
+
+	toolsets := openapi.ResolveToolsets(o.Toolsets, opts.Toolsets)
+	all, err := s.generate(spec, toolsets, true)
+	if err != nil {
+		return nil, err
+	}
+	// create_upload is this server's own, unless the app has an operation of that name; it is only there when something takes its
+	// upload_id.
+	urls := slices.ContainsFunc(all, func(g *generated) bool { return g.byID })
+	if urls && slices.ContainsFunc(all, func(g *generated) bool { return g.op.Name == createName }) {
+		opts.Log(createName + " is an operation of the app: uploads have no URL of their own")
+		if all, err = s.generate(spec, toolsets, false); err != nil {
+			return nil, err
+		}
+		urls = false
+	}
+	for _, g := range all {
+		g.listed = !o.Discovery || lists(o.Direct, g.op)
+	}
+	s.MCP = newMCP(opts)
+	s.urls = urls
+	if err := s.register(all); err != nil {
+		return nil, err
+	}
+	s.Uploads = map[string]*generated{}
+	for _, g := range all {
+		if g.form != nil {
+			s.Uploads[g.op.Name] = g
+		}
+	}
+	opts.Log(fmt.Sprintf("%d tools", len(all)))
+	return s, nil
+}
+
+// loadSpec is the spec, with its overlays and without the headers this server sends itself; s.fixed takes the fixed
+// headers' values.
+func (s *Server) loadSpec() (openapi.Spec, error) {
+	opts := s.o
+	svc := opts.Service
+	o := svc.OpenAPI
 	src := openapi.Source{URL: o.Spec.URL, File: o.Spec.File, VersionURL: o.Spec.VersionURL, VersionField: o.Spec.VersionField,
 		VersionHeader: o.Spec.VersionHeader, Template: o.Spec.Template, Bundled: o.Spec.Bundled, Wait: o.Spec.Wait}
 	spec, origin, err := opts.Specs.Resolve(src, opts.Log)
@@ -201,7 +249,6 @@ func New(opts *Options) (*Server, error) {
 			return nil, err
 		}
 	}
-	s := &Server{o: opts, limit: int(o.MaxFileBytes)}
 	for _, h := range o.Headers {
 		value := h.Value
 		pattern := ""
@@ -235,43 +282,41 @@ func New(opts *Options) (*Server, error) {
 	}
 	spec = openapi.WithoutHeaders(spec, sent)
 	opts.Log("OpenAPI spec: " + origin)
+	return spec, nil
+}
 
-	if len(o.Remove) > 0 || len(o.Mask) > 0 {
-		s.redact = &openapi.Redaction{Remove: map[string]bool{}, Mask: map[string][2]int{}}
-		for _, k := range o.Remove {
-			s.redact.Remove[k] = true
-		}
-		for _, m := range o.Mask {
-			s.redact.Mask[m.Name] = [2]int{m.First, m.Last}
-		}
+// redaction is what the config removes from and masks in the app's answers; nil for nothing.
+func redaction(o *config.OpenAPI) *openapi.Redaction {
+	if len(o.Remove) == 0 && len(o.Mask) == 0 {
+		return nil
 	}
-	s.base = strings.TrimRight(o.APIURL, "/")
-	prefix := ""
-	if i := strings.Index(s.base, "://"); i >= 0 {
-		if j := strings.Index(s.base[i+3:], "/"); j >= 0 {
-			prefix = strings.TrimRight(s.base[i+3+j:], "/")
-		}
+	r := &openapi.Redaction{Remove: map[string]bool{}, Mask: map[string][2]int{}}
+	for _, k := range o.Remove {
+		r.Remove[k] = true
 	}
-	s.app = &openapi.App{Service: svc.ServiceName, Prefix: prefix, Hint: svc.PermissionHint}
+	for _, m := range o.Mask {
+		r.Mask[m.Name] = [2]int{m.First, m.Last}
+	}
+	return r
+}
 
-	toolsets := openapi.ResolveToolsets(o.Toolsets, opts.Toolsets)
-	all, err := s.generate(spec, toolsets, true)
-	if err != nil {
-		return nil, err
+// pathPrefix is the path of the API's URL, without a trailing slash.
+func pathPrefix(base string) string {
+	i := strings.Index(base, "://")
+	if i < 0 {
+		return ""
 	}
-	// create_upload is this server's own, unless the app has an operation of that name; it is only there when something takes its
-	// upload_id.
-	urls := slices.ContainsFunc(all, func(g *generated) bool { return g.byID })
-	if urls && slices.ContainsFunc(all, func(g *generated) bool { return g.op.Name == createName }) {
-		opts.Log(createName + " is an operation of the app: uploads have no URL of their own")
-		if all, err = s.generate(spec, toolsets, false); err != nil {
-			return nil, err
-		}
-		urls = false
+	j := strings.Index(base[i+3:], "/")
+	if j < 0 {
+		return ""
 	}
-	for _, g := range all {
-		g.listed = !o.Discovery || lists(o.Direct, g.op)
-	}
+	return strings.TrimRight(base[i+3+j:], "/")
+}
+
+// newMCP is the MCP server, named after the service, with its icons and instructions.
+func newMCP(opts *Options) *mcp.Server {
+	svc := opts.Service
+	o := svc.OpenAPI
 	name := o.Name
 	if name == "" {
 		name = svc.ServiceName + " MCP"
@@ -284,7 +329,12 @@ func New(opts *Options) (*Server, error) {
 	if svc.Instructions != nil {
 		options.Instructions = *svc.Instructions
 	}
-	s.MCP = mcp.NewServer(impl, options)
+	return mcp.NewServer(impl, options)
+}
+
+// register adds the tools: create_upload, the discovery tools and the listed operations, in that order.
+func (s *Server) register(all []*generated) error {
+	o := s.o.Service.OpenAPI
 	known := map[string]bool{}
 	order := map[string]int{}
 	add := func(t *mcp.Tool, h mcp.ToolHandler) {
@@ -292,14 +342,13 @@ func New(opts *Options) (*Server, error) {
 		known[t.Name] = true
 		order[t.Name] = len(order)
 	}
-	s.urls = urls
-	if urls {
+	if s.urls {
 		add(createTool(), s.createUpload)
 	}
 	if o.Discovery {
 		d, err := newDiscovery(all, o.ToolsetPrefix, s)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, t := range d.tools {
 			add(t.tool, t.handler)
@@ -324,14 +373,7 @@ func New(opts *Options) (*Server, error) {
 			return result, err
 		}
 	})
-	s.Uploads = map[string]*generated{}
-	for _, g := range all {
-		if g.form != nil {
-			s.Uploads[g.op.Name] = g
-		}
-	}
-	opts.Log(fmt.Sprintf("%d tools", len(all)))
-	return s, nil
+	return nil
 }
 
 func pyQuote(s string) string {

@@ -69,64 +69,9 @@ func node(n *yaml.Node, depth int) (any, error) {
 		}
 		return out, nil
 	case yaml.MappingNode:
-		out := New()
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			k, err := node(n.Content[i], depth+1)
-			if err != nil {
-				return nil, err
-			}
-			v, err := node(n.Content[i+1], depth+1)
-			if err != nil {
-				return nil, err
-			}
-			if k == "<<" && n.Content[i].Tag == "!!merge" {
-				if m, ok := v.(*Object); ok {
-					for _, mk := range m.Keys {
-						if !out.Has(mk) {
-							out.Set(mk, m.Values[mk])
-						}
-					}
-				}
-				continue
-			}
-			out.Set(PyStr(k), v)
-		}
-		return out, nil
+		return mapping(n, depth)
 	case yaml.ScalarNode:
-		if n.Style == 0 && n.Tag == "!!str" {
-			if b, ok := bools[n.Value]; ok {
-				return b, nil
-			}
-		}
-		switch n.Tag {
-		case "!!str", "!!timestamp", "!!binary":
-			return n.Value, nil
-		case "!!null":
-			return nil, nil
-		case "!!bool":
-			var b bool
-			if err := n.Decode(&b); err != nil {
-				return nil, &YAMLError{n.Line, n.Column}
-			}
-			return b, nil
-		case "!!int":
-			var i int64
-			if err := n.Decode(&i); err == nil {
-				return Number(strconv.FormatInt(i, 10)), nil
-			}
-			var f float64
-			if err := n.Decode(&f); err == nil {
-				return Number(strconv.FormatFloat(f, 'f', 0, 64)), nil
-			}
-			return nil, &YAMLError{n.Line, n.Column}
-		case "!!float":
-			var f float64
-			if err := n.Decode(&f); err != nil {
-				return nil, &YAMLError{n.Line, n.Column}
-			}
-			return Number(PyFloat(f)), nil
-		}
-		return n.Value, nil
+		return scalar(n)
 	}
 	return nil, nil
 }
@@ -218,4 +163,69 @@ func PyStrOf(v any) string {
 		return PyRepr(v)
 	}
 	return PyStr(v)
+}
+
+// mapping is a mapping node, its keys in order; a merge key (<<) adds the keys the mapping doesn't have itself.
+func mapping(n *yaml.Node, depth int) (any, error) {
+	out := New()
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, err := node(n.Content[i], depth+1)
+		if err != nil {
+			return nil, err
+		}
+		v, err := node(n.Content[i+1], depth+1)
+		if err != nil {
+			return nil, err
+		}
+		if k == "<<" && n.Content[i].Tag == "!!merge" {
+			if m, ok := v.(*Object); ok {
+				for _, mk := range m.Keys {
+					if !out.Has(mk) {
+						out.Set(mk, m.Values[mk])
+					}
+				}
+			}
+			continue
+		}
+		out.Set(PyStr(k), v)
+	}
+	return out, nil
+}
+
+// scalar is a scalar node as Python's YAML loader reads it.
+func scalar(n *yaml.Node) (any, error) {
+	if n.Style == 0 && n.Tag == "!!str" {
+		if b, ok := bools[n.Value]; ok {
+			return b, nil
+		}
+	}
+	switch n.Tag {
+	case "!!str", "!!timestamp", "!!binary":
+		return n.Value, nil
+	case "!!null":
+		return nil, nil
+	case "!!bool":
+		var b bool
+		if err := n.Decode(&b); err != nil {
+			return nil, &YAMLError{n.Line, n.Column}
+		}
+		return b, nil
+	case "!!int":
+		var i int64
+		if err := n.Decode(&i); err == nil {
+			return Number(strconv.FormatInt(i, 10)), nil
+		}
+		var f float64
+		if err := n.Decode(&f); err == nil {
+			return Number(strconv.FormatFloat(f, 'f', 0, 64)), nil
+		}
+		return nil, &YAMLError{n.Line, n.Column}
+	case "!!float":
+		var f float64
+		if err := n.Decode(&f); err != nil {
+			return nil, &YAMLError{n.Line, n.Column}
+		}
+		return Number(PyFloat(f)), nil
+	}
+	return n.Value, nil
 }

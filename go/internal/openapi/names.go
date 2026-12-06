@@ -21,12 +21,12 @@ const (
 	keyOneOf  = "oneOf"
 	typeNull  = "null"
 
-	// a JSONPath step's kind
+	// A JSONPath step's kind.
 	stepName = "name"
 	stepWild = "wild"
 	stepDeep = "deep"
 
-	// JSON's literals, as text
+	// JSON's literals, as text.
 	textTrue  = "true"
 	textFalse = "false"
 	textNull  = "null"

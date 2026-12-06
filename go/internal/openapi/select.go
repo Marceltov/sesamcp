@@ -3,6 +3,7 @@ package openapi
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -91,93 +92,134 @@ func FlattenUnion(schema *jsonv.Object) *jsonv.Object {
 			return schema
 		}
 	}
-	properties := jsonv.New()
-	required := map[string]bool{}
-	type need struct {
-		tag   string
-		value any
-		rest  []string
-	}
-	var needs []need
+	f := &flattener{properties: jsonv.New(), required: map[string]bool{}}
 	for _, p := range parts {
 		part := p.(*jsonv.Object)
 		variants := part.List(keyOneOf)
 		if len(variants) == 0 {
-			if props := part.Obj("properties"); props != nil {
-				for _, k := range props.Names() {
-					properties.Set(k, props.Values[k])
-				}
-			}
-			for _, r := range strs(part.Get("required")) {
-				required[r] = true
-			}
+			f.addPlain(part)
 			continue
 		}
-		for _, v := range variants {
-			vo, ok := v.(*jsonv.Object)
-			if !ok || vo.Has("$ref") || !vo.Has("properties") {
-				return schema
-			}
-		}
-		common := map[string]int{}
-		for _, v := range variants {
-			seen := map[string]bool{}
-			for _, r := range strs(v.(*jsonv.Object).Get("required")) {
-				if !seen[r] {
-					seen[r] = true
-					common[r]++
-				}
-			}
-		}
-		for r, n := range common {
-			if n == len(variants) {
-				required[r] = true
-			}
-		}
-		for _, v := range variants {
-			variant := v.(*jsonv.Object)
-			own := variant.Obj("properties")
-			for _, name := range own.Names() {
-				prop, _ := own.Values[name].(*jsonv.Object)
-				known, _ := properties.Get(name).(*jsonv.Object)
-				if known != nil && prop != nil && known.Has("enum") && prop.Has("enum") {
-					merged := append([]any{}, known.List("enum")...)
-					for _, e := range prop.List("enum") {
-						in := false
-						for _, m := range merged {
-							in = in || jsonv.Equal(m, e)
-						}
-						if !in {
-							merged = append(merged, e)
-						}
-					}
-					c := known.Copy()
-					c.Set("enum", merged)
-					properties.Set(name, c)
-				} else if !properties.Has(name) {
-					properties.Set(name, own.Values[name])
-				}
-			}
-			for _, name := range own.Names() {
-				prop, _ := own.Values[name].(*jsonv.Object)
-				if prop != nil && len(prop.List("enum")) == 1 {
-					var rest []string
-					seen := map[string]bool{name: true}
-					for _, r := range strs(variant.Get("required")) {
-						if !seen[r] {
-							seen[r] = true
-							rest = append(rest, r)
-						}
-					}
-					sort.Strings(rest)
-					needs = append(needs, need{name, prop.List("enum")[0], rest})
-					break
-				}
-			}
+		if !f.addVariants(variants) {
+			return schema
 		}
 	}
-	for _, n := range needs {
-		prop, _ := properties.Get(n.tag).(*jsonv.Object)
+	f.describeNeeds()
+	return f.flat()
+}
+
+// flattener gathers the fields of a union's parts and variants into one object.
+type flattener struct {
+	properties *jsonv.Object
+	required   map[string]bool
+	needs      []need
+}
+
+// need is what a variant's tag value needs: the variant's other required fields.
+type need struct {
+	tag   string
+	value any
+	rest  []string
+}
+
+// addPlain adds a part without variants: its fields and their requiredness.
+func (f *flattener) addPlain(part *jsonv.Object) {
+	if props := part.Obj("properties"); props != nil {
+		for _, k := range props.Names() {
+			f.properties.Set(k, props.Values[k])
+		}
+	}
+	for _, r := range strs(part.Get("required")) {
+		f.required[r] = true
+	}
+}
+
+// addVariants adds a oneOf's variants: a field required in all of them is required; false when a variant is no inline
+// object.
+func (f *flattener) addVariants(variants []any) bool {
+	for _, v := range variants {
+		vo, ok := v.(*jsonv.Object)
+		if !ok || vo.Has("$ref") || !vo.Has("properties") {
+			return false
+		}
+	}
+	common := map[string]int{}
+	for _, v := range variants {
+		for _, r := range distinct(strs(v.(*jsonv.Object).Get("required")), nil) {
+			common[r]++
+		}
+	}
+	for r, n := range common {
+		if n == len(variants) {
+			f.required[r] = true
+		}
+	}
+	for _, v := range variants {
+		variant := v.(*jsonv.Object)
+		own := variant.Obj("properties")
+		for _, name := range own.Names() {
+			f.mergeProperty(name, own.Values[name])
+		}
+		if n, ok := needOf(variant, own); ok {
+			f.needs = append(f.needs, n)
+		}
+	}
+	return true
+}
+
+// mergeProperty adds a variant's field; two enums of the same field become one with the values of both.
+func (f *flattener) mergeProperty(name string, value any) {
+	prop, _ := value.(*jsonv.Object)
+	known, _ := f.properties.Get(name).(*jsonv.Object)
+	if known == nil || prop == nil || !known.Has("enum") || !prop.Has("enum") {
+		if !f.properties.Has(name) {
+			f.properties.Set(name, value)
+		}
+		return
+	}
+	merged := append([]any{}, known.List("enum")...)
+	for _, e := range prop.List("enum") {
+		if !slices.ContainsFunc(merged, func(m any) bool { return jsonv.Equal(m, e) }) {
+			merged = append(merged, e)
+		}
+	}
+	c := known.Copy()
+	c.Set("enum", merged)
+	f.properties.Set(name, c)
+}
+
+// needOf is the variant's tag, its first field with a single enum value, and the other fields the variant requires.
+func needOf(variant, own *jsonv.Object) (need, bool) {
+	for _, name := range own.Names() {
+		prop, _ := own.Values[name].(*jsonv.Object)
+		if prop != nil && len(prop.List("enum")) == 1 {
+			rest := distinct(strs(variant.Get("required")), map[string]bool{name: true})
+			sort.Strings(rest)
+			return need{name, prop.List("enum")[0], rest}, true
+		}
+	}
+	return need{}, false
+}
+
+// distinct is the list without repeats and without the names in seen, in order.
+func distinct(list []string, seen map[string]bool) []string {
+	if seen == nil {
+		seen = map[string]bool{}
+	}
+	var out []string
+	for _, r := range list {
+		if !seen[r] {
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// describeNeeds says in each tag's description which value needs which fields.
+func (f *flattener) describeNeeds() {
+	for _, n := range f.needs {
+		prop, _ := f.properties.Get(n.tag).(*jsonv.Object)
 		if prop == nil {
 			prop = jsonv.New()
 		}
@@ -194,12 +236,16 @@ func FlattenUnion(schema *jsonv.Object) *jsonv.Object {
 			line = d + "; " + line
 		}
 		c.Set("description", line)
-		properties.Set(n.tag, c)
+		f.properties.Set(n.tag, c)
 	}
-	flat := jsonv.Of("type", "object", "properties", properties)
-	if len(required) > 0 {
-		names := make([]string, 0, len(required))
-		for r := range required {
+}
+
+// flat is the one object, its required fields sorted.
+func (f *flattener) flat() *jsonv.Object {
+	flat := jsonv.Of("type", "object", "properties", f.properties)
+	if len(f.required) > 0 {
+		names := make([]string, 0, len(f.required))
+		for r := range f.required {
 			names = append(names, r)
 		}
 		sort.Strings(names)

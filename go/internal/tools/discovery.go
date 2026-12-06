@@ -223,16 +223,7 @@ func (d *discovery) search(_ context.Context, req *mcp.CallToolRequest) (*mcp.Ca
 		toolset, hasToolset = v.text(args, "toolset", true)
 	}
 	if args.Has("limit") {
-		n, ok := integer(args.Get("limit"))
-		switch {
-		case !ok:
-			v.add("limit", "Input should be a valid integer")
-		case n < 1:
-			v.add("limit", "Input should be greater than or equal to 1")
-		case n > 50:
-			v.add("limit", "Input should be less than or equal to 50")
-		}
-		limit = n
+		limit = v.limit(args.Get("limit"))
 	}
 	v.unexpected(args, "query", "toolset", "limit")
 	if r := v.result(); r != nil {
@@ -242,34 +233,72 @@ func (d *discovery) search(_ context.Context, req *mcp.CallToolRequest) (*mcp.Ca
 		return failed(fmt.Sprintf("No toolset %s: there are %s.", pyQuote(toolset), strings.Join(d.toolsets, ", "))), nil
 	}
 	if len(words(query)) == 0 && !hasToolset {
-		var sets []any
-		for _, t := range d.toolsets {
-			var names []string
-			for _, e := range d.entries {
-				if e.toolset == t {
-					names = append(names, e.g.op.Name)
-				}
-			}
-			sort.Strings(names)
-			list := make([]any, len(names))
-			for i, n := range names {
-				list[i] = n
-			}
-			sets = append(sets, jsonv.Of("name", t, "tools", list))
-		}
-		if sets == nil {
-			sets = []any{}
-		}
-		return answer(jsonv.Of("toolsets", sets)), nil
+		return answer(jsonv.Of("toolsets", d.toolsetList())), nil
 	}
-	wanted := words(query)
-	type scored struct {
-		score int
-		e     *entry
+	found := d.matching(words(query), hasToolset, strings.ToLower(toolset))
+	sort.SliceStable(found, func(i, j int) bool {
+		if found[i].score != found[j].score {
+			return found[i].score > found[j].score
+		}
+		return found[i].e.g.op.Name < found[j].e.g.op.Name
+	})
+	tools := []any{}
+	for i, f := range found {
+		if int64(i) >= limit {
+			break
+		}
+		tools = append(tools, f.e.found())
 	}
+	more := max(0, int64(len(found))-limit)
+	return answer(jsonv.Of("tools", tools, "more", jsonv.Number(strconv.FormatInt(more, 10)))), nil
+}
+
+// limit is search's limit, from 1 to 50.
+func (v *invalid) limit(value any) int64 {
+	n, ok := integer(value)
+	switch {
+	case !ok:
+		v.add("limit", "Input should be a valid integer")
+	case n < 1:
+		v.add("limit", "Input should be greater than or equal to 1")
+	case n > 50:
+		v.add("limit", "Input should be less than or equal to 50")
+	}
+	return n
+}
+
+// toolsetList is every toolset with its tools' names, sorted.
+func (d *discovery) toolsetList() []any {
+	sets := make([]any, 0, len(d.toolsets))
+	for _, t := range d.toolsets {
+		var names []string
+		for _, e := range d.entries {
+			if e.toolset == t {
+				names = append(names, e.g.op.Name)
+			}
+		}
+		sort.Strings(names)
+		list := make([]any, len(names))
+		for i, n := range names {
+			list[i] = n
+		}
+		sets = append(sets, jsonv.Of("name", t, "tools", list))
+	}
+	return sets
+}
+
+// scored is a tool search found, with how well it matched.
+type scored struct {
+	score int
+	e     *entry
+}
+
+// matching is the tools (of the toolset, if one is given) whose name or description has the words: two points for a word
+// in the name, one for a word in the description. With no words, every tool.
+func (d *discovery) matching(wanted []string, hasToolset bool, toolset string) []scored {
 	var found []scored
 	for _, e := range d.entries {
-		if hasToolset && e.toolset != strings.ToLower(toolset) {
+		if hasToolset && e.toolset != toolset {
 			continue
 		}
 		name, text := strings.ToLower(e.g.op.Name), strings.ToLower(e.g.tool.Description)
@@ -286,21 +315,7 @@ func (d *discovery) search(_ context.Context, req *mcp.CallToolRequest) (*mcp.Ca
 			found = append(found, scored{score, e})
 		}
 	}
-	sort.SliceStable(found, func(i, j int) bool {
-		if found[i].score != found[j].score {
-			return found[i].score > found[j].score
-		}
-		return found[i].e.g.op.Name < found[j].e.g.op.Name
-	})
-	tools := []any{}
-	for i, f := range found {
-		if int64(i) >= limit {
-			break
-		}
-		tools = append(tools, f.e.found())
-	}
-	more := max(0, int64(len(found))-limit)
-	return answer(jsonv.Of("tools", tools, "more", jsonv.Number(strconv.FormatInt(more, 10)))), nil
+	return found
 }
 
 func (d *discovery) caller(call string) mcp.ToolHandler {
