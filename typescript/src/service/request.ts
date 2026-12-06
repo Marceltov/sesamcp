@@ -212,12 +212,10 @@ function encode(op: Operation, body: unknown, headers: Headers): Outgoing["body"
   if (media === "multipart/form-data" && isObject(body)) {
     const form = new FormData(); // fetch names the boundary
     for (const [k, v] of Object.entries(body)) {
-      if (Array.isArray(v) && v.length && v.every(i => typeof i === "string")) {
-        for (const item of v) {
-          form.append(k, item);
-        }
-      } else {
-        form.append(k, formText(v));
+      // a list of texts is the field once per item
+      const items = Array.isArray(v) && v.length && v.every(i => typeof i === "string") ? (v as string[]) : [formText(v)];
+      for (const item of items) {
+        form.append(k, item);
       }
     }
     return form;
@@ -243,16 +241,13 @@ export function takesMore(op: Operation): boolean {
 }
 
 /** The request for these arguments; `extra` are the ones the spec doesn't declare, for the JSON body. */
-export function build(op: Operation, base: string, args: Args, extra: Args = {}): Outgoing {
-  const missing = Object.values(op.path_args).filter(a => args[a] === undefined || args[a] === null);
-  if (missing.length) {
-    throw new ToolError(`Missing required arguments: ${missing.join(", ")}`);
-  }
+/** Each argument in its place: the path, the query, a header, a cookie, or the body (a field of it, or all of it). */
+function argumentsPlaced(op: Operation, args: Args) {
   const path: Record<string, string> = {};
   const search = new URLSearchParams();
   const headers = new Headers();
   const jar: string[] = [];
-  let fields: Args = {};
+  const fields: Args = {};
   let whole: unknown;
   for (const [arg, value] of Object.entries(args)) {
     const p = op.places[arg];
@@ -285,6 +280,17 @@ export function build(op: Operation, base: string, args: Args, extra: Args = {})
       jar.push(...cookies(p, value));
     }
   }
+  return { path, search, headers, jar, fields, whole };
+}
+
+export function build(op: Operation, base: string, args: Args, extra: Args = {}): Outgoing {
+  const missing = Object.values(op.path_args).filter(a => args[a] === undefined || args[a] === null);
+  if (missing.length) {
+    throw new ToolError(`Missing required arguments: ${missing.join(", ")}`);
+  }
+  const placed = argumentsPlaced(op, args);
+  const { path, search, headers, jar, whole } = placed;
+  let { fields } = placed;
   if (jar.length) {
     headers.set("cookie", [headers.get("cookie"), ...jar].filter(Boolean).join("; "));
   }

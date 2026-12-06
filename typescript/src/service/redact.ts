@@ -40,6 +40,21 @@ export function redacted(value: unknown, r: Redact): unknown {
   return out;
 }
 
+/** A JSON body with the fields taken out; any other body as it came. */
+function redactedJson(body: Uint8Array, r: Redact): Uint8Array {
+  try {
+    const json: unknown = JSON.parse(new TextDecoder().decode(body));
+    if (!Array.isArray(json) && !isObject(json)) {
+      return body;
+    }
+    const clean = redacted(json, r);
+    return JSON.stringify(clean) === JSON.stringify(json) ? body : new TextEncoder().encode(JSON.stringify(clean));
+  } catch {
+    // not JSON: as it came
+    return body;
+  }
+}
+
 const some = (r: Redact) => r.remove.length > 0 || Object.keys(r.mask).length > 0;
 
 /**
@@ -62,17 +77,7 @@ export async function redactAnswer(answer: Response, r: Redact, limit: number): 
   }
   let body: Uint8Array = Buffer.concat(chunks);
   if (size <= limit) {
-    try {
-      const json: unknown = JSON.parse(new TextDecoder().decode(body));
-      if (Array.isArray(json) || isObject(json)) {
-        const clean = redacted(json, r);
-        if (JSON.stringify(clean) !== JSON.stringify(json)) {
-          body = new TextEncoder().encode(JSON.stringify(clean));
-        }
-      }
-    } catch {
-      // not JSON: as it came
-    }
+    body = redactedJson(body, r);
   }
   const headers = new Headers(answer.headers);
   headers.delete("content-length");
