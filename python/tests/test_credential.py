@@ -244,7 +244,7 @@ async def signed_in(tmp_path, transport):
     provider = build_provider(Config(service=mealie(), base_url=BASE, oauth_secret="s"), httpx.AsyncClient(transport=transport), tmp_path / "oauth")
     hooks = build_hooks(mealie(), httpx.AsyncClient(transport=transport))
     grant = await hooks.check_login({"email": "marcel@example.org", "groups": ["mealie-users"]})
-    tokens = await provider._issue("client", [], grant, None)  # noqa: SLF001 - a signed-in token without the sign-in pages
+    tokens = await provider._issue("client", [], grant, None)
     return provider, grant, tokens
 
 

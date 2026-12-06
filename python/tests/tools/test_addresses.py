@@ -34,5 +34,5 @@ from sesamcp.tools.upload import Fetcher
     ],
 )
 def test_addresses(address, open_, home):
-    assert Fetcher({"h"}, 1)._allowed(address) is open_  # noqa: SLF001 - the address rule alone, without resolving names
-    assert Fetcher({"h"}, 1, private=True)._allowed(address) is home  # noqa: SLF001 - the address rule alone, without resolving names
+    assert Fetcher({"h"}, 1)._allowed(address) is open_
+    assert Fetcher({"h"}, 1, private=True)._allowed(address) is home

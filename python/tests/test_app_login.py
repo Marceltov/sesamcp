@@ -167,7 +167,7 @@ async def test_a_refusal_and_an_unreachable_app_are_told_apart():
 
 
 async def _signed_in(provider, grant: dict) -> str:
-    token = await provider._issue("client", [], grant, None)  # noqa: SLF001 - a signed-in token without the sign-in pages
+    token = await provider._issue("client", [], grant, None)
     return token.access_token
 
 

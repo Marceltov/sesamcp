@@ -122,8 +122,8 @@ def add_discovery(mcp, generated: list[tuple[Any, str, str | None]], prefix: str
             raise ToolError(f"No tool {name!r}: search_tools finds them.")
         if entry.call != how:
             raise ToolError(f"{name} is a tool {WHAT[entry.call]}: call it with {entry.call}.")
-        result = await entry.tool._run(arguments or {})  # noqa: SLF001 - the server's own entry point, so the tool runs as if called directly
-        return entry.tool._apply_result_transforms(result)  # noqa: SLF001 - the server's own result transforms, as on a direct call
+        result = await entry.tool._run(arguments or {})
+        return entry.tool._apply_result_transforms(result)
 
     def caller(how: str):
         async def call_one(

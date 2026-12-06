@@ -88,7 +88,7 @@ def check(target: str, config: dict | str, where: Path, **env) -> subprocess.Com
     """`sesamcp check` on a config, in the target's language."""
     file = where / "sesamcp.yaml"
     file.write_text(config if isinstance(config, str) else yaml.safe_dump(config))
-    return subprocess.run([*COMMANDS[target], "check", str(file)], capture_output=True, text=True, env={**os.environ, **env})  # noqa: S603 - the target under test, its fixed command line
+    return subprocess.run([*COMMANDS[target], "check", str(file)], capture_output=True, text=True, env={**os.environ, **env})
 
 
 @contextlib.contextmanager
@@ -101,7 +101,7 @@ def running(target: str, config: dict, backend: Backend, where: Path, secret: st
         port = env["MCP_PORT"] if env.get("MCP_PORT", "").isdigit() else s.getsockname()[1]
     base, out = f"http://localhost:{port}", where / "server.log"
     with out.open("w") as log:
-        proc = subprocess.Popen(  # noqa: S603 - the target under test, started from its fixed command line
+        proc = subprocess.Popen(
             COMMANDS[target],
             stdout=log,
             stderr=subprocess.STDOUT,

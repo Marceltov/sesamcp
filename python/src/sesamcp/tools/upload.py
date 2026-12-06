@@ -337,7 +337,7 @@ def take_files(route, tool, *, limit: int, fetcher: Fetcher | None, uploads: Upl
     form = form_of(route) if isinstance(tool, OpenAPITool) else None
     if not form:
         return False
-    director = _ToolDirector(tool._director, route, form, limit, fetcher, uploads)  # noqa: SLF001 - fastmcp's OpenAPITool has no public way to wrap its request director
+    director = _ToolDirector(tool._director, route, form, limit, fetcher, uploads)
     hidden = set(route.parameter_map) - set(director.places)
     properties = {k: v for k, v in tool.parameters.get("properties", {}).items() if k not in hidden}
     if taken := set(properties) & set(INPUTS):
@@ -351,7 +351,7 @@ def take_files(route, tool, *, limit: int, fetcher: Fetcher | None, uploads: Upl
         "properties": {**properties, **inputs, **({"upload_id": UPLOAD_ID} if director.uploads else {})},
         "required": [n for n in tool.parameters.get("required", []) if n not in hidden],
     }
-    tool._director = director  # noqa: SLF001 - fastmcp's OpenAPITool has no public way to replace its request director
+    tool._director = director
     tool.__class__ = _UploadTool
     return True
 

@@ -330,7 +330,7 @@ def test_users_in_the_config(target, backend, tmp_path):
     hashed = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRzb21lc2FsdA$"
     import subprocess
 
-    hashed = subprocess.run(  # noqa: S603 - the repository's own sesamcp, through the command every conformance run uses
+    hashed = subprocess.run(
         [*COMMANDS["python"][:-1], "python", "-c", "from sesamcp.login import hash_password; print(hash_password('pw'))"],
         capture_output=True,
         text=True,

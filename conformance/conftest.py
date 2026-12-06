@@ -77,7 +77,7 @@ def server(request, tmp_path_factory):
         port = s.getsockname()[1]
     base = f"http://localhost:{port}"
     log = (data / "server.log").open("w")
-    proc = subprocess.Popen(  # noqa: S603 - the target under test, started from its fixed command line
+    proc = subprocess.Popen(
         target.command, stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "PORT": str(port), "PUBLIC_URL": base, "DATA_DIR": str(data)}
     )
     try:

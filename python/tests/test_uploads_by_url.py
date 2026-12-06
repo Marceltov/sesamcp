@@ -79,7 +79,7 @@ def test_a_body_that_breaks_off_or_never_ends(uploads, clock):
     late = uploads.create("ada", "b")
     assert put(uploads, late, half) == 400 and left(uploads) == []
     assert put(uploads, made, {"type": "http.request", "body": b"x" * 100}) == 201
-    assert uploads._bytes == 100  # noqa: SLF001 - the bytes held count is what this test is about
+    assert uploads._bytes == 100
 
 
 def test_a_restart_clears_what_waited(uploads, tmp_path):
@@ -122,11 +122,11 @@ def test_who_holds_more_makes_room_for_who_holds_less(tmp_path):
     u = Uploads(tmp_path / "w", base_url="https://x.test", max_bytes=100, max_total_bytes=400)
     for who in "aabb":
         assert big(u, owner_of(who, "1")) == 201
-    first = next(iter(u._by_id))  # noqa: SLF001 - which upload went first is what this test is about
+    first = next(iter(u._by_id))
     assert [big(u, owner_of(who, "1")) for who in "cd"] == [201, 201]
-    assert first not in u._by_id and len(left(u)) == 4 and u._bytes == 400  # noqa: SLF001 - which upload went, and the bytes held, are what this test is about
+    assert first not in u._by_id and len(left(u)) == 4 and u._bytes == 400
     assert big(u, owner_of("e", "1")) == 503  # everyone holds one
-    assert len(left(u)) == 4 and u._bytes == 400  # noqa: SLF001 - the bytes held count is what this test is about
+    assert len(left(u)) == 4 and u._bytes == 400
 
 
 def test_a_body_that_dawdles_makes_room_too(tmp_path):
@@ -162,4 +162,4 @@ def test_a_body_that_dawdles_makes_room_too(tmp_path):
         assert (await asyncio.wait_for(waiting, 2)).status_code == 503
 
     asyncio.run(main())
-    assert u._bytes == 120 and len(left(u)) == 2  # noqa: SLF001 - the bytes held count is what this test is about
+    assert u._bytes == 120 and len(left(u)) == 2

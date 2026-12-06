@@ -73,7 +73,7 @@ def test_two_login_kinds_is_an_error(env):
 
 def test_no_login_kind_is_an_error(env):
     with pytest.raises(ConfigError, match="needs one of"):
-        load_config(env(USERS.replace("  users: ${USERS}", "  {}")))  # noqa: RUF027 - ${USERS} is the config's environment placeholder, not an f-string
+        load_config(env(USERS.replace("  users: ${USERS}", "  {}")))
 
 
 def test_static_tokens_with_users_is_an_error(env):
@@ -93,7 +93,7 @@ def test_users_mode_can_reference_only_the_user(env):
 
 
 def test_known_placeholders_are_accepted(env):
-    upstream = USERS.replace("users: ${USERS}", "upstream: {}")  # noqa: RUF027 - ${USERS} is the config's environment placeholder, not an f-string
+    upstream = USERS.replace("users: ${USERS}", "upstream: {}")
     yaml = upstream + textwrap.dedent("""\
         vars: {basic: {base64: "{user}:{password}"}}
         upstream_headers: {Authorization: "Basic {basic}"}

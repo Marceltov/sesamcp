@@ -74,6 +74,6 @@ def pass_undeclared(route, tool) -> None:
     declared = set(tool.parameters.get("properties", {}))
     if _object_body(route):
         tool.parameters = {**tool.parameters, "additionalProperties": True}
-        tool._director = _PassingDirector(tool._director, declared)  # noqa: SLF001 - fastmcp's OpenAPITool has no public way to wrap its request director
+        tool._director = _PassingDirector(tool._director, declared)
     else:
-        tool._director = _Refusing(tool._director, declared)  # noqa: SLF001 - fastmcp's OpenAPITool has no public way to wrap its request director
+        tool._director = _Refusing(tool._director, declared)

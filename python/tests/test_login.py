@@ -54,7 +54,7 @@ async def test_users_mode_strips_name():
 
 async def test_unknown_user_is_verified_against_dummy_hash(monkeypatch):
     calls = []
-    real = login._HASHER  # noqa: SLF001 - the hasher is swapped to see which hash an unknown user is checked against
+    real = login._HASHER
 
     class Recording:
         def verify(self, h, p):
@@ -64,7 +64,7 @@ async def test_unknown_user_is_verified_against_dummy_hash(monkeypatch):
     monkeypatch.setattr(login, "_HASHER", Recording())
     with pytest.raises(LoginRejected):
         await build_hooks(openbb("http://up"), httpx.AsyncClient()).check_login({"user": "nobody", "password": "x"})
-    assert calls == [login._DUMMY_HASH]  # noqa: SLF001 - the dummy hash an unknown user is checked against
+    assert calls == [login._DUMMY_HASH]
 
 
 def test_users_mode_refuses_raw_token():
