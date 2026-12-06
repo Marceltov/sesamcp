@@ -395,7 +395,7 @@ func children(v any) []match {
 	var out []match
 	switch t := v.(type) {
 	case *jsonv.Object:
-		for _, k := range t.Keys {
+		for _, k := range t.Names() {
 			out = append(out, match{value: t.Values[k], parent: t, key: k})
 		}
 	case []any:

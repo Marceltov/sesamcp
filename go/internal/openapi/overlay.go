@@ -21,7 +21,7 @@ type ConfigError struct{ Msg string }
 func (e *ConfigError) Error() string { return e.Msg }
 
 func merge(target, update *jsonv.Object) {
-	for _, k := range update.Keys {
+	for _, k := range update.Names() {
 		v := update.Values[k]
 		old := target.Get(k)
 		if vo, ok := v.(*jsonv.Object); ok {
@@ -46,7 +46,7 @@ type gone struct{}
 func dropGone(v any) any {
 	switch t := v.(type) {
 	case *jsonv.Object:
-		for _, k := range t.Keys {
+		for _, k := range t.Names() {
 			t.Values[k] = dropGone(t.Values[k])
 		}
 	case []any:

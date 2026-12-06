@@ -105,7 +105,7 @@ func (r *Redaction) Redacted(v any) any {
 		return out
 	case *jsonv.Object:
 		out := jsonv.New()
-		for _, k := range t.Keys {
+		for _, k := range t.Names() {
 			x := t.Values[k]
 			if r.Remove[k] {
 				continue

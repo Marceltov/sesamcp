@@ -104,7 +104,7 @@ func FlattenUnion(schema *jsonv.Object) *jsonv.Object {
 		variants := part.List("oneOf")
 		if len(variants) == 0 {
 			if props := part.Obj("properties"); props != nil {
-				for _, k := range props.Keys {
+				for _, k := range props.Names() {
 					properties.Set(k, props.Values[k])
 				}
 			}
@@ -137,7 +137,7 @@ func FlattenUnion(schema *jsonv.Object) *jsonv.Object {
 		for _, v := range variants {
 			variant := v.(*jsonv.Object)
 			own := variant.Obj("properties")
-			for _, name := range own.Keys {
+			for _, name := range own.Names() {
 				prop, _ := own.Values[name].(*jsonv.Object)
 				known, _ := properties.Get(name).(*jsonv.Object)
 				if known != nil && prop != nil && known.Has("enum") && prop.Has("enum") {
@@ -158,7 +158,7 @@ func FlattenUnion(schema *jsonv.Object) *jsonv.Object {
 					properties.Set(name, own.Values[name])
 				}
 			}
-			for _, name := range own.Keys {
+			for _, name := range own.Names() {
 				prop, _ := own.Values[name].(*jsonv.Object)
 				if prop != nil && len(prop.List("enum")) == 1 {
 					var rest []string
@@ -263,7 +263,7 @@ type Selected struct {
 func Select(spec Spec, toolsets map[string]bool, neverExposed []string, prefix string) []Selected {
 	var out []Selected
 	paths := spec.Obj("paths")
-	for _, path := range paths.Keys {
+	for _, path := range paths.Names() {
 		item, ok := paths.Values[path].(*jsonv.Object)
 		if !ok {
 			continue
@@ -276,7 +276,7 @@ func Select(spec Spec, toolsets map[string]bool, neverExposed []string, prefix s
 			continue
 		}
 		any := false
-		for _, k := range item.Keys {
+		for _, k := range item.Names() {
 			if k == "put" && item.Has("patch") {
 				continue
 			}
@@ -341,13 +341,13 @@ func WithoutHeaders(spec Spec, names []string) Spec {
 	}
 	paths := spec.Obj("paths")
 	newPaths := jsonv.New()
-	for _, path := range paths.Keys {
+	for _, path := range paths.Names() {
 		item, ok := trimmed(paths.Values[path]).(*jsonv.Object)
 		if !ok {
 			continue
 		}
 		ni := jsonv.New()
-		for _, k := range item.Keys {
+		for _, k := range item.Names() {
 			ni.Set(k, trimmed(item.Values[k]))
 		}
 		newPaths.Set(path, ni)
@@ -446,9 +446,9 @@ func clip(s string, n int) string {
 func CheckNames(spec Spec, sets [][2]any, ours bool, warn func(string)) error {
 	known := map[string]bool{}
 	paths := spec.Obj("paths")
-	for _, p := range paths.Keys {
+	for _, p := range paths.Names() {
 		item, _ := paths.Values[p].(*jsonv.Object)
-		for _, k := range item.Keys {
+		for _, k := range item.Names() {
 			if isOperation(item.Values[k]) {
 				known[jsonv.PyStr(item.Values[k].(*jsonv.Object).Get("operationId"))] = true
 			}
@@ -483,9 +483,9 @@ var numbered = regexp.MustCompile(`_\d+$`)
 func CheckGuides(spec Spec, guides []string, ours bool, warn func(string)) error {
 	ids, names := map[string]bool{}, map[string]bool{}
 	paths := spec.Obj("paths")
-	for _, path := range paths.Keys {
+	for _, path := range paths.Names() {
 		item, _ := paths.Values[path].(*jsonv.Object)
-		for _, method := range item.Keys {
+		for _, method := range item.Names() {
 			op, ok := item.Values[method].(*jsonv.Object)
 			valid := false
 			for _, m := range Methods {

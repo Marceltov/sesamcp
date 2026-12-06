@@ -56,6 +56,14 @@ func (o *Object) Has(k string) bool {
 	return ok
 }
 
+// Names is the keys in order; none for a nil object.
+func (o *Object) Names() []string {
+	if o == nil {
+		return nil
+	}
+	return o.Keys
+}
+
 // Len is the number of keys.
 func (o *Object) Len() int {
 	if o == nil {

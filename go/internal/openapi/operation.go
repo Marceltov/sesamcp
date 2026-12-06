@@ -129,7 +129,7 @@ func toDefs(node any) any {
 		return out
 	case *jsonv.Object:
 		out := jsonv.New()
-		for _, k := range t.Keys {
+		for _, k := range t.Names() {
 			v := t.Values[k]
 			if s, ok := v.(string); k == "$ref" && ok && strings.HasPrefix(s, component) {
 				out.Set(k, defPrefix+s[len(component):])
@@ -194,7 +194,7 @@ func withoutReadOnly(schema, defs *jsonv.Object) *jsonv.Object {
 	names := map[string]bool{}
 	for _, scope := range scopes(schema, defs, nil) {
 		props := scope.Obj("properties")
-		for _, name := range props.Keys {
+		for _, name := range props.Names() {
 			p, ok := props.Values[name].(*jsonv.Object)
 			if !ok {
 				continue
@@ -217,7 +217,7 @@ func droppedNames(schema *jsonv.Object, names map[string]bool) *jsonv.Object {
 	out := schema.Copy()
 	if props := out.Obj("properties"); props != nil {
 		kept := jsonv.New()
-		for _, k := range props.Keys {
+		for _, k := range props.Names() {
 			if !names[k] {
 				kept.Set(k, props.Values[k])
 			}
@@ -377,14 +377,14 @@ func convert(input any, v30 bool, defs *jsonv.Object) any {
 	}
 	schema = tagged(schema)
 	out := jsonv.New()
-	for _, k := range schema.Keys {
+	for _, k := range schema.Names() {
 		v := schema.Values[k]
 		if dropped[k] {
 			continue
 		}
 		if vo, ok := v.(*jsonv.Object); ok && maps[k] {
 			m := jsonv.New()
-			for _, name := range vo.Keys {
+			for _, name := range vo.Names() {
 				m.Set(name, convert(vo.Values[name], v30, defs))
 			}
 			out.Set(k, m)
@@ -460,7 +460,7 @@ func inlined(root *jsonv.Object) *jsonv.Object {
 				if bo, ok := base.(*jsonv.Object); ok {
 					merged := bo.Copy()
 					bs := beside.(*jsonv.Object)
-					for _, k := range bs.Keys {
+					for _, k := range bs.Names() {
 						merged.Set(k, bs.Values[k])
 					}
 					return merged, nil
@@ -468,7 +468,7 @@ func inlined(root *jsonv.Object) *jsonv.Object {
 				return base, nil
 			}
 			out := jsonv.New()
-			for _, k := range t.Keys {
+			for _, k := range t.Names() {
 				if top && k == "$defs" {
 					continue
 				}
@@ -509,14 +509,14 @@ func reached(from any, defs *jsonv.Object) *jsonv.Object {
 				names[key] = true
 				look(defs.Get(key))
 			}
-			for _, k := range t.Keys {
+			for _, k := range t.Names() {
 				look(t.Values[k])
 			}
 		}
 	}
 	look(from)
 	out := jsonv.New()
-	for _, k := range defs.Keys {
+	for _, k := range defs.Names() {
 		if names[k] {
 			out.Set(k, defs.Values[k])
 		}
@@ -592,7 +592,7 @@ func variants(schema, defs *jsonv.Object) *jsonv.Object {
 	}
 	found := jsonv.New() // field -> []any of distinct schemas
 	var values, uses []string
-	for _, value := range mapping.Keys {
+	for _, value := range mapping.Names() {
 		target := mapping.Values[value]
 		name := ""
 		if s, ok := target.(string); ok {
@@ -609,7 +609,7 @@ func variants(schema, defs *jsonv.Object) *jsonv.Object {
 		seenField := map[string]bool{}
 		for _, m := range members(subtype, defs, nil) {
 			props := m.Obj("properties")
-			for _, p := range props.Keys {
+			for _, p := range props.Names() {
 				if own.Has(p) {
 					continue
 				}
@@ -637,7 +637,7 @@ func variants(schema, defs *jsonv.Object) *jsonv.Object {
 		return nil
 	}
 	properties := own.Copy()
-	for _, p := range found.Keys {
+	for _, p := range found.Names() {
 		list := found.Values[p].([]any)
 		if len(list) == 1 {
 			properties.Set(p, list[0])
@@ -669,7 +669,7 @@ func variants(schema, defs *jsonv.Object) *jsonv.Object {
 func withVariants(defs *jsonv.Object) *jsonv.Object {
 	out := defs.Copy()
 	bases := map[string]string{}
-	for _, name := range defs.Keys {
+	for _, name := range defs.Names() {
 		schema, ok := defs.Values[name].(*jsonv.Object)
 		if !ok || schema.Has("oneOf") || schema.Has("anyOf") {
 			continue
@@ -692,7 +692,7 @@ func withVariants(defs *jsonv.Object) *jsonv.Object {
 	if len(bases) == 0 {
 		return out
 	}
-	for _, name := range out.Keys {
+	for _, name := range out.Names() {
 		schema, ok := out.Values[name].(*jsonv.Object)
 		if !ok {
 			continue
@@ -728,7 +728,7 @@ func mergedBody(schema, defs *jsonv.Object) *jsonv.Object {
 		seen := map[string]bool{}
 		for _, m := range members(schema, defs, nil) {
 			props := m.Obj("properties")
-			for _, k := range props.Keys {
+			for _, k := range props.Names() {
 				properties.Set(k, props.Values[k])
 			}
 			for _, r := range m.List("required") {
@@ -821,7 +821,10 @@ func bodyOf(spec Spec, op *jsonv.Object) (*Body, string, error) {
 		return nil, "", err
 	}
 	content := body.Obj("content")
-	for _, t := range content.Keys {
+	if content == nil {
+		return nil, "", nil
+	}
+	for _, t := range content.Names() {
 		media, ok := content.Values[t].(*jsonv.Object)
 		if !ok {
 			continue
@@ -873,7 +876,7 @@ func NewOperation(spec Spec, name, method, path string, op, item *jsonv.Object) 
 	own := schemas.Copy()
 	if body != nil {
 		if d := body.Schema.Obj("$defs"); d != nil {
-			for _, k := range d.Keys {
+			for _, k := range d.Names() {
 				own.Set(k, d.Values[k])
 			}
 		}
@@ -898,7 +901,7 @@ func NewOperation(spec Spec, name, method, path string, op, item *jsonv.Object) 
 		}
 	}
 	taken := map[string]bool{}
-	for _, k := range fields.Keys {
+	for _, k := range fields.Names() {
 		taken[k] = true
 	}
 	if whole != "" {
@@ -938,7 +941,7 @@ func NewOperation(spec Spec, name, method, path string, op, item *jsonv.Object) 
 			pathArgs[p.Name] = arg
 		}
 	}
-	for _, f := range fields.Keys {
+	for _, f := range fields.Names() {
 		s, _ := fields.Values[f].(*jsonv.Object)
 		properties.Set(f, fields.Values[f])
 		places[f] = &Place{In: "body", Name: f, Schema: s}
@@ -994,7 +997,7 @@ func NewOperation(spec Spec, name, method, path string, op, item *jsonv.Object) 
 	}
 	inputProps := jsonv.New()
 	input := jsonv.Of("type", "object", "properties", inputProps, "required", inReq)
-	for _, arg := range properties.Keys {
+	for _, arg := range properties.Names() {
 		if fields.Has(arg) && !left.Has(arg) {
 			continue
 		}
@@ -1002,7 +1005,7 @@ func NewOperation(spec Spec, name, method, path string, op, item *jsonv.Object) 
 	}
 	if defs.Len() > 0 {
 		kept := jsonv.New()
-		for _, k := range defs.Keys {
+		for _, k := range defs.Names() {
 			kept.Set(k, convert(defs.Values[k], v30, defs))
 		}
 		input.Set("$defs", kept)

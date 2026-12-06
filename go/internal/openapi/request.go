@@ -112,7 +112,7 @@ func empty(v any) bool {
 		}
 		return false
 	case *jsonv.Object:
-		for _, k := range t.Keys {
+		for _, k := range t.Names() {
 			if !empty(t.Values[k]) {
 				return false
 			}
@@ -151,12 +151,12 @@ func pathValue(p *Place, value any) (string, error) {
 			}
 		case *jsonv.Object:
 			if explode {
-				for _, k := range t.Keys {
+				for _, k := range t.Names() {
 					out += ";" + enc(k) + "=" + enc(t.Values[k])
 				}
 			} else {
 				var flat []string
-				for _, k := range t.Keys {
+				for _, k := range t.Names() {
 					flat = append(flat, enc(k), enc(t.Values[k]))
 				}
 				out = ";" + n + "=" + join(flat, ",")
@@ -181,7 +181,7 @@ func pathValue(p *Place, value any) (string, error) {
 		out = join(parts, sep)
 	case *jsonv.Object:
 		var parts []string
-		for _, k := range t.Keys {
+		for _, k := range t.Names() {
 			if explode {
 				parts = append(parts, enc(k)+"="+enc(t.Values[k]))
 			} else {
@@ -208,7 +208,7 @@ func simple(value any, explode bool) string {
 		return strings.Join(parts, ",")
 	case *jsonv.Object:
 		var parts []string
-		for _, k := range t.Keys {
+		for _, k := range t.Names() {
 			if explode {
 				parts = append(parts, k+"="+scalar(t.Values[k]))
 			} else {
@@ -244,7 +244,7 @@ func query(p *Place, value any) [][2]string {
 			return nil
 		}
 		if explode || style == "deepObject" {
-			for _, k := range t.Keys {
+			for _, k := range t.Names() {
 				name := k
 				if style == "deepObject" {
 					name = p.Name + "[" + k + "]"
@@ -253,7 +253,7 @@ func query(p *Place, value any) [][2]string {
 			}
 		} else {
 			var flat []string
-			for _, k := range t.Keys {
+			for _, k := range t.Names() {
 				flat = append(flat, k, scalar(t.Values[k]))
 			}
 			out = append(out, [2]string{p.Name, strings.Join(flat, sep)})
@@ -328,7 +328,7 @@ func cookies(p *Place, value any) []string {
 	case *jsonv.Object:
 		if explode {
 			var out []string
-			for _, k := range t.Keys {
+			for _, k := range t.Names() {
 				out = append(out, k+"="+cookieText(t.Values[k]))
 			}
 			return out
@@ -337,7 +337,7 @@ func cookies(p *Place, value any) []string {
 			return nil
 		}
 		var parts []string
-		for _, k := range t.Keys {
+		for _, k := range t.Names() {
 			parts = append(parts, item(k), item(t.Values[k]))
 		}
 		return []string{p.Name + "=" + strings.Join(parts, ",")}
@@ -490,7 +490,7 @@ func encodedPairs(pairs [][2]string) string {
 func urlencoded(op *Operation, body *jsonv.Object) string {
 	var out [][2]string
 	props := op.Body.Schema.Obj("properties")
-	for _, name := range body.Keys {
+	for _, name := range body.Names() {
 		value := body.Values[name]
 		enc := op.Body.Encoding.Obj(name)
 		schema := props.Get(name)
@@ -549,7 +549,7 @@ func (o *Outgoing) encode(op *Operation, body any) {
 	if bo, ok := body.(*jsonv.Object); ok && media == "multipart/form-data" {
 		var buf bytes.Buffer
 		w := multipart.NewWriter(&buf)
-		for _, k := range bo.Keys {
+		for _, k := range bo.Names() {
 			v := bo.Values[k]
 			if l, ok := v.([]any); ok && len(l) > 0 && allStrings(l) {
 				for _, item := range l {
@@ -633,7 +633,7 @@ func Build(op *Operation, base string, args, extra *jsonv.Object) (*Outgoing, er
 	fields := jsonv.New()
 	var whole any
 	hasWhole := false
-	for _, arg := range args.Keys {
+	for _, arg := range args.Names() {
 		value := args.Values[arg]
 		p := op.Places[arg]
 		if p == nil {
@@ -694,11 +694,11 @@ func Build(op *Operation, base string, args, extra *jsonv.Object) (*Outgoing, er
 		if extra.Len() > 0 {
 			merged := fields.Copy()
 			if wo, ok := whole.(*jsonv.Object); ok {
-				for _, k := range wo.Keys {
+				for _, k := range wo.Names() {
 					merged.Set(k, wo.Values[k])
 				}
 			}
-			for _, k := range extra.Keys {
+			for _, k := range extra.Names() {
 				merged.Set(k, extra.Values[k])
 			}
 			fields = merged
@@ -714,7 +714,7 @@ func Build(op *Operation, base string, args, extra *jsonv.Object) (*Outgoing, er
 
 func pathParamOrder(op *Operation) []string {
 	var names []string
-	for _, k := range op.Input.Obj("properties").Keys {
+	for _, k := range op.Input.Obj("properties").Names() {
 		if p := op.Places[k]; p != nil && p.In == "path" {
 			names = append(names, p.Name)
 		}

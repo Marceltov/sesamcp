@@ -316,10 +316,11 @@ func (d *decoder) service(v any) *Service {
 	if v, p, ok := o.optional("favicon"); ok && v != nil {
 		s.Favicon = d.httpURL(v, p)
 	}
-	icons := d.icons(o)
+	var icons bool
+	s.Icons, icons = d.icons(o)
 	hint := false
 	if v, p, ok := o.optional("permission_hint"); ok && v != nil {
-		_, hint = d.str(v, p)
+		s.PermissionHint, hint = d.str(v, p)
 	}
 	if v, p, ok := o.required("login"); ok {
 		if l := d.login(v, p); l != nil {
@@ -365,21 +366,24 @@ func (d *decoder) formFields(o *obj) []FormField {
 	return out
 }
 
-// icons checks the icons, and is whether there are any.
-func (d *decoder) icons(o *obj) bool {
+// icons is the icons, and whether the config lists any.
+func (d *decoder) icons(o *obj) ([]Icon, bool) {
+	var out []Icon
 	v, p, ok := o.optional("icons")
 	if !ok {
-		return false
+		return out, false
 	}
 	l, good := v.([]any)
 	if !good {
 		d.fail(p, "Input should be a valid list")
-		return false
+		return out, false
 	}
 	for i, x := range l {
-		d.icon(x, at(p, strconv.Itoa(i)))
+		if icon := d.icon(x, at(p, strconv.Itoa(i))); icon != nil {
+			out = append(out, *icon)
+		}
 	}
-	return len(l) > 0
+	return out, len(l) > 0
 }
 
 // vars is the variables the config defines, each from one function.
@@ -408,19 +412,31 @@ func (d *decoder) vars(o *obj) []Var {
 	return out
 }
 
-func (d *decoder) icon(v any, path []string) {
+func (d *decoder) icon(v any, path []string) *Icon {
 	o := d.object(v, path)
 	if o == nil {
-		return
+		return nil
 	}
+	icon := &Icon{}
 	if v, p, ok := o.required("src"); ok {
-		d.httpURL(v, p)
+		icon.Src = d.httpURL(v, p)
 	}
-	o.optStr("mime_type", "")
+	icon.MimeType, _ = o.optStr("mime_type", "")
 	if v, p, ok := o.optional("sizes"); ok && v != nil {
-		d.strList(v, p)
+		icon.Sizes, _ = d.strList(v, p)
 	}
-	o.done()
+	if !o.done() {
+		return nil
+	}
+	return icon
+}
+
+// file is a file the config names, relative to it.
+func (d *decoder) file(name string) string {
+	if name == "" || filepath.IsAbs(name) {
+		return name
+	}
+	return filepath.Join(d.base, name)
 }
 
 func (d *decoder) formField(v any, path []string) *FormField {
@@ -792,135 +808,167 @@ func (d *decoder) loginShape(l *Login, path []string) {
 	}
 }
 
-// specHeaders checks openapi.headers, and is their names.
-func (d *decoder) specHeaders(o *obj) []string {
+// specHeaders is openapi.headers: their names, and each one's value or the match that takes the part to use.
+func (d *decoder) specHeaders(o *obj) ([]string, []SpecHeader) {
 	var names []string
+	var headers []SpecHeader
 	v, p, ok := o.optional("headers")
 	if !ok {
-		return names
+		return names, headers
 	}
 	m, good := v.(*Map)
 	if !good {
 		d.fail(p, "Input should be a valid dictionary")
-		return names
+		return names, headers
 	}
 	for _, k := range m.Keys {
-		names = append(names, strings.TrimPrefix(k, "\x00"))
-		d.specHeader(m.Values[k], at(p, k))
+		name := strings.TrimPrefix(k, "\x00")
+		names = append(names, name)
+		if h, ok := d.specHeader(name, m.Values[k], at(p, k)); ok {
+			headers = append(headers, h)
+		}
 	}
-	return names
+	return names, headers
 }
 
 // specHeader is one of openapi.headers: a text, or a value with the match that takes the part to use.
-func (d *decoder) specHeader(v any, path []string) {
-	if _, isText := v.(string); isText {
-		return
+func (d *decoder) specHeader(name string, v any, path []string) (SpecHeader, bool) {
+	if text, isText := v.(string); isText {
+		return SpecHeader{Name: name, Value: text}, true
 	}
 	if _, isMap := v.(*Map); !isMap {
 		d.fail(at(path, "str"), "Input should be a valid string")
 		d.fail(at(path, "SpecHeader"), "Input should be a valid dictionary or instance of SpecHeader")
-		return
+		return SpecHeader{}, false
 	}
 	ho := d.object(v, at(path, "SpecHeader"))
-	ho.reqStr("value")
+	value := ho.reqStr("value")
 	match := ho.reqStr("match")
-	if !ho.done() {
-		return
+	if ho.done() {
+		re, err := regexp.Compile(match)
+		if err != nil {
+			d.valueError(at(path, "SpecHeader"), fmt.Errorf("match is not a regular expression: %s", err))
+		} else if re.NumSubexp() != 1 {
+			d.valueError(at(path, "SpecHeader"), fmt.Errorf("match needs exactly one group: the part of the value to use"))
+		}
 	}
-	re, err := regexp.Compile(match)
-	if err != nil {
-		d.valueError(at(path, "SpecHeader"), fmt.Errorf("match is not a regular expression: %s", err))
-	} else if re.NumSubexp() != 1 {
-		d.valueError(at(path, "SpecHeader"), fmt.Errorf("match needs exactly one group: the part of the value to use"))
-	}
+	return SpecHeader{Name: name, Value: value, Match: match, Pattern: true}, true
 }
 
-// openapi checks the section of OpenAPI mode as the Python service does; phase 1 doesn't serve it.
+// openapi reads the section of OpenAPI mode as the Python service does.
 func (d *decoder) openapi(v any, path []string) *OpenAPI {
 	o := d.object(v, path)
 	if o == nil {
 		return nil
 	}
-	out := &OpenAPI{}
+	out := &OpenAPI{MaxFileBytes: 10 * 1024 * 1024, MaxUploadBytes: 50 * 1024 * 1024}
 	if v, p, ok := o.required("spec"); ok {
-		d.specSource(v, p)
+		out.Spec = d.specSource(v, p)
 	}
-	o.reqStr("api_url")
-	o.optStr("name", "")
+	out.APIURL = o.reqStr("api_url")
+	out.Name, _ = o.optStr("name", "")
 	if v, p, ok := o.optional("toolsets"); ok && v != nil {
-		d.strList(v, p)
+		out.Toolsets, _ = d.strList(v, p)
+		out.HasToolsets = true
+		if out.Toolsets == nil {
+			out.Toolsets = []string{}
+		}
 	}
-	o.optStr("toolset_prefix", "")
-	o.optList("never_exposed")
-	o.optMap("guides")
-	o.optList("overlays")
-	out.HeaderNames = d.specHeaders(o)
-	for _, name := range []string{"max_file_bytes", "max_upload_bytes"} {
+	out.ToolsetPrefix, _ = o.optStr("toolset_prefix", "")
+	out.NeverExposed = o.optList("never_exposed")
+	out.Guides = o.optMap("guides")
+	for _, overlay := range o.optList("overlays") {
+		out.Overlays = append(out.Overlays, d.file(overlay))
+	}
+	out.HeaderNames, out.Headers = d.specHeaders(o)
+	for _, f := range []struct {
+		name string
+		into *int64
+	}{{"max_file_bytes", &out.MaxFileBytes}, {"max_upload_bytes", &out.MaxUploadBytes}} {
+		name, into := f.name, f.into
 		if v, p, ok := o.optional(name); ok {
 			if n, good := d.integer(v, p); good && n <= 0 {
 				d.fail(p, "Input should be greater than 0")
+			} else if good {
+				*into = n
 			}
 		}
 	}
-	if v, p, ok := o.optional("fetch_hosts"); ok && v != nil {
-		if _, isText := v.(string); !isText {
-			d.strList(v, p)
+	if v, p, ok := o.optional("fetch_hosts"); ok {
+		var hosts []string
+		if text, isText := v.(string); isText || v == nil {
+			hosts = strings.Split(text, ",")
+		} else {
+			hosts, _ = d.strList(v, p)
+		}
+		for _, h := range hosts {
+			if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+				out.FetchHosts = append(out.FetchHosts, h)
+			}
 		}
 	}
-	o.optBool("fetch_private", false)
-	for _, name := range []string{"read_only", "destructive", "not_destructive", "open_world"} {
-		o.optList(name)
-	}
-	discovery := o.optBool("discovery", false)
-	direct := o.optList("direct")
+	out.FetchPrivate = o.optBool("fetch_private", false)
+	out.ReadOnly = o.optList("read_only")
+	out.Destructive = o.optList("destructive")
+	out.NotDestructive = o.optList("not_destructive")
+	out.OpenWorld = o.optList("open_world")
+	out.Discovery = o.optBool("discovery", false)
+	out.Direct = o.optList("direct")
 	if v, p, ok := o.optional("redact"); ok {
-		d.redact(v, p)
+		out.Remove, out.Mask = d.redact(v, p)
 	}
 	if !o.done() {
 		return out
 	}
-	if len(direct) > 0 && !discovery {
+	if len(out.Direct) > 0 && !out.Discovery {
 		d.valueError(path, fmt.Errorf("openapi.direct needs openapi.discovery: without it every operation is a tool of its own"))
 	} else {
 		tools := setOf("search_tools", "call_read", "call_write", "call_destructive")
-		if clash := setOf(direct...).intersect(tools); len(clash) > 0 {
+		if clash := setOf(out.Direct...).intersect(tools); len(clash) > 0 {
 			d.valueError(path, fmt.Errorf("openapi.direct names %s, which is the name of a discovery tool", strings.Join(clash.sorted(), ", ")))
 		}
 	}
 	return out
 }
 
-func (d *decoder) specSource(v any, path []string) {
+func (d *decoder) specSource(v any, path []string) SpecSource {
 	o := d.object(v, path)
 	if o == nil {
-		return
+		return SpecSource{}
 	}
-	url, _ := o.optStr("url", "")
+	var s SpecSource
+	s.URL, _ = o.optStr("url", "")
 	file, _ := o.optStr("file", "")
+	s.File = d.file(file)
 	versionURL, hasVersion := o.optStr("version_url", "")
-	o.optStr("version_field", "version")
-	o.optStr("version_header", "")
+	s.VersionURL = versionURL
+	s.VersionField, _ = o.optStr("version_field", "version")
+	s.VersionHeader, _ = o.optStr("version_header", "")
 	template, hasTemplate := o.optStr("template", "")
+	s.Template = template
 	bundled, _ := o.optStr("bundled", "")
+	s.Bundled = d.file(bundled)
+	s.Wait = 0
 	if v, p, ok := o.optional("wait"); ok {
-		d.number(v, p)
+		s.Wait, _ = d.number(v, p)
 	}
 	if !o.done() {
-		return
+		return s
 	}
-	if !(url != "" || file != "" || (versionURL != "" && template != "") || bundled != "") {
+	if !(s.URL != "" || file != "" || (versionURL != "" && template != "") || bundled != "") {
 		d.valueError(path, fmt.Errorf("spec needs url, file, version_url with template, or bundled"))
 	} else if hasVersion != hasTemplate {
 		d.valueError(path, fmt.Errorf("spec.version_url and spec.template go together"))
 	}
+	return s
 }
 
-func (d *decoder) redact(v any, path []string) {
+func (d *decoder) redact(v any, path []string) (remove []string, masks []Mask) {
 	o := d.object(v, path)
 	if o == nil {
-		return
+		return nil, nil
 	}
-	remove := o.optList("remove")
+	remove = o.optList("remove")
 	var masked []string
 	if v, p, ok := o.optional("mask"); ok {
 		if m, good := v.(*Map); good {
@@ -930,23 +978,32 @@ func (d *decoder) redact(v any, path []string) {
 				if mo == nil {
 					continue
 				}
+				mask := Mask{Name: k}
 				for _, end := range []string{"first", "last"} {
+					into := &mask.First
+					if end == "last" {
+						into = &mask.Last
+					}
 					if v, p, ok := mo.optional(end); ok {
 						if n, good := d.integer(v, p); good && n < 0 {
 							d.fail(p, "Input should be greater than or equal to 0")
+						} else if good {
+							*into = int(n)
 						}
 					}
 				}
 				mo.done()
+				masks = append(masks, mask)
 			}
 		} else {
 			d.fail(p, "Input should be a valid dictionary")
 		}
 	}
 	if !o.done() {
-		return
+		return remove, masks
 	}
 	if both := setOf(remove...).intersect(setOf(masked...)); len(both) > 0 {
 		d.valueError(path, fmt.Errorf("%s is both to remove and to mask", strings.Join(both.sorted(), ", ")))
 	}
+	return remove, masks
 }

@@ -168,20 +168,18 @@ func serve() int {
 	if err != nil {
 		return fail(err)
 	}
-	if c.Service.OpenAPI != nil {
-		return fail(errors.New("openapi mode is not served by the Go service yet (ADR 0011, phase 2); " +
-			"run the Python image, ghcr.io/marceltov/sesamcp:latest, for this config"))
-	}
 	data := strings.TrimSpace(env["SESAMCP_DATA"])
 	if data == "" {
 		data = "/data/oauth"
 	}
-	s, err := service.New(c, data, log)
+	s, err := service.New(c, data, env, log)
 	if err != nil {
 		return fail(fmt.Errorf("the store in %s can't be used: %w", data, errors.Unwrap(err)))
 	}
 	stop := make(chan struct{})
-	go s.Store.Sweeping(10*time.Minute, stop)
+	if s.Store != nil {
+		go s.Store.Sweeping(10*time.Minute, stop)
+	}
 	host := env["MCP_HOST"]
 	if host == "" {
 		host = "0.0.0.0"

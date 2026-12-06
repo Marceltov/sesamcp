@@ -208,9 +208,55 @@ type FormField struct {
 // Var is a derived variable: {name: {function: template}}.
 type Var struct{ Name, Function, Template string }
 
-// OpenAPI is what the config says of OpenAPI mode. Phase 1 checks it and doesn't serve it.
+// OpenAPI is what the config says of OpenAPI mode: the spec, where calls go, and which operations become tools.
 type OpenAPI struct {
-	HeaderNames []string
+	Spec           SpecSource
+	APIURL         string
+	Name           string   // "": "<service_name> MCP"
+	Toolsets       []string // nil: all
+	HasToolsets    bool
+	ToolsetPrefix  string
+	NeverExposed   []string
+	Guides         Pairs
+	Overlays       []string // absolute
+	HeaderNames    []string
+	Headers        []SpecHeader
+	MaxFileBytes   int64
+	MaxUploadBytes int64
+	FetchHosts     []string // lower-case
+	FetchPrivate   bool
+	ReadOnly       []string
+	Destructive    []string
+	NotDestructive []string
+	OpenWorld      []string
+	Discovery      bool
+	Direct         []string
+	Remove         []string
+	Mask           []Mask
+}
+
+// SpecSource is where the spec comes from; files are absolute.
+type SpecSource struct {
+	URL, File, VersionURL, VersionField, VersionHeader, Template, Bundled string
+	Wait                                                                  float64
+}
+
+// SpecHeader is a header on every call: its value, and Match when part of a spec value replaces each {spec.…}.
+type SpecHeader struct {
+	Name, Value, Match string
+	Pattern            bool
+}
+
+// Mask is a field masked but for its first and last characters.
+type Mask struct {
+	Name        string
+	First, Last int
+}
+
+// Icon is an icon of the MCP server.
+type Icon struct {
+	Src, MimeType string
+	Sizes         []string
 }
 
 // Service is the config file.
@@ -223,6 +269,8 @@ type Service struct {
 	Fields          []FormField
 	Theme           *pages.Theme
 	Favicon         string
+	Icons           []Icon
+	PermissionHint  string
 	Login           Login
 	Messages        Pairs
 	Revoke          *HTTPRequest
