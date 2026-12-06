@@ -108,7 +108,7 @@ type Config = { allowed: string[]; from: string; smtp: string; link: boolean };
 
 /** Sign-in by a code mailed to the person: who may get one, and sending it. */
 export class EmailLogin {
-  /** Whether the mail holds a link to sign in with, besides the code. */
+  /** login.email.link: after the code, the person links their key through the form once. */
   readonly link: boolean;
   private readonly allowed: Set<string>;
   private readonly smtp: Smtp;
