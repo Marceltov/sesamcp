@@ -470,9 +470,11 @@ export class Login {
       return this.expired();
     }
     const { oidc, service_name } = { ...this.service.login, service_name: this.service.service_name };
-    let note = `Signed in at ${oidc!.name} as ${l.user}. Link your ${service_name} login once: from then on, signing in at ${oidc!.name} is enough.`;
+    let note: string;
     if (this.email) {
       note = `Signed in as ${l.user}. Link your ${service_name} login once: from then on, a code by email is enough.`;
+    } else {
+      note = `Signed in at ${oidc!.name} as ${l.user}. Link your ${service_name} login once: from then on, signing in at ${oidc!.name} is enough.`;
     }
     return loginPage(this.look, {
       fields: this.service.fields,
