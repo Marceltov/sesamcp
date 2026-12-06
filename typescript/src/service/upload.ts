@@ -127,6 +127,60 @@ export async function fileOf(args: Args, o: OpenApi): Promise<UploadFile> {
 
 export type Upload = { op: Operation; form: Form };
 
+/** An upload's refusal: a JSON error with its status. */
+const no = (status: number, error: string) => Response.json({ error }, { status });
+
+/** The multipart body, read up to the limit; an answer when it is no such body or too large. */
+async function multipartOf(req: Request, limit: number): Promise<FormData | Response> {
+  const type = req.headers.get("content-type") ?? "";
+  if (mediaType(type) !== "multipart/form-data") {
+    return no(400, "send the file as multipart/form-data: no file found");
+  }
+  const declared = Number(req.headers.get("content-length") ?? 0);
+  const raw = declared > limit ? null : await readUpTo(req.body, limit);
+  if (!raw) {
+    return no(413, `over this server's limit of ${limit} bytes`);
+  }
+  try {
+    return await new Response(new Uint8Array(raw), { headers: { "content-type": type } }).formData();
+  } catch {
+    return no(400, "send the file as multipart/form-data");
+  }
+}
+
+/** The files of a form, and its text fields (a field sent twice has both values). */
+async function partsOf(sent: FormData): Promise<{ files: UploadFile[]; fields: Record<string, string[]> }> {
+  const files: UploadFile[] = [];
+  const fields: Record<string, string[]> = {};
+  for (const [k, v] of sent) {
+    if (typeof v === "string") {
+      const values = fields[k] ?? [];
+      values.push(v);
+      fields[k] = values;
+    } else {
+      files.push([v.name || "file", Buffer.from(await v.arrayBuffer())]);
+    }
+  }
+  return { files, fields };
+}
+
+/** The upload sent on to the app, and its answer passed back as it came, up to the limit. */
+async function forwarded(r: Outgoing, app: App, send: (r: Outgoing) => Promise<Response>): Promise<Response> {
+  const answer = await send(r);
+  await refuse(answer, r.method, r.url, app);
+  const headers = {
+    "content-type": answer.headers.get("content-type") ?? "text/plain",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "sandbox", // the app's file, on the sign-in's own address
+  };
+  const bodiless = [204, 205, 304].includes(answer.status);
+  const data = bodiless ? null : await readUpTo(answer.body, app.limit);
+  if (!bodiless && !data) {
+    return no(502, `The answer is over this server's limit of ${app.limit} bytes.`);
+  }
+  return new Response(data && new Uint8Array(data), { status: answer.status, headers });
+}
+
 /** POST /upload/{operation}, for whom the gate let through. `send` adds the person's credential. */
 export async function uploadRoute(
   req: Request,
@@ -135,7 +189,6 @@ export async function uploadRoute(
   app: App,
   send: (r: Outgoing) => Promise<Response>,
 ): Promise<Response> {
-  const no = (status: number, error: string) => Response.json({ error }, { status });
   const { pathname, searchParams } = new URL(req.url);
   let name = "";
   try {
@@ -156,34 +209,11 @@ export async function uploadRoute(
   if (wrong.length || missing.length) {
     return no(400, `query: unknown ${JSON.stringify(wrong)}, missing ${JSON.stringify(missing)}`);
   }
-
-  const limit = o.max_upload_bytes;
-  const type = req.headers.get("content-type") ?? "";
-  if (mediaType(type) !== "multipart/form-data") {
-    return no(400, "send the file as multipart/form-data: no file found");
+  const sent = await multipartOf(req, o.max_upload_bytes);
+  if (sent instanceof Response) {
+    return sent;
   }
-  const declared = Number(req.headers.get("content-length") ?? 0);
-  const raw = declared > limit ? null : await readUpTo(req.body, limit);
-  if (!raw) {
-    return no(413, `over this server's limit of ${limit} bytes`);
-  }
-  let sent: FormData;
-  try {
-    sent = await new Response(new Uint8Array(raw), { headers: { "content-type": type } }).formData();
-  } catch {
-    return no(400, "send the file as multipart/form-data");
-  }
-  const files: UploadFile[] = [];
-  const fields: Record<string, string[]> = {};
-  for (const [k, v] of sent) {
-    if (typeof v === "string") {
-      const values = fields[k] ?? [];
-      values.push(v);
-      fields[k] = values;
-    } else {
-      files.push([v.name || "file", Buffer.from(await v.arrayBuffer())]);
-    }
-  }
+  const { files, fields } = await partsOf(sent);
   if (!files.length) {
     return no(400, "send the file as multipart/form-data: no file found");
   }
@@ -195,20 +225,7 @@ export async function uploadRoute(
     return no(400, `unknown form fields ${JSON.stringify(bad)}`);
   }
   try {
-    const r = buildUpload(op, form, o.api_url.replace(/\/+$/, ""), { ...args, ...fields }, files);
-    const answer = await send(r);
-    await refuse(answer, r.method, r.url, app);
-    const headers = {
-      "content-type": answer.headers.get("content-type") ?? "text/plain",
-      "x-content-type-options": "nosniff",
-      "content-security-policy": "sandbox", // the app's file, on the sign-in's own address
-    };
-    const bodiless = [204, 205, 304].includes(answer.status);
-    const data = bodiless ? null : await readUpTo(answer.body, app.limit);
-    if (!bodiless && !data) {
-      return no(502, `The answer is over this server's limit of ${app.limit} bytes.`);
-    }
-    return new Response(data && new Uint8Array(data), { status: answer.status, headers });
+    return await forwarded(buildUpload(op, form, o.api_url.replace(/\/+$/, ""), { ...args, ...fields }, files), app, send);
   } catch (e) {
     if (e instanceof ToolError) {
       return no(403, e.message);
