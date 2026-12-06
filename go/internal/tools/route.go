@@ -68,7 +68,7 @@ func (s *Server) Upload(w http.ResponseWriter, r *http.Request, a *signin.Access
 	}
 	props := g.op.Input.Obj("properties")
 	for _, k := range props.Names() {
-		if p := g.op.Places[k]; p != nil && p.In == "path" && args.Get(k) == "" {
+		if p := g.op.Places[k]; p != nil && p.In == "path" && (args.Get(k) == nil || args.Get(k) == "") {
 			missing = append(missing, k)
 		}
 	}
