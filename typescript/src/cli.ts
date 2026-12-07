@@ -79,46 +79,82 @@ function check(path: string): number {
   return 0;
 }
 
-/** A line from the terminal, without showing it. */
-function secret(prompt: string): Promise<string> {
-  const { stdin, stderr } = process;
-  stderr.write(prompt);
-  // on a terminal nothing typed is echoed
-  let output: Writable | undefined;
-  if (stdin.isTTY) {
-    output = new Writable({
-      write: (_c, _e, done) => done(),
-    });
+/** Lines from the terminal, without showing them: one reader for every prompt, so piped lines are not lost between them. */
+class Secrets {
+  private readonly lines;
+  private readonly read: string[] = [];
+  private readonly waiting: ((line: string) => void)[] = [];
+  private ended = false;
+
+  constructor() {
+    const { stdin } = process;
+    // on a terminal nothing typed is echoed
+    let output: Writable | undefined;
+    if (stdin.isTTY) {
+      output = new Writable({
+        write: (_c, _e, done) => done(),
+      });
+    }
+    this.lines = createInterface({ input: stdin, output, terminal: stdin.isTTY });
+    this.lines.on("line", line => this.take(line));
+    this.lines.once("close", () => this.end());
   }
-  const lines = createInterface({
-    input: stdin,
-    output,
-    terminal: stdin.isTTY,
-  });
-  return new Promise(done => {
-    lines.once("line", line => {
-      lines.close();
-      stderr.write("\n");
-      done(line);
-    });
-    lines.once("close", () => done(""));
-  });
+
+  /** The next line, after the prompt; empty once the input has ended. */
+  ask(prompt: string): Promise<string> {
+    process.stderr.write(prompt);
+    const line = this.read.shift();
+    if (line !== undefined) {
+      process.stderr.write("\n");
+      return Promise.resolve(line);
+    }
+    if (this.ended) {
+      return Promise.resolve("");
+    }
+    return new Promise(done => this.waiting.push(done));
+  }
+
+  close(): void {
+    this.lines.close();
+  }
+
+  private take(line: string): void {
+    const waiter = this.waiting.shift();
+    if (waiter) {
+      process.stderr.write("\n");
+      waiter(line);
+    } else {
+      this.read.push(line);
+    }
+  }
+
+  private end(): void {
+    this.ended = true;
+    for (const waiter of this.waiting.splice(0)) {
+      waiter("");
+    }
+  }
 }
 
 async function hash(): Promise<number> {
-  const password = await secret("Password: ");
-  let problem = "";
-  if (!password) {
-    problem = "the password is empty";
-  } else if ((await secret("Again: ")) !== password) {
-    problem = "the passwords differ";
+  const secrets = new Secrets();
+  try {
+    const password = await secrets.ask("Password: ");
+    let problem = "";
+    if (!password) {
+      problem = "the password is empty";
+    } else if ((await secrets.ask("Again: ")) !== password) {
+      problem = "the passwords differ";
+    }
+    if (problem) {
+      console.error(`sesamcp: ${problem}`);
+      return 1;
+    }
+    print(await hashPassword(password));
+    return 0;
+  } finally {
+    secrets.close();
   }
-  if (problem) {
-    console.error(`sesamcp: ${problem}`);
-    return 1;
-  }
-  print(await hashPassword(password));
-  return 0;
 }
 
 /** The exit code, or null while the service runs. */
