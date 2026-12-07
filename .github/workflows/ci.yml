@@ -5,7 +5,10 @@ on:
   pull_request:
   workflow_call:
 jobs:
+  # The test jobs' names are the ones Teamscale's voting knows ("Included build jobs") and its coverage partitions; each
+  # job leaves its coverage as LCOV with paths from the repository root, and "Coverage Upload" uploads it at the end.
   python:
+    name: Python Unit Tests
     defaults:
       run:
         working-directory: python
@@ -14,7 +17,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
-      - run: uv run --python 3.12 pytest -q
+      - run: uv run --python 3.12 coverage run -m pytest -q
+      # Reported from the repository root, so the paths are python/src/sesamcp/..., as Teamscale knows them.
+      - run: |
+          uv run --python 3.12 coverage combine -q
+          cd .. && uv run --project python --python 3.12 coverage lcov --rcfile=python/pyproject.toml --data-file=python/.coverage -o coverage/python-unit/lcov.info
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-unit-coverage
+          path: coverage/python-unit/lcov.info
+          if-no-files-found: error
+          retention-days: 3
   python-checks:
     name: Python Checks
     runs-on: ubuntu-latest
@@ -37,10 +50,13 @@ jobs:
       - run: uv sync --frozen
       - run: ./run-tests.sh -q
   conformance:
+    name: ${{ matrix.target == 'python' && 'Python' || 'TypeScript' }} Conformance Tests
     runs-on: ubuntu-latest
     strategy:
       matrix:
         target: [python, typescript]
+    env:
+      COVERAGE_FILE: ${{ github.workspace }}/coverage/raw/.coverage
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -50,12 +66,38 @@ jobs:
         if: matrix.target == 'typescript'
         with:
           node-version: 26
-      - run: npm ci && npm run build
+      # Source maps only here, for the coverage: the published package has none.
+      - run: npm ci && npm run build -- --sourceMap
         if: matrix.target == 'typescript'
         working-directory: typescript
-      - run: uv run pytest -q --target ${{ matrix.target }}
+      - run: mkdir -p coverage/raw
+      # The coverage is of the server under test, which the suite starts as a subprocess: Python's through coverage's
+      # startup hook (COVERAGE_PROCESS_START), Node's through NODE_V8_COVERAGE, mapped back to the .ts sources.
+      - run: |
+          if [ "${{ matrix.target }}" = python ]; then export COVERAGE_PROCESS_START=$GITHUB_WORKSPACE/python/pyproject.toml
+          else export NODE_V8_COVERAGE=$GITHUB_WORKSPACE/coverage/raw; fi
+          uv run pytest -q --target ${{ matrix.target }}
         working-directory: conformance
+      - name: Coverage of the Python server
+        if: matrix.target == 'python'
+        run: |
+          uv run --project python --python 3.12 coverage combine -q --rcfile=python/pyproject.toml coverage/raw
+          uv run --project python --python 3.12 coverage lcov --rcfile=python/pyproject.toml -o coverage/conformance/lcov.info
+      - name: Coverage of the TypeScript server
+        if: matrix.target == 'typescript'
+        working-directory: typescript
+        # c8 filters the built files (dist/), then maps them back to the .ts sources (src/).
+        run: |
+          npx c8 report --temp-directory ../coverage/raw --reporter lcovonly --reports-dir ../coverage/conformance --include 'dist/**'
+          sed -i 's#^SF:src/#SF:typescript/src/#' ../coverage/conformance/lcov.info
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}-conformance-coverage
+          path: coverage/conformance/lcov.info
+          if-no-files-found: error
+          retention-days: 3
   typescript:
+    name: TypeScript Unit Tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -66,7 +108,15 @@ jobs:
         with:
           node-version: 26
       - run: npm ci
-      - run: npm run format:check && npm run lint && npm run typecheck && npm test
+      - run: npm run format:check && npm run lint && npm run typecheck && npm test -- --coverage
+      # vitest names the files from typescript/; Teamscale knows them from the repository root.
+      - run: sed -i 's#^SF:src/#SF:typescript/src/#' coverage/unit/lcov.info
+      - uses: actions/upload-artifact@v4
+        with:
+          name: typescript-unit-coverage
+          path: typescript/coverage/unit/lcov.info
+          if-no-files-found: error
+          retention-days: 3
       - name: The documented command installs into an empty project, without the lockfile, and a second version is refused
         run: |
           npm run build && npm pack --silent && tgz=$PWD/$(ls sesamcp-*.tgz)
@@ -83,3 +133,37 @@ jobs:
             grep -q ERESOLVE log || { cat log; exit 1; }
             cd .. && mv other "refused-$(tr -c 'a-z0-9\n' - <<<"$other")"
           done
+  # The upload runs after the test jobs, not inside them: Teamscale tries its vote as soon as an upload is processed,
+  # and an upload from inside a test job arrives while that job still runs, so the vote would wait for the next build
+  # poll. This job is not in Teamscale's "Included build jobs".
+  coverage-upload:
+    name: Coverage Upload
+    needs: [python, conformance, typescript]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/teamscale-coverage
+        with:
+          partition: Python Unit Tests
+          artifact: python-unit-coverage
+          user: ${{ vars.TEAMSCALE_USER }}
+          accesskey: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
+      - uses: ./.github/actions/teamscale-coverage
+        with:
+          partition: Python Conformance Tests
+          artifact: python-conformance-coverage
+          user: ${{ vars.TEAMSCALE_USER }}
+          accesskey: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
+      - uses: ./.github/actions/teamscale-coverage
+        with:
+          partition: TypeScript Conformance Tests
+          artifact: typescript-conformance-coverage
+          user: ${{ vars.TEAMSCALE_USER }}
+          accesskey: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
+      - uses: ./.github/actions/teamscale-coverage
+        with:
+          partition: TypeScript Unit Tests
+          artifact: typescript-unit-coverage
+          user: ${{ vars.TEAMSCALE_USER }}
+          accesskey: ${{ secrets.TEAMSCALE_ACCESS_KEY }}

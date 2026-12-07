@@ -43,6 +43,7 @@ sesamcp = "sesamcp.cli:main"
 
 [dependency-groups]
 dev = [
+    "coverage>=7.10",
     "pytest>=8",
     "pytest-asyncio>=0.24",
     "ruff>=0.17.6",
@@ -60,3 +61,10 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
+
+# Coverage for Teamscale, of the library only. sigterm and parallel: the conformance suite starts the example server
+# as a subprocess (COVERAGE_PROCESS_START) and stops it with SIGTERM, several times per run.
+[tool.coverage.run]
+source_pkgs = ["sesamcp"]
+parallel = true
+sigterm = true
