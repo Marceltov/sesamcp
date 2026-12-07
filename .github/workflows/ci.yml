@@ -14,15 +14,15 @@ jobs:
         working-directory: python
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - run: uv sync --frozen
       - run: uv run --python 3.12 coverage run -m pytest -q
       # Reported from the repository root, so the paths are python/src/sesamcp/..., as Teamscale knows them.
       - run: |
           uv run --python 3.12 coverage combine -q
           cd .. && uv run --project python --python 3.12 coverage lcov --rcfile=python/pyproject.toml --data-file=python/.coverage -o coverage/python-unit/lcov.info
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: python-unit-coverage
           path: coverage/python-unit/lcov.info
@@ -35,8 +35,8 @@ jobs:
       run:
         working-directory: python
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - run: uv sync --frozen
       - run: uv run ruff format --check ..
   python-live:
@@ -45,8 +45,8 @@ jobs:
       run:
         working-directory: python
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - run: uv sync --frozen
       - run: ./run-tests.sh -q
   conformance:
@@ -58,11 +58,11 @@ jobs:
     env:
       COVERAGE_FILE: ${{ github.workspace }}/coverage/raw/.coverage
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - run: uv sync --frozen
         working-directory: python
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         if: matrix.target == 'typescript'
         with:
           node-version: 26
@@ -90,7 +90,7 @@ jobs:
         run: |
           npx c8 report --temp-directory ../coverage/raw --reporter lcovonly --reports-dir ../coverage/conformance --include 'dist/**'
           sed -i 's#^SF:src/#SF:typescript/src/#' ../coverage/conformance/lcov.info
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}-conformance-coverage
           path: coverage/conformance/lcov.info
@@ -103,15 +103,15 @@ jobs:
       run:
         working-directory: typescript
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 26
       - run: npm ci
       - run: npm run format:check && npm run lint && npm run typecheck && npm test -- --coverage
       # vitest names the files from typescript/; Teamscale knows them from the repository root.
       - run: sed -i 's#^SF:src/#SF:typescript/src/#' coverage/unit/lcov.info
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: typescript-unit-coverage
           path: typescript/coverage/unit/lcov.info
@@ -142,7 +142,7 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/teamscale-coverage
         with:
           partition: Python Unit Tests
