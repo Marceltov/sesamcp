@@ -24,9 +24,10 @@ Passwords and tokens from the form are never logged.
 """
 
 import asyncio
-import re
+import contextlib
 import hmac
 import logging
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -39,7 +40,7 @@ import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-from sesamcp.config import Config, Exchange, HttpRequest, Verify, ServiceConfig, form_ways, grant_names, parse_users
+from sesamcp.config import Config, Exchange, HttpRequest, ServiceConfig, Verify, form_ways, grant_names, parse_users
 from sesamcp.credentials import compute_vars, headers_for, pick, placeholders, render, render_json
 from sesamcp.signin import EmailLogin, LoginClient, LoginOAuthProvider, LoginRejected, OidcLogin, build_store
 from sesamcp.signin.app import EXPIRES, REFRESH, AppLogin
@@ -57,17 +58,23 @@ _VERIFIERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sesamcp-passw
 _DUMMY_HASH = _HASHER.hash("not a password anyone has")
 WRONG_USER_OR_PASSWORD = "Wrong user name or password."
 
-INITIALIZE = {"jsonrpc": "2.0", "id": 0, "method": "initialize",
-              "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                         "clientInfo": {"name": "sesamcp", "version": "login-check"}}}
+INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 0,
+    "method": "initialize",
+    "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "sesamcp", "version": "login-check"}},
+}
 
 
 def hash_password(password: str) -> str:
+    """The argon2id hash of a password, as `users:` in the config takes it."""
     return _HASHER.hash(password)
 
 
 @dataclass(frozen=True)
 class LoginHooks:
+    """How a sign-in is checked and kept, as the config's `login` says: what the sign-in pages and the token checks call."""
+
     check_login: Callable[[dict], Awaitable[dict]]  # the form; the identity check when there is no form
     check_identity: Callable[[dict], Awaitable[dict | None]] | None  # the provider's claims; None: no provider
     on_revoke: Callable[[dict], Awaitable[None]] | None
@@ -102,8 +109,7 @@ def _account(key: str, names: list[str]) -> dict[str, str]:
 
 def form_values(proxy: ServiceConfig, form: dict) -> dict[str, str]:
     """The form's values by field; text fields are trimmed (a pasted code), passwords never are."""
-    return {f.name: (v.strip() if (f.type != "password" if f.trim is None else f.trim) else v)
-            for f in proxy.fields for v in [form.get(f.name, "")]}
+    return {f.name: (v.strip() if (f.type != "password" if f.trim is None else f.trim) else v) for f in proxy.fields for v in [form.get(f.name, "")]}
 
 
 def _said(proxy: ServiceConfig, r: httpx.Response, paths: list[str]) -> str | None:
@@ -123,10 +129,8 @@ def _said(proxy: ServiceConfig, r: httpx.Response, paths: list[str]) -> str | No
 def _refusal(proxy: ServiceConfig, r: httpx.Response, field: str | None, reason: list[str]) -> str:
     code = None
     if field:
-        try:
+        with contextlib.suppress(ValueError, KeyError):
             code = pick(r.json(), field)
-        except (ValueError, KeyError):
-            pass
     for key in (code, r.status_code):
         if key is not None and str(key) in proxy.messages:
             return proxy.messages[str(key)]
@@ -141,10 +145,12 @@ def _header(value: str) -> bytes:
 
 
 async def _send(client: httpx.AsyncClient, request: HttpRequest, variables: dict) -> httpx.Response:
-    return await client.request(request.method, render(request.url, variables),
-                                headers=[(k.encode(), _header(render(v, variables))) for k, v in request.headers.items()],
-                                json=render_json(request.json_body, variables)
-                                if request.json_body is not None else None)
+    return await client.request(
+        request.method,
+        render(request.url, variables),
+        headers=[(k.encode(), _header(render(v, variables))) for k, v in request.headers.items()],
+        json=render_json(request.json_body, variables) if request.json_body is not None else None,
+    )
 
 
 def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str], secret: str = ""):
@@ -157,8 +163,7 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str],
         async def check_login(form: dict) -> dict:
             name, password = form.get("user", "").strip(), form.get("password", "")
             try:
-                verified = await asyncio.get_running_loop().run_in_executor(
-                    _VERIFIERS, _HASHER.verify, users.get(name, _DUMMY_HASH), password)
+                verified = await asyncio.get_running_loop().run_in_executor(_VERIFIERS, _HASHER.verify, users.get(name, _DUMMY_HASH), password)
                 ok = verified and name in users
             except (VerificationError, InvalidHashError):
                 ok = False
@@ -169,6 +174,7 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str],
         return check_login
 
     if proxy.login.form_kind == "upstream":
+
         async def check_login(form: dict) -> dict:
             values = form_values(proxy, form)
             try:
@@ -176,8 +182,7 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str],
             except UnicodeEncodeError:
                 raise LoginRejected("This login holds characters that cannot be sent.") from None
             try:
-                r = await client.post(proxy.upstream, json=INITIALIZE, headers=[
-                    (b"accept", b"application/json, text/event-stream"), *headers])
+                r = await client.post(proxy.upstream, json=INITIALIZE, headers=[(b"accept", b"application/json, text/event-stream"), *headers])
             except httpx.HTTPError as e:
                 log.warning("login check: the upstream is unreachable: %s", type(e).__name__)
                 raise LoginRejected("The service is unreachable, try again later.") from None
@@ -212,8 +217,7 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str],
         return trimmed(values)
 
     async def by_exchange(values: dict, client_name: str) -> dict:
-        variables = {**values, "client_name": client_name[:MAX_CLIENT_NAME], "date": date.today().isoformat(),
-                     "random": secrets.token_hex(2)}
+        variables = {**values, "client_name": client_name[:MAX_CLIENT_NAME], "date": date.today().isoformat(), "random": secrets.token_hex(2)}
         for step in exchange.steps:
             r = await ask(step.request, variables, exchange)
             for name, path in step.take.items():
@@ -224,8 +228,7 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str],
                 if not isinstance(value, (str, int)) or value == "":
                     raise LoginRejected(f"The login answer holds no {path!r}.")
                 variables[name] = str(value)
-        return {**trimmed(variables), **_account(secret, [values.get(f.name, "") for f in proxy.fields
-                                                  if f.name in exchange.fields and f.type != "password"])}
+        return {**trimmed(variables), **_account(secret, [values.get(f.name, "") for f in proxy.fields if f.name in exchange.fields and f.type != "password"])}
 
     async def check_login(form: dict, who: LoginClient | None = None) -> dict:
         values = form_values(proxy, form)
@@ -242,6 +245,7 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str],
             return await by_key({n: values[n] for n in verify.fields})
         missing(values, [n for n in exchange.fields if n not in exchange.optional])
         return await by_exchange({n: values[n] for n in exchange.fields}, name)
+
     return check_login
 
 
@@ -283,8 +287,7 @@ def _identity_check(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = 
             log.warning("login: the credential URL is unreachable: %s", type(e).__name__)
             raise LoginRejected("The service is unreachable, try again later.") from None
         if not r.is_success:
-            raise LoginRejected(f"{proxy.service_name} refused to create a login for {inputs['user']} "
-                                f"(HTTP {r.status_code}).")
+            raise LoginRejected(f"{proxy.service_name} refused to create a login for {inputs['user']} (HTTP {r.status_code}).")
         try:
             token = r.json()[credential.token]
         except (ValueError, KeyError, TypeError):
@@ -330,8 +333,7 @@ def _app_check(proxy: ServiceConfig, key: str = ""):
             except KeyError:
                 value = None
             if isinstance(value, bool) or not isinstance(value, (str, int)) or str(value).strip() == "":
-                raise LoginRejected(f"{app.name} gave no {what} ({path!r}), so {proxy.service_name} cannot "
-                                    "call it as this person.")
+                raise LoginRejected(f"{app.name} gave no {what} ({path!r}), so {proxy.service_name} cannot call it as this person.")
             out[name] = str(value).strip() if name == "user" else str(value)
         return out
 
@@ -369,6 +371,7 @@ def _app_check(proxy: ServiceConfig, key: str = ""):
 
 
 def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = "") -> LoginHooks:
+    """The login hooks the config's `login` describes; `client` makes the requests to the app and the identity provider."""
     keep = grant_variables(proxy)
     renew = remint = check_identity = None
     if proxy.login.app:
@@ -396,37 +399,60 @@ def build_hooks(proxy: ServiceConfig, client: httpx.AsyncClient, key: str = "") 
             token = token.removeprefix("Bearer ").strip()
             return {variable: token} if token else None  # the upstream decides whether it's valid
 
-    return LoginHooks(check_login=check_login, check_identity=check_identity, on_revoke=on_revoke,
-                      verify_static=verify_static, link=bool(proxy.login.oidc and proxy.login.oidc.link), renew=renew,
-                      remint=remint)
+    return LoginHooks(
+        check_login=check_login,
+        check_identity=check_identity,
+        on_revoke=on_revoke,
+        verify_static=verify_static,
+        link=bool(proxy.login.oidc and proxy.login.oidc.link),
+        renew=renew,
+        remint=remint,
+    )
 
 
 def build_provider(config: Config, client: httpx.AsyncClient, store_dir: Path, **overrides) -> LoginOAuthProvider:
     """The sign-in for this config: its form, its provider, or both."""
     service = config.service
     hooks = build_hooks(service, client, config.oauth_secret)
-    args = dict(base_url=config.base_url,
-                store=build_store(store_dir, secret=config.oauth_secret, salt=STORE_SALT),
-                service_name=service.service_name,
-                fields=[f.to_login_field() for f in service.fields],
-                check_login=hooks.check_login, on_revoke=hooks.on_revoke,
-                verify_static=hooks.verify_static, token_prefix=TOKEN_PREFIX, proxy_hops=config.proxy_hops,
-                theme=service.theme.page_theme if service.theme else None)
+    args = dict(
+        base_url=config.base_url,
+        store=build_store(store_dir, secret=config.oauth_secret, salt=STORE_SALT),
+        service_name=service.service_name,
+        fields=[f.to_login_field() for f in service.fields],
+        check_login=hooks.check_login,
+        on_revoke=hooks.on_revoke,
+        verify_static=hooks.verify_static,
+        token_prefix=TOKEN_PREFIX,
+        proxy_hops=config.proxy_hops,
+        theme=service.theme.page_theme if service.theme else None,
+    )
     if oidc := service.login.oidc:
-        args["oidc"] = OidcLogin(issuer=oidc.issuer, client_id=oidc.client_id, client_secret=oidc.client_secret,
-                                 scopes=tuple(oidc.scopes), name=oidc.name, verify_tls=oidc.verify_tls,
-                                 pass_access_token=uses_access_token(oidc))
+        args["oidc"] = OidcLogin(
+            issuer=oidc.issuer,
+            client_id=oidc.client_id,
+            client_secret=oidc.client_secret,
+            scopes=tuple(oidc.scopes),
+            name=oidc.name,
+            verify_tls=oidc.verify_tls,
+            pass_access_token=uses_access_token(oidc),
+        )
         args["remint"] = hooks.remint
         if service.login.form_kind:
             args.update(check_identity=hooks.check_identity, link=hooks.link)
     if app := service.login.app:
-        args["oidc"] = AppLogin(authorize_url=app.authorize_url, token_url=app.token.url, client_id=app.client_id,
-                                client_secret=app.client_secret, token_style=app.token.style, scopes=tuple(app.scopes),
-                                name=app.name, verify_tls=app.verify_tls)
+        args["oidc"] = AppLogin(
+            authorize_url=app.authorize_url,
+            token_url=app.token.url,
+            client_id=app.client_id,
+            client_secret=app.client_secret,
+            token_style=app.token.style,
+            scopes=tuple(app.scopes),
+            name=app.name,
+            verify_tls=app.verify_tls,
+        )
         args["renew"] = hooks.renew
         if service.login.form_kind:
             args["check_identity"] = hooks.check_identity
     if email := service.login.email:
-        args["email"] = EmailLogin(allowed=email.allowed, service_name=service.service_name, smtp=parse_smtp(email.smtp),
-                                   sender=email.sender, link=email.link)
+        args["email"] = EmailLogin(allowed=email.allowed, service_name=service.service_name, smtp=parse_smtp(email.smtp), sender=email.sender, link=email.link)
     return LoginOAuthProvider(**{**args, **overrides})

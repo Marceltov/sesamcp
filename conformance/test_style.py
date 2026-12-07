@@ -13,6 +13,7 @@ console.log(JSON.stringify([s.STYLE, [...s.THEME_VARIABLES].sort(), Object.fromE
 
 
 def run(*command) -> list:
+    """Run a command and read its output as JSON."""
     return json.loads(subprocess.run(command, check=True, capture_output=True, text=True, timeout=120).stdout)
 
 

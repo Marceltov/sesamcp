@@ -2,35 +2,57 @@
 
 import httpx2
 import pytest
-
 from sesamcp import testing
 from sesamcp.server import app_from_env
 from sesamcp.tools.redact import masked, redacted
+
 from tests.test_server import make
 from tests.test_upload import AUTH, FILE, http
 
-SPEC = {"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {
-    "/printers": {"get": {"operationId": "listPrinters", "responses": {"200": {"description": "ok"}}}}}}
+SPEC = {
+    "openapi": "3.0.0",
+    "info": {"title": "t", "version": "1"},
+    "paths": {"/printers": {"get": {"operationId": "listPrinters", "responses": {"200": {"description": "ok"}}}}},
+}
 MASK = {"serial_number": (2, 3)}
 
 
-@pytest.mark.parametrize("text, first, last, shown", [
-    ("01S00A123456", 2, 3, "01*******456"), ("abcde", 2, 3, "*****"), ("abc", 2, 3, "***"), ("", 1, 1, ""),
-    ("secret", 0, 0, "******"), ("äöüßxyz", 1, 1, "ä*****z"), ("😀abc😀", 1, 1, "😀***😀")])
+@pytest.mark.parametrize(
+    "text, first, last, shown",
+    [
+        ("01S00A123456", 2, 3, "01*******456"),
+        ("abcde", 2, 3, "*****"),
+        ("abc", 2, 3, "***"),
+        ("", 1, 1, ""),
+        ("secret", 0, 0, "******"),
+        ("äöüßxyz", 1, 1, "ä*****z"),
+        ("😀abc😀", 1, 1, "😀***😀"),
+    ],
+)
 def test_a_masked_text_keeps_its_ends(text, first, last, shown):
     assert masked(text, first, last) == shown
 
 
 def test_fields_go_at_any_depth():
-    body = [{"ip_address": "1.2.3.4", "printer": {"serial_number": "01S00A123456", "ams": [{"serial_number": "AMS0001"}]},
-             "n": {"serial_number": 7}, "z": {"serial_number": None}}]
+    body = [
+        {
+            "ip_address": "1.2.3.4",
+            "printer": {"serial_number": "01S00A123456", "ams": [{"serial_number": "AMS0001"}]},
+            "n": {"serial_number": 7},
+            "z": {"serial_number": None},
+        }
+    ]
     assert redacted(body, {"ip_address"}, MASK) == [
-        {"printer": {"serial_number": "01*******456", "ams": [{"serial_number": "AM**001"}]}, "n": {}, "z": {"serial_number": None}}]
+        {"printer": {"serial_number": "01*******456", "ams": [{"serial_number": "AM**001"}]}, "n": {}, "z": {"serial_number": None}}
+    ]
 
 
 async def answer(status, body, content_type="application/json"):
+    """What a tool gives back when the app answers with this status and body."""
+
     async def handler(request):
         return httpx2.Response(status, content=body, headers={"content-type": content_type})
+
     client = httpx2.AsyncClient(base_url="http://app/api", transport=httpx2.MockTransport(handler))
     mcp = make(None, spec=SPEC, client=client, redact={"ip_address"}, mask=MASK)
     async with testing.client(app_from_env(mcp, "token", {}), "Bearer k") as c:
@@ -54,10 +76,14 @@ async def test_json_sent_as_text_is_redacted_and_text_is_left():
 
 
 class Api:
+    """The app: answers with a serial number to be masked, and keeps the requests."""
+
     def __init__(self):
+        """No requests yet."""
         self.seen = []
 
     def __call__(self, request):
+        """Keep the request and answer it."""
         self.seen.append(request)
         return httpx2.Response(200, json={"ok": True, "serial_number": "01S00A123456"})
 

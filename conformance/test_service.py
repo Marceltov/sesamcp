@@ -5,16 +5,15 @@ import contextlib
 import copy
 import json
 import re
-from html import unescape
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
-
-import httpx
-import pytest
+from html import unescape
 
 import backend as fake
-from service import Page, check, running
+import httpx
+import pytest
+from service import COMMANDS, Page, check, running
 from wire import REDIRECT, body_of
 
 KEY_FIELD = {"name": "api_key", "label": "API key", "type": "password"}
@@ -23,45 +22,85 @@ FORM = [KEY_FIELD, {"name": "email", "label": "Email"}, {"name": "password", "la
 
 def config(url: str, **more) -> dict:
     """A key pasted or a password traded; tools from the spec."""
-    return {"service_name": "Pets", "instructions": "House rules.", "fields": FORM,
-            "openapi": {"spec": {"url": f"{url}/openapi.json", "wait": 5}, "api_url": f"{url}/api", "toolsets": ["pets", "files"],
-                        "never_exposed": ["/admin"], "guides": {"getPet": "Look one up."}, "headers": {
-                            "X-Version": {"value": "v{spec.info.version}", "match": r"^([\d.]+)"}, "X-Static": "yes"},
-                        "read_only": ["searchPets"], "not_destructive": ["detachOwner"], "open_world": ["createPet"],
-                        "max_file_bytes": 1000, "max_upload_bytes": 2000, "fetch_hosts": ["localhost", "files.example"]},
-            "login": {
-                "verify": {"fields": ["api_key"], "request": {"url": f"{url}/api/me", "headers": {"X-Api-Key": "{api_key}"}}, "error": "code"},
-                "exchange": {"fields": ["email", "password"], "error": "error.code", "reason": ["errors.0.text"], "steps": [
-                    {"request": {"url": f"{url}/api/session", "json": {"email": "{email}", "password": "{password}", "left": ""}},
-                     "take": {"session": "data.session"}},
-                    {"request": {"url": f"{url}/api/keys", "headers": {"Authorization": "Bearer {session}"},
-                                 "json": {"name": "{client_name}, {date} ({random})"}},
-                     "take": {"api_key": "result.0.key", "key_id": "result.0.id"}}]}},
-            "messages": {"BAD_KEY": "This key is not valid.", "WRONG": "Wrong password.", "429": "Too many attempts."},
-            "revoke": {"method": "DELETE", "url": f"{url}/api/keys/{{key_id}}", "headers": {"X-Api-Key": "{api_key}"}},
-            "static_tokens": "api_key", "upstream_headers": {"X-Api-Key": "{api_key}"},
-            "icons": [{"src": f"{url}/icon.png", "mime_type": "image/png"}], "favicon": f"{url}/favicon.ico", **more}
+    return {
+        "service_name": "Pets",
+        "instructions": "House rules.",
+        "fields": FORM,
+        "openapi": {
+            "spec": {"url": f"{url}/openapi.json", "wait": 5},
+            "api_url": f"{url}/api",
+            "toolsets": ["pets", "files"],
+            "never_exposed": ["/admin"],
+            "guides": {"getPet": "Look one up."},
+            "headers": {"X-Version": {"value": "v{spec.info.version}", "match": r"^([\d.]+)"}, "X-Static": "yes"},
+            "read_only": ["searchPets"],
+            "not_destructive": ["detachOwner"],
+            "open_world": ["createPet"],
+            "max_file_bytes": 1000,
+            "max_upload_bytes": 2000,
+            "fetch_hosts": ["localhost", "files.example"],
+        },
+        "login": {
+            "verify": {"fields": ["api_key"], "request": {"url": f"{url}/api/me", "headers": {"X-Api-Key": "{api_key}"}}, "error": "code"},
+            "exchange": {
+                "fields": ["email", "password"],
+                "error": "error.code",
+                "reason": ["errors.0.text"],
+                "steps": [
+                    {
+                        "request": {"url": f"{url}/api/session", "json": {"email": "{email}", "password": "{password}", "left": ""}},
+                        "take": {"session": "data.session"},
+                    },
+                    {
+                        "request": {
+                            "url": f"{url}/api/keys",
+                            "headers": {"Authorization": "Bearer {session}"},
+                            "json": {"name": "{client_name}, {date} ({random})"},
+                        },
+                        "take": {"api_key": "result.0.key", "key_id": "result.0.id"},
+                    },
+                ],
+            },
+        },
+        "messages": {"BAD_KEY": "This key is not valid.", "WRONG": "Wrong password.", "429": "Too many attempts."},
+        "revoke": {"method": "DELETE", "url": f"{url}/api/keys/{{key_id}}", "headers": {"X-Api-Key": "{api_key}"}},
+        "static_tokens": "api_key",
+        "upstream_headers": {"X-Api-Key": "{api_key}"},
+        "icons": [{"src": f"{url}/icon.png", "mime_type": "image/png"}],
+        "favicon": f"{url}/favicon.ico",
+        **more,
+    }
 
 
 def proxy(url: str, **more) -> dict:
+    """A config that stands in front of the fake MCP server, with the form and headers of `config` and these settings changed."""
     c = config(url)
     for k in ("openapi", "icons"):
         del c[k]
-    return {**c, "upstream": f"{url}/mcp", "vars": {"basic": {"base64": "u:{api_key}"}}, "health": f"{url}/api/health",
-            "upstream_headers": {"X-Api-Key": "{api_key}", "X-Basic": "Basic {basic}"}, **more}
+    return {
+        **c,
+        "upstream": f"{url}/mcp",
+        "vars": {"basic": {"base64": "u:{api_key}"}},
+        "health": f"{url}/api/health",
+        "upstream_headers": {"X-Api-Key": "{api_key}", "X-Basic": "Basic {basic}"},
+        **more,
+    }
 
 
 def oidc(url: str, **more) -> dict:
+    """The `oidc` login at the fake provider, for the pets group, with these settings changed."""
     return {"issuer": f"{url}/oidc/", "client_id": "sesam", "client_secret": "oidc-secret", "name": "Authentik", "allowed_groups": ["pets"], **more}
 
 
 @pytest.fixture(scope="module")
 def target(request):
+    """The language under test."""
     return request.config.getoption("--target")
 
 
 @pytest.fixture(scope="module")
 def backend():
+    """The fake app, for the whole module."""
     b = fake.Backend()
     yield b
     b.close()
@@ -69,6 +108,7 @@ def backend():
 
 @pytest.fixture(autouse=True)
 def fresh(backend):
+    """The fake app as every test starts: no requests, Ada at the provider, every answer as it is by default."""
     backend.requests.clear()
     backend.person = {"sub": "sub-ada", "preferred_username": "ada", "groups": ["pets"]}
     backend.tamper = {}
@@ -80,22 +120,26 @@ def fresh(backend):
 
 @pytest.fixture(scope="module")
 def pets(target, backend, tmp_path_factory):
+    """The OpenAPI service of `config`, for the whole module."""
     with running(target, config(backend.url), backend, tmp_path_factory.mktemp("pets")) as s:
         yield s
 
 
 @pytest.fixture(scope="module")
 def front(target, backend, tmp_path_factory):
+    """The proxy in front of the fake MCP server, for the whole module."""
     with running(target, proxy(backend.url), backend, tmp_path_factory.mktemp("front")) as s:
         yield s
 
 
 @pytest.fixture(scope="module")
 def ada(pets):
+    """An access token of Ada's at the OpenAPI service."""
     return pets.connect(api_key="key-ada").access
 
 
 # -- the page ------------------------------------------------------------------------------------
+
 
 def test_the_page_names_the_client_the_host_and_the_fields(pets):
     browser, page, _, _ = pets.open(pets.new_client(client_name="<b>Evil</b>"))
@@ -105,17 +149,40 @@ def test_the_page_names_the_client_the_host_and_the_fields(pets):
 
 
 def test_fields_show_what_the_config_says(target, backend, tmp_path):
-    field = {**KEY_FIELD, "required": True, "autocomplete": "off", "inputmode": "numeric", "hint": "From the app.", "icon": "key",
-             "link": {"text": "Get one", "url": "https://pets.example/keys"}, "path": ["Settings", "Keys"],
-             "bullets": {"label": "Scopes", "items": ["read", "draft"]}, "group": "Use a key"}
+    field = {
+        **KEY_FIELD,
+        "required": True,
+        "autocomplete": "off",
+        "inputmode": "numeric",
+        "hint": "From the app.",
+        "icon": "key",
+        "link": {"text": "Get one", "url": "https://pets.example/keys"},
+        "path": ["Settings", "Keys"],
+        "bullets": {"label": "Scopes", "items": ["read", "draft"]},
+        "group": "Use a key",
+    }
     (tmp_path / "logo.svg").write_text("<svg/>")
     theme = {"light": {"accent": "#ff0000"}, "dark": {"accent": "#00ff00"}, "logo": "logo.svg", "logo_ratio": 2.5}
     c = proxy(backend.url, fields=[field], theme=theme, login={"verify": config(backend.url)["login"]["verify"]}, revoke=None)
     with running(target, c, backend, tmp_path) as s:
         text = s.open()[1].text
-    for part in ("required", 'autocomplete="off"', 'inputmode="numeric"', "From the app.", "https://pets.example/keys", "Get one",
-                 "Settings", "Keys", "Scopes", "draft", "<summary>Use a key</summary>", "--accent:#ff0000", "--accent:#00ff00",
-                 "data:image/svg+xml;base64,PHN2Zy8+", "aspect-ratio:2.5000"):
+    for part in (
+        "required",
+        'autocomplete="off"',
+        'inputmode="numeric"',
+        "From the app.",
+        "https://pets.example/keys",
+        "Get one",
+        "Settings",
+        "Keys",
+        "Scopes",
+        "draft",
+        "<summary>Use a key</summary>",
+        "--accent:#ff0000",
+        "--accent:#00ff00",
+        "data:image/svg+xml;base64,PHN2Zy8+",
+        "aspect-ratio:2.5000",
+    ):
         assert part in text, part
 
 
@@ -147,15 +214,19 @@ def test_favicon_leads_to_the_app(pets, backend):
 
 # -- how a login is checked ------------------------------------------------------------------------
 
-@pytest.mark.parametrize("values, says", [
-    ({"api_key": "nope"}, "This key is not valid."),
-    ({"email": "ada", "password": "no"}, "Wrong password."),
-    ({"email": "ada", "password": "other"}, "Pets: Ask the keeper."),
-    ({"email": "ada", "password": "locked"}, "Too many attempts."),
-    ({"email": "ada"}, "Also fill in: Password."),
-    ({}, "Fill in either API key, or Email, Password."),
-    ({"api_key": "key-ada", "email": "ada", "password": "pw"}, "Fill in either API key, or Email, Password."),
-])
+
+@pytest.mark.parametrize(
+    "values, says",
+    [
+        ({"api_key": "nope"}, "This key is not valid."),
+        ({"email": "ada", "password": "no"}, "Wrong password."),
+        ({"email": "ada", "password": "other"}, "Pets: Ask the keeper."),
+        ({"email": "ada", "password": "locked"}, "Too many attempts."),
+        ({"email": "ada"}, "Also fill in: Password."),
+        ({}, "Fill in either API key, or Email, Password."),
+        ({"api_key": "key-ada", "email": "ada", "password": "pw"}, "Fill in either API key, or Email, Password."),
+    ],
+)
 def test_refusals_are_shown(pets, values, says):
     browser, page, _, _ = pets.open()
     r = pets.submit(browser, page, **values)
@@ -250,7 +321,7 @@ def test_another_sites_page_is_refused(pets, ada):
 
 
 def test_the_form_is_not_taken_from_another_site(pets):
-    browser, page, _, _ = pets.open()
+    _, page, _, _ = pets.open()
     assert not httpx.post(page.url, data={"way": "form", "api_key": "key-ada"}).headers.get("location", "").startswith(REDIRECT)
 
 
@@ -258,10 +329,21 @@ def test_users_in_the_config(target, backend, tmp_path):
     # argon2id of "pw", as `sesamcp hash` prints it
     hashed = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRzb21lc2FsdA$"
     import subprocess
-    hashed = subprocess.run(["uv", "run", "--project", str(__import__("service").ROOT / "python"), "--python", "3.12", "python", "-c",
-                             "from sesamcp.login import hash_password; print(hash_password('pw'))"], capture_output=True, text=True).stdout.strip()
-    c = proxy(backend.url, fields=[{"name": "user", "label": "User"}, {"name": "password", "label": "Password", "type": "password"}],
-              login={"users": "${USERS}"}, revoke=None, static_tokens=None, vars={}, upstream_headers={"X-User": "{user}"})
+
+    hashed = subprocess.run(
+        [*COMMANDS["python"][:-1], "python", "-c", "from sesamcp.login import hash_password; print(hash_password('pw'))"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    c = proxy(
+        backend.url,
+        fields=[{"name": "user", "label": "User"}, {"name": "password", "label": "Password", "type": "password"}],
+        login={"users": "${USERS}"},
+        revoke=None,
+        static_tokens=None,
+        vars={},
+        upstream_headers={"X-User": "{user}"},
+    )
     with running(target, c, backend, tmp_path, USERS=f"ada:{hashed}") as s:
         browser, page, _, _ = s.open()
         for user, password in (("ada", "no"), ("bob", "pw"), ("ada", "")):
@@ -307,10 +389,19 @@ def test_a_restart_keeps_sign_ins_and_a_new_secret_ends_them(target, backend, tm
 
 # -- at a provider ---------------------------------------------------------------------------------
 
+
 @pytest.fixture(scope="module")
 def alone(target, backend, tmp_path_factory):
-    c = proxy(backend.url, fields=[], login={"oidc": oidc(backend.url, allowed_users=["eve"])}, revoke=None, static_tokens=None, vars={},
-              upstream_headers={"X-User": "{user}"})
+    """A proxy whose only way in is the provider, and only for eve."""
+    c = proxy(
+        backend.url,
+        fields=[],
+        login={"oidc": oidc(backend.url, allowed_users=["eve"])},
+        revoke=None,
+        static_tokens=None,
+        vars={},
+        upstream_headers={"X-User": "{user}"},
+    )
     with running(target, c, backend, tmp_path_factory.mktemp("alone")) as s:
         yield s
 
@@ -382,13 +473,32 @@ def test_the_rounds_cookie_is_out_of_reach(target, backend, tmp_path, alone):
         def local(url):
             u = httpx.URL(url)
             return httpx.URL(s.base).copy_with(raw_path=u.raw_path) if u.host == "mcp.example" else u
+
         meta = httpx.get(f"{s.base}/.well-known/oauth-authorization-server").json()
-        client = httpx.post(local(meta["registration_endpoint"]), json={"client_name": "Claude", "redirect_uris": [REDIRECT], "token_endpoint_auth_method": "none",
-                            "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"]})
+        client = httpx.post(
+            local(meta["registration_endpoint"]),
+            json={
+                "client_name": "Claude",
+                "redirect_uris": [REDIRECT],
+                "token_endpoint_auth_method": "none",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+            },
+        )
         assert client.status_code in (200, 201), client.text
-        r = httpx.get(local(meta["authorization_endpoint"]), params={
-            "response_type": "code", "client_id": client.json()["client_id"], "redirect_uri": REDIRECT, "state": "st",
-            "code_challenge": "a" * 43, "code_challenge_method": "S256", "resource": "https://mcp.example/mcp"}, headers={"accept": "text/html"})
+        r = httpx.get(
+            local(meta["authorization_endpoint"]),
+            params={
+                "response_type": "code",
+                "client_id": client.json()["client_id"],
+                "redirect_uri": REDIRECT,
+                "state": "st",
+                "code_challenge": "a" * 43,
+                "code_challenge_method": "S256",
+                "resource": "https://mcp.example/mcp",
+            },
+            headers={"accept": "text/html"},
+        )
         page = httpx.get(local(httpx.URL("https://mcp.example").join(r.headers["location"])))
         assert page.status_code == 200, page.text
         action, hidden = Page(str(page.url), 200, page.text).form("oidc")
@@ -397,8 +507,7 @@ def test_the_rounds_cookie_is_out_of_reach(target, backend, tmp_path, alone):
         assert cookie.startswith("__host-") and "; secure" in cookie and "; path=/;" in cookie + ";"
 
 
-CROSS = [{"origin": "https://evil.example"}, {"sec-fetch-site": "cross-site", "origin": "null"}, {"sec-fetch-site": "same-site"},
-         {"origin": "null"}]
+CROSS = [{"origin": "https://evil.example"}, {"sec-fetch-site": "cross-site", "origin": "null"}, {"sec-fetch-site": "same-site"}, {"origin": "null"}]
 
 
 @pytest.mark.parametrize("headers", CROSS)
@@ -458,10 +567,13 @@ def test_a_right_login_sent_twice_at_once_gives_one_code(pets):
     assert sum(a.is_redirect for a in answers) == 1
 
 
-@pytest.mark.parametrize("person, says", [
-    ({"preferred_username": "bob", "groups": ["other"]}, "bob may not use Pets."),
-    ({"groups": ["pets"]}, "sent no preferred_username"),
-])
+@pytest.mark.parametrize(
+    "person, says",
+    [
+        ({"preferred_username": "bob", "groups": ["other"]}, "bob may not use Pets."),
+        ({"groups": ["pets"]}, "sent no preferred_username"),
+    ],
+)
 def test_who_may_not_is_told(alone, backend, person, says):
     backend.person = {"sub": "sub-ada", **person}
     browser, page, _, _ = alone.open()
@@ -479,6 +591,7 @@ def test_a_wrong_id_token_is_refused(alone, backend, change):
 
 def test_an_id_token_of_another_key_is_refused(alone, backend):
     from cryptography.hazmat.primitives.asymmetric import rsa
+
     real, calls = backend.key, []
     alone.connect("oidc")  # the service knows the real keys
     public = real.public_key()
@@ -490,6 +603,7 @@ def test_an_id_token_of_another_key_is_refused(alone, backend):
         def public_key(self):
             calls.append(1)
             return public
+
     forged = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     backend.key = forged
     try:
@@ -517,8 +631,11 @@ def test_the_providers_refusal_is_shown_escaped(alone):
 
 
 def test_the_provider_buys_the_credential(target, backend, tmp_path):
-    credential = {"token": "token", "variable": "api_key", "request": {
-        "method": "POST", "url": f"{backend.url}/api/app-token", "headers": {"Authorization": "Bearer {access_token}"}, "json": {"for": "{user}"}}}
+    credential = {
+        "token": "token",
+        "variable": "api_key",
+        "request": {"method": "POST", "url": f"{backend.url}/api/app-token", "headers": {"Authorization": "Bearer {access_token}"}, "json": {"for": "{user}"}},
+    }
     c = proxy(backend.url, fields=[], login={"oidc": oidc(backend.url, credential=credential)}, revoke=None, static_tokens=None)
     with running(target, c, backend, tmp_path) as s:
         t = s.connect("oidc")
@@ -528,16 +645,22 @@ def test_the_provider_buys_the_credential(target, backend, tmp_path):
 
 
 # A credential made with {user} alone (Mealie's reverse-proxy login), made again when the app refuses it.
-RENEWED = {"token": "access_token", "variable": "api_key", "renew": True, "request": {
-    "method": "GET", "url": "{url}/api/auth/reverse-proxy", "headers": {"X-Forwarded-User": "{user}", "X-Proxy-Secret": "rp-secret"}}}
+RENEWED = {
+    "token": "access_token",
+    "variable": "api_key",
+    "renew": True,
+    "request": {"method": "GET", "url": "{url}/api/auth/reverse-proxy", "headers": {"X-Forwarded-User": "{user}", "X-Proxy-Secret": "rp-secret"}},
+}
 
 
 def renewed(url: str) -> dict:
+    """The `oidc` login whose API key the service makes itself, through the app's reverse-proxy sign-in, and makes again when it is refused."""
     return {"oidc": oidc(url, credential={**RENEWED, "request": {**RENEWED["request"], "url": f"{url}/api/auth/reverse-proxy"}})}
 
 
 @pytest.fixture(scope="module")
 def renewing(target, backend, tmp_path_factory):
+    """A proxy whose API key comes from the provider sign-in, made again when the app refuses it."""
     c = proxy(backend.url, fields=[], login=renewed(backend.url), revoke=None, static_tokens=None)
     with running(target, c, backend, tmp_path_factory.mktemp("renewing")) as s:
         yield s
@@ -620,7 +743,7 @@ def test_tools_from_a_spec_get_the_credential_made_again(target, backend, tmp_pa
 def test_a_key_is_linked_once(target, backend, tmp_path):
     login = {"verify": config(backend.url)["login"]["verify"], "oidc": oidc(backend.url, link=True)}
     with running(target, proxy(backend.url, fields=[KEY_FIELD], login=login, revoke=None), backend, tmp_path) as s:
-        browser, page, client, verifier = s.open()
+        browser, page, _, _ = s.open()
         ask = s.submit(browser, page, "oidc")
         assert isinstance(ask, Page) and "Signed in at Authentik as ada" in ask.text
         wrong = s.submit(browser, ask, api_key="nope")
@@ -646,26 +769,31 @@ def test_a_key_is_linked_once(target, backend, tmp_path):
 
 # -- how often one may guess -------------------------------------------------------------------------
 
+
 def guesses(s, backend, jobs, width=20):
     """Wrong logins at once, each on a sign-in of its own: the answers' status codes, in order."""
     client = s.new_client()
+
     def one(job):
         address, values = job
         browser, page, _, _ = s.open(client)
         if address:
             browser.headers["x-forwarded-for"] = address
         return s.post(browser, page, **values).status_code
+
     with ThreadPoolExecutor(width) as pool:
         return list(pool.map(one, jobs))
 
 
 @pytest.fixture
 def guarded(target, backend, tmp_path):
+    """A service of its own, so its sign-in limits start at zero."""
     with running(target, config(backend.url), backend, tmp_path) as s:
         yield s
 
 
 def key(n):
+    """A wrong API key, a new one each time."""
     return {"api_key": f"nope-{n}"}
 
 
@@ -704,6 +832,7 @@ def test_behind_two_proxies(target, backend, tmp_path):
 def test_an_account_is_guarded_from_many_addresses(guarded, backend):
     def job(n, email):
         return f"203.0.113.{n % 200}", {"email": email, "password": "no"}
+
     told = guesses(guarded, backend, [job(n, ("Ada ", "ada")[n % 2]) for n in range(55)], 55)
     assert sorted(told) == [401] * 50 + [429] * 5
     assert guesses(guarded, backend, [job(1, "eve")]) == [401]
@@ -716,9 +845,8 @@ def test_logins_that_work_are_not_counted(guarded, backend):
 
 @pytest.mark.parametrize("hops", ["0", "-1", "x"])
 def test_proxy_hops_are_a_number(target, backend, tmp_path, hops):
-    with pytest.raises(AssertionError, match="MCP_PROXY_HOPS"):
-        with running(target, config(backend.url), backend, tmp_path, MCP_PROXY_HOPS=hops):
-            pass
+    with pytest.raises(AssertionError, match="MCP_PROXY_HOPS"), running(target, config(backend.url), backend, tmp_path, MCP_PROXY_HOPS=hops):
+        pass
 
 
 def test_linking_counts_too(target, backend, tmp_path):
@@ -735,14 +863,25 @@ def test_linking_counts_too(target, backend, tmp_path):
 
 # -- at the app itself (login.app) -----------------------------------------------------------------
 
+
 def app_login(url: str, style: str = "json", **more) -> dict:
-    return {"authorize_url": f"{url}/app/authorize", "token": {"url": f"{url}/app/token", "style": style}, "client_id": "sesam-app",
-            "client_secret": "app-secret", "name": "Pets", "take": {"user": "user.username", "api_key": "access_token"},
-            "groups": "user.groups", "allowed_groups": ["pets"], **more}
+    """The `app` login at the fake app's own sign-in, with these settings changed."""
+    return {
+        "authorize_url": f"{url}/app/authorize",
+        "token": {"url": f"{url}/app/token", "style": style},
+        "client_id": "sesam-app",
+        "client_secret": "app-secret",
+        "name": "Pets",
+        "take": {"user": "user.username", "api_key": "access_token"},
+        "groups": "user.groups",
+        "allowed_groups": ["pets"],
+        **more,
+    }
 
 
 @pytest.fixture(scope="module")
 def own(target, backend, tmp_path_factory):
+    """A proxy whose way in is the app's own sign-in."""
     c = proxy(backend.url, fields=[], login={"app": app_login(backend.url)}, revoke=None, static_tokens=None)
     with running(target, c, backend, tmp_path_factory.mktemp("own")) as s:
         yield s
@@ -766,8 +905,13 @@ def test_the_app_signs_in_on_its_own_page_and_calls_carry_its_credential(own, ba
 
 
 def test_tools_from_a_spec_run_as_the_person_the_app_signed_in(target, backend, tmp_path):
-    c = config(backend.url, fields=[], login={"app": app_login(backend.url, "form", groups=None, allowed_groups=[], allowed_users=["ada"])},
-               revoke=None, static_tokens=None)
+    c = config(
+        backend.url,
+        fields=[],
+        login={"app": app_login(backend.url, "form", groups=None, allowed_groups=[], allowed_users=["ada"])},
+        revoke=None,
+        static_tokens=None,
+    )
     with running(target, c, backend, tmp_path) as s:
         t = s.connect("oidc")
         sent = backend.to("/app/token")[-1]
@@ -776,12 +920,15 @@ def test_tools_from_a_spec_run_as_the_person_the_app_signed_in(target, backend, 
         assert backend.to("/api/pets")[-1]["headers"]["x-api-key"] == "key-ada"
 
 
-@pytest.mark.parametrize("answer, says", [
-    ({"access_token": None}, "Pets gave no credential ('access_token')"),
-    ({"access_token": ""}, "Pets gave no credential ('access_token')"),
-    ({"user": {"groups": ["pets"]}}, "Pets gave no user name ('user.username')"),
-    ({"user": {"username": "bob", "groups": ["other"]}}, "bob may not use Pets."),
-])
+@pytest.mark.parametrize(
+    "answer, says",
+    [
+        ({"access_token": None}, "Pets gave no credential ('access_token')"),
+        ({"access_token": ""}, "Pets gave no credential ('access_token')"),
+        ({"user": {"groups": ["pets"]}}, "Pets gave no user name ('user.username')"),
+        ({"user": {"username": "bob", "groups": ["other"]}}, "bob may not use Pets."),
+    ],
+)
 def test_an_answer_without_a_credential_or_for_a_stranger_is_refused(own, backend, answer, says):
     backend.app_answer = answer
     browser, page, _, _ = own.open()
@@ -802,8 +949,9 @@ def test_a_credential_that_ends_is_renewed_with_the_apps_refresh_token(own, back
     with ThreadPoolExecutor(4) as pool:
         answers = list(pool.map(lambda _: rpc(own, t.access, "tools/list").status_code, range(4)))
     assert answers == [200] * 4  # a refresh token the app had rotated already would have been refused
-    assert [json.loads(r["raw"])["grant_type"] for r in backend.to("/app/token")][1:] and \
-        all(json.loads(r["raw"])["grant_type"] == "refresh_token" for r in backend.to("/app/token")[1:])
+    assert [json.loads(r["raw"])["grant_type"] for r in backend.to("/app/token")][1:] and all(
+        json.loads(r["raw"])["grant_type"] == "refresh_token" for r in backend.to("/app/token")[1:]
+    )
     assert backend.to("/mcp")[-1]["headers"]["x-api-key"] == "key-anna"
 
 
@@ -832,20 +980,36 @@ def test_without_an_end_the_credential_stays_until_the_app_refuses_it(own, backe
 
 # -- proxy mode --------------------------------------------------------------------------------------
 
+
 def rpc(s, token, method, params=None, **headers):
-    return httpx.post(f"{s.base}/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
-                      headers={"accept": "application/json, text/event-stream", "authorization": f"Bearer {token}", **headers}, timeout=20)
+    """A JSON-RPC request to the MCP endpoint as a plain HTTP client sends it, without the protocol's headers."""
+    return httpx.post(
+        f"{s.base}/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
+        headers={"accept": "application/json, text/event-stream", "authorization": f"Bearer {token}", **headers},
+        timeout=20,
+    )
 
 
 @pytest.fixture(scope="module")
 def through(front):
+    """An access token of Ada's at the proxy."""
     return front.connect(api_key="key-ada").access
 
 
 def test_a_request_is_passed_on_with_the_credential(front, backend, through):
-    r = httpx.post(f"{front.base}/mcp?a=1&b=%20", content=b'{"jsonrpc":"2.0","id":1,"method":"x"}', headers={
-        "authorization": f"Bearer {through}", "x-api-key": "key-anna", "x-drop": "1", "connection": "x-drop", "mcp-session-id": "s9",
-        "content-type": "application/json"})
+    r = httpx.post(
+        f"{front.base}/mcp?a=1&b=%20",
+        content=b'{"jsonrpc":"2.0","id":1,"method":"x"}',
+        headers={
+            "authorization": f"Bearer {through}",
+            "x-api-key": "key-anna",
+            "x-drop": "1",
+            "connection": "x-drop",
+            "mcp-session-id": "s9",
+            "content-type": "application/json",
+        },
+    )
     assert r.json()["result"] == {"ok": True}
     seen = backend.to("/mcp")[-1]
     assert seen["raw"] == b'{"jsonrpc":"2.0","id":1,"method":"x"}' and seen["query"] == "a=1&b=%20"
@@ -861,8 +1025,7 @@ def test_the_house_rules_follow_the_apps_own(front, through, sse):
 
 
 def test_a_stream_arrives_as_it_is_sent(front, through):
-    with httpx.stream("POST", f"{front.base}/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "stream"},
-                      headers={"authorization": f"Bearer {through}"}) as r:
+    with httpx.stream("POST", f"{front.base}/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "stream"}, headers={"authorization": f"Bearer {through}"}) as r:
         began, chunks = time.monotonic(), []
         for chunk in r.iter_raw():
             chunks.append((chunk, time.monotonic() - began))
@@ -890,14 +1053,31 @@ def test_an_unreachable_upstream(target, backend, tmp_path):
 
 # -- tools from a spec ---------------------------------------------------------------------------------
 
+
 @pytest.fixture(scope="module")
 def tools(pets, ada):
+    """Ada's tools at the OpenAPI service, by name."""
     return {t["name"]: t for t in body_of(pets.rpc("tools/list", token=ada))["result"]["tools"]}
 
 
 def test_which_operations_become_tools(tools):
-    assert set(tools) == {"listPets", "createPet", "getPet", "updatePet", "deletePet", "searchPets", "movePet", "detachOwner", "addPhoto",
-                          "addPhotos", "addNote", "sendForm", "setTags", "getFile", "create_upload"}
+    assert set(tools) == {
+        "listPets",
+        "createPet",
+        "getPet",
+        "updatePet",
+        "deletePet",
+        "searchPets",
+        "movePet",
+        "detachOwner",
+        "addPhoto",
+        "addPhotos",
+        "addNote",
+        "sendForm",
+        "setTags",
+        "getFile",
+        "create_upload",
+    }
 
 
 def test_MCP_TOOLSETS_chooses(target, backend, tmp_path):
@@ -915,16 +1095,25 @@ def test_descriptions(tools):
     assert all("outputSchema" not in t or t["outputSchema"] is None for t in tools.values())
 
 
-@pytest.mark.parametrize("name, reads, destroys, again, world", [
-    ("listPets", True, False, True, False), ("searchPets", True, False, True, False), ("createPet", False, False, False, True),
-    ("updatePet", False, False, True, False), ("deletePet", False, True, True, False), ("detachOwner", False, False, True, False),
-    ("movePet", False, True, True, False)])
+@pytest.mark.parametrize(
+    "name, reads, destroys, again, world",
+    [
+        ("listPets", True, False, True, False),
+        ("searchPets", True, False, True, False),
+        ("createPet", False, False, False, True),
+        ("updatePet", False, False, True, False),
+        ("deletePet", False, True, True, False),
+        ("detachOwner", False, False, True, False),
+        ("movePet", False, True, True, False),
+    ],
+)
 def test_annotations(tools, name, reads, destroys, again, world):
     a = tools[name]["annotations"]
     assert (a["readOnlyHint"], a["destructiveHint"], a["idempotentHint"], a["openWorldHint"]) == (reads, destroys, again, world)
 
 
 def schema(tools, name):
+    """A tool's input schema, and its properties."""
     s = tools[name]["inputSchema"]
     return s, s["properties"]
 
@@ -949,26 +1138,48 @@ def test_inputs(tools):
 
 
 def sent(pets, backend, ada, tool, **arguments):
+    """Call a tool, which must not refuse: the request the app got."""
     backend.requests.clear()
     r = pets.call(ada, tool, **arguments)
     assert not r.get("isError"), r
     return backend.requests[-1]
 
 
-@pytest.mark.parametrize("tool, arguments, method, path, query, body", [
-    ("listPets", {"cursor": "a b&c", "tag": ["x", "y"], "ids": ["1", "2"]}, "GET", "/api/pets",
-     [("cursor", "a b&c"), ("tag", "x"), ("tag", "y"), ("ids", "1,2")], None),
-    ("listPets", {"cursor": None}, "GET", "/api/pets", [], None),
-    ("getPet", {"petId": "a/b c.d"}, "GET", "/api/pets/a%2Fb%20c%2Ed", [], None),
-    ("createPet", {"name": "Rex", "kind": "dog", "breed": "x", "owner": {"name": "A"}}, "POST", "/api/pets", [],
-     {"name": "Rex", "kind": "dog", "breed": "x", "owner": {"name": "A"}}),
-    ("createPet", {"name": "Rex", "kind": "dog", "colour": "red", "age": 3}, "POST", "/api/pets", [],
-     {"name": "Rex", "kind": "dog", "colour": "red", "age": 3}),
-    ("updatePet", {"petId": "p1", "name": None}, "PATCH", "/api/pets/p1", [], {"name": None}),
-    ("movePet", {"id__path": "p1", "id": "p2"}, "PUT", "/api/pets/p1/move", [], {"id": "p2"}),
-    ("setTags", {"body": ["a", "b"]}, "PUT", "/api/pets/tags", [], ["a", "b"]),
-    ("searchPets", {}, "POST", "/api/pets/search", [], {}),
-])
+@pytest.mark.parametrize(
+    "tool, arguments, method, path, query, body",
+    [
+        (
+            "listPets",
+            {"cursor": "a b&c", "tag": ["x", "y"], "ids": ["1", "2"]},
+            "GET",
+            "/api/pets",
+            [("cursor", "a b&c"), ("tag", "x"), ("tag", "y"), ("ids", "1,2")],
+            None,
+        ),
+        ("listPets", {"cursor": None}, "GET", "/api/pets", [], None),
+        ("getPet", {"petId": "a/b c.d"}, "GET", "/api/pets/a%2Fb%20c%2Ed", [], None),
+        (
+            "createPet",
+            {"name": "Rex", "kind": "dog", "breed": "x", "owner": {"name": "A"}},
+            "POST",
+            "/api/pets",
+            [],
+            {"name": "Rex", "kind": "dog", "breed": "x", "owner": {"name": "A"}},
+        ),
+        (
+            "createPet",
+            {"name": "Rex", "kind": "dog", "colour": "red", "age": 3},
+            "POST",
+            "/api/pets",
+            [],
+            {"name": "Rex", "kind": "dog", "colour": "red", "age": 3},
+        ),
+        ("updatePet", {"petId": "p1", "name": None}, "PATCH", "/api/pets/p1", [], {"name": None}),
+        ("movePet", {"id__path": "p1", "id": "p2"}, "PUT", "/api/pets/p1/move", [], {"id": "p2"}),
+        ("setTags", {"body": ["a", "b"]}, "PUT", "/api/pets/tags", [], ["a", "b"]),
+        ("searchPets", {}, "POST", "/api/pets/search", [], {}),
+    ],
+)
 def test_calls(pets, backend, ada, tool, arguments, method, path, query, body):
     r = sent(pets, backend, ada, tool, **arguments)
     assert (r["method"], r["path"]) == (method, path) and httpx.QueryParams(r["query"]).multi_items() == query
@@ -987,10 +1198,18 @@ def test_other_bodies(pets, backend, ada):
     assert r["headers"]["content-type"].startswith("application/x-www-form-urlencoded")
 
 
-@pytest.mark.parametrize("tool, arguments, says", [
-    ("getPet", {"petId": ".."}, "dot segments"), ("getPet", {"petId": "%2e%2e"}, "dot segments"), ("getPet", {"petId": "a/../b"}, "dot segments"),
-    ("getPet", {}, "petId"), ("getPet", {"petId": "p1", "x": 1}, "x"), ("listPets", {"X-Api-Key": "key-anna"}, "X-Api-Key"),
-    ("setTags", {"body": [], "more": 1}, "more")])
+@pytest.mark.parametrize(
+    "tool, arguments, says",
+    [
+        ("getPet", {"petId": ".."}, "dot segments"),
+        ("getPet", {"petId": "%2e%2e"}, "dot segments"),
+        ("getPet", {"petId": "a/../b"}, "dot segments"),
+        ("getPet", {}, "petId"),
+        ("getPet", {"petId": "p1", "x": 1}, "x"),
+        ("listPets", {"X-Api-Key": "key-anna"}, "X-Api-Key"),
+        ("setTags", {"body": [], "more": 1}, "more"),
+    ],
+)
 def test_calls_that_are_never_sent(pets, backend, ada, tool, arguments, says):
     backend.requests.clear()
     r = pets.call(ada, tool, **arguments)
@@ -998,35 +1217,60 @@ def test_calls_that_are_never_sent(pets, backend, ada, tool, arguments, says):
 
 
 def param(name, where, schema, **more):
-    return {"name": name, "in": where, "schema": {"type": "object" if schema == "object" else schema, **({"items": {}} if schema == "array" else {})},
-            **({"required": True} if where == "path" else {}), **more}
+    """A parameter of the spec in `where`, of this type; a path parameter is required."""
+    return {
+        "name": name,
+        "in": where,
+        "schema": {"type": "object" if schema == "object" else schema, **({"items": {}} if schema == "array" else {})},
+        **({"required": True} if where == "path" else {}),
+        **more,
+    }
 
 
 LIST, PAIRS = ["a b", "c,d"], {"x": "1", "y": True}
 STYLES = [  # parameter, its value, what arrives (path, query or header)
-    (param("p", "path", "array"), LIST, "a%20b,c%2Cd"), (param("p", "path", "object"), PAIRS, "x,1,y,true"),
-    (param("p", "path", "object", explode=True), PAIRS, "x=1,y=true"), (param("p", "path", "string", style="label"), "v.1", ".v%2E1"),
-    (param("p", "path", "array", style="label"), ["a", "b"], ".a,b"), (param("p", "path", "array", style="label", explode=True), ["a", "b"], ".a.b"),
-    (param("p", "path", "string", style="matrix"), "v", ";p=v"), (param("p", "path", "array", style="matrix", explode=True), ["a", "b"], ";p=a;p=b"),
-    (param("p", "path", "object", style="matrix"), PAIRS, ";p=x,1,y,true"), (param("p", "path", "string"), "a/b?c#d", "a%2Fb%3Fc%23d"),
-    (param("q", "query", "array"), LIST, [("q", "a b"), ("q", "c,d")]), (param("q", "query", "array", explode=False), ["a", "b"], [("q", "a,b")]),
-    (param("q", "query", "array", explode=False), [], []), (param("q", "query", "array", style="pipeDelimited"), ["a", "b"], [("q", "a|b")]),
-    (param("q", "query", "array", style="spaceDelimited"), ["a", "b"], [("q", "a b")]), (param("q", "query", "boolean"), False, [("q", "false")]),
-    (param("q", "query", "object"), PAIRS, [("x", "1"), ("y", "true")]), (param("q", "query", "object", explode=False), PAIRS, [("q", "x,1,y,true")]),
-    (param("q", "query", "object", style="deepObject"), PAIRS, [("q[x]", "1"), ("q[y]", "true")]), (param("q", "query", "string"), None, []),
-    (param("q", "query", "string"), "a&b=c+d ü", [("q", "a&b=c+d ü")]), (param("X-H", "header", "array"), ["a", "b"], "a,b"),
-    (param("X-H", "header", "object", explode=True), PAIRS, "x=1,y=true"), (param("X-H", "header", "boolean"), True, "true"),
-    (param("c", "cookie", "string"), "a b;c", "c=a%20b%3Bc"), (param("c", "cookie", "array"), ["a", "b"], "c=a; c=b"),
-    (param("c", "cookie", "array", explode=False), ["a", "b,c"], "c=a,b%2Cc"), (param("c", "cookie", "object", explode=False), {"x": "1"}, "c=x,1")]
+    (param("p", "path", "array"), LIST, "a%20b,c%2Cd"),
+    (param("p", "path", "object"), PAIRS, "x,1,y,true"),
+    (param("p", "path", "object", explode=True), PAIRS, "x=1,y=true"),
+    (param("p", "path", "string", style="label"), "v.1", ".v%2E1"),
+    (param("p", "path", "array", style="label"), ["a", "b"], ".a,b"),
+    (param("p", "path", "array", style="label", explode=True), ["a", "b"], ".a.b"),
+    (param("p", "path", "string", style="matrix"), "v", ";p=v"),
+    (param("p", "path", "array", style="matrix", explode=True), ["a", "b"], ";p=a;p=b"),
+    (param("p", "path", "object", style="matrix"), PAIRS, ";p=x,1,y,true"),
+    (param("p", "path", "string"), "a/b?c#d", "a%2Fb%3Fc%23d"),
+    (param("q", "query", "array"), LIST, [("q", "a b"), ("q", "c,d")]),
+    (param("q", "query", "array", explode=False), ["a", "b"], [("q", "a,b")]),
+    (param("q", "query", "array", explode=False), [], []),
+    (param("q", "query", "array", style="pipeDelimited"), ["a", "b"], [("q", "a|b")]),
+    (param("q", "query", "array", style="spaceDelimited"), ["a", "b"], [("q", "a b")]),
+    (param("q", "query", "boolean"), False, [("q", "false")]),
+    (param("q", "query", "object"), PAIRS, [("x", "1"), ("y", "true")]),
+    (param("q", "query", "object", explode=False), PAIRS, [("q", "x,1,y,true")]),
+    (param("q", "query", "object", style="deepObject"), PAIRS, [("q[x]", "1"), ("q[y]", "true")]),
+    (param("q", "query", "string"), None, []),
+    (param("q", "query", "string"), "a&b=c+d ü", [("q", "a&b=c+d ü")]),
+    (param("X-H", "header", "array"), ["a", "b"], "a,b"),
+    (param("X-H", "header", "object", explode=True), PAIRS, "x=1,y=true"),
+    (param("X-H", "header", "boolean"), True, "true"),
+    (param("c", "cookie", "string"), "a b;c", "c=a%20b%3Bc"),
+    (param("c", "cookie", "array"), ["a", "b"], "c=a; c=b"),
+    (param("c", "cookie", "array", explode=False), ["a", "b,c"], "c=a,b%2Cc"),
+    (param("c", "cookie", "object", explode=False), {"x": "1"}, "c=x,1"),
+]
 
 
 @pytest.fixture(scope="module")
 def styled(target, backend, tmp_path_factory):
+    """A service whose spec has one operation per parameter style of STYLES."""
     tmp = tmp_path_factory.mktemp("styles")
-    paths = {f"/styles/{i}" + ("/{p}" if p["in"] == "path" else ""): {"get": {"operationId": f"style{i}", "parameters": [p], "responses": {}}}
-             for i, (p, _, _) in enumerate(STYLES)}
-    (tmp / "styles.yaml").write_text(json.dumps({"overlay": "1.0.0", "info": {"title": "t", "version": "1"},
-                                                 "actions": [{"target": "$.paths", "update": paths}]}))
+    paths = {
+        f"/styles/{i}" + ("/{p}" if p["in"] == "path" else ""): {"get": {"operationId": f"style{i}", "parameters": [p], "responses": {}}}
+        for i, (p, _, _) in enumerate(STYLES)
+    }
+    (tmp / "styles.yaml").write_text(
+        json.dumps({"overlay": "1.0.0", "info": {"title": "t", "version": "1"}, "actions": [{"target": "$.paths", "update": paths}]})
+    )
     c = config(backend.url)
     c["openapi"] = {**c["openapi"], "overlays": ["styles.yaml"], "toolsets": ["styles"]}
     with running(target, c, backend, tmp) as s:
@@ -1066,21 +1310,34 @@ def test_files(pets, ada):
     assert big["isError"] and "limit of 1000 bytes" in big["content"][0]["text"]
 
 
-@pytest.mark.parametrize("token, id, says", [
-    ("key-nope", "text", ["Pets no longer accepts this login (GET /files/text)", "sign in again"]),
-    ("key-ada", "forbidden", ["Pets refused GET /files/forbidden (HTTP 403): not yours", "permission"]),
-    ("key-ada", "gone", ["404", "no such file"])])
-def test_refusals_of_the_app(pets, token, id, says):
-    r = pets.call(token, "getFile", id=id)
+@pytest.mark.parametrize(
+    "token, file_id, says",
+    [
+        ("key-nope", "text", ["Pets no longer accepts this login (GET /files/text)", "sign in again"]),
+        ("key-ada", "forbidden", ["Pets refused GET /files/forbidden (HTTP 403): not yours", "permission"]),
+        ("key-ada", "gone", ["404", "no such file"]),
+    ],
+)
+def test_refusals_of_the_app(pets, token, file_id, says):
+    r = pets.call(token, "getFile", id=file_id)
     assert r["isError"] and all(s in r["content"][0]["text"] for s in says), r
 
 
 def test_overlays(target, backend, tmp_path):
-    (tmp_path / "fix.yaml").write_text(json.dumps({"overlay": "1.0.0", "info": {"title": "t", "version": "1"}, "actions": [
-        {"target": "$.paths['/broken']", "remove": True},
-        {"target": "$.paths['/pets'].get", "update": {"summary": "Patched.", "parameters": [fake.query("extra")]}},
-        {"target": "$.paths.*.get.parameters[?(@.name == 'tag')]", "update": {"description": "Which tags."}},
-        {"target": "$.paths['/nowhere']", "update": {"x": 1}}]}))
+    (tmp_path / "fix.yaml").write_text(
+        json.dumps(
+            {
+                "overlay": "1.0.0",
+                "info": {"title": "t", "version": "1"},
+                "actions": [
+                    {"target": "$.paths['/broken']", "remove": True},
+                    {"target": "$.paths['/pets'].get", "update": {"summary": "Patched.", "parameters": [fake.query("extra")]}},
+                    {"target": "$.paths.*.get.parameters[?(@.name == 'tag')]", "update": {"description": "Which tags."}},
+                    {"target": "$.paths['/nowhere']", "update": {"x": 1}},
+                ],
+            }
+        )
+    )
     c = config(backend.url)
     c["openapi"] = {**c["openapi"], "overlays": ["fix.yaml"], "toolsets": None}
     with running(target, c, backend, tmp_path) as s:
@@ -1091,13 +1348,20 @@ def test_overlays(target, backend, tmp_path):
 
 
 def startup_error(s) -> str:
+    """The text of the tool a service shows when it started without its spec."""
     r = body_of(s.rpc("tools/call", {"name": "startup_error", "arguments": {}}, token="x"))["result"]
     return r["content"][0]["text"]
 
 
-@pytest.mark.parametrize("change, says", [
-    ({"spec": {"url": "URL/nothing", "wait": 0}}, "answered HTTP 401"), ({"overlays": ["missing.yaml"]}, "missing.yaml"),
-    ({"headers": {"X": "{spec.info.nope}"}}, "info.nope"), ({"headers": {"X": {"value": "{spec.info.version}", "match": "^(x)"}}}, "does not match")])
+@pytest.mark.parametrize(
+    "change, says",
+    [
+        ({"spec": {"url": "URL/nothing", "wait": 0}}, "answered HTTP 401"),
+        ({"overlays": ["missing.yaml"]}, "missing.yaml"),
+        ({"headers": {"X": "{spec.info.nope}"}}, "info.nope"),
+        ({"headers": {"X": {"value": "{spec.info.version}", "match": "^(x)"}}}, "does not match"),
+    ],
+)
 def test_a_start_that_failed_explains_itself(target, backend, tmp_path, change, says):
     c = config(backend.url)
     c["openapi"] = {**c["openapi"], **json.loads(json.dumps(change).replace("URL", backend.url))}
@@ -1108,8 +1372,10 @@ def test_a_start_that_failed_explains_itself(target, backend, tmp_path, change, 
 def test_a_version_route_with_a_bundled_spec(target, backend, tmp_path):
     (tmp_path / "bundled.yaml").write_text(json.dumps(fake.SPEC))
     c = config(backend.url)
-    for spec in ({"version_url": f"{backend.url}/version", "version_header": "X-Version", "template": f"{backend.url}/openapi.json?v={{version}}", "wait": 0},
-                 {"version_url": f"{backend.url}/nothing", "template": "http://localhost:9/{version}", "bundled": "bundled.yaml", "wait": 0}):
+    for spec in (
+        {"version_url": f"{backend.url}/version", "version_header": "X-Version", "template": f"{backend.url}/openapi.json?v={{version}}", "wait": 0},
+        {"version_url": f"{backend.url}/nothing", "template": "http://localhost:9/{version}", "bundled": "bundled.yaml", "wait": 0},
+    ):
         c["openapi"]["spec"] = spec
         backend.requests.clear()
         with running(target, c, backend, tmp_path) as s:
@@ -1126,13 +1392,17 @@ def test_allowed_hosts(target, backend, tmp_path):
 
 # -- files into the app ---------------------------------------------------------------------------------
 
+
 def parts(request) -> list[tuple[str, str | None, bytes]]:
+    """A multipart request's parts: each one's field name, file name and bytes."""
     from email.parser import BytesParser
+
     m = BytesParser().parsebytes(b"content-type: " + request["headers"]["content-type"].encode() + b"\r\n\r\n" + request["raw"])
     return [(p.get_param("name", header="content-disposition"), p.get_filename(), p.get_payload(decode=True)) for p in m.get_payload()]
 
 
 def b64(data: bytes) -> str:
+    """The bytes in base64, as a tool takes them."""
     return base64.b64encode(data).decode()
 
 
@@ -1143,14 +1413,23 @@ def test_a_file_from_the_conversation(pets, backend, ada):
     assert sorted(parts(sent(pets, backend, ada, "addPhotos", petId="p1", filename="a", content_base64=b64(b"x")))) == [("photos", "a", b"x")]
 
 
-@pytest.mark.parametrize("arguments, says", [
-    ({}, "Give either content_base64 or url."), ({"content_base64": "eA=="}, "needs a filename"),
-    ({"filename": "a", "content_base64": "!!"}, "not valid base64"), ({"filename": "a", "content_base64": "eA==", "url": "https://x/"}, "Give either"),
-    ({"filename": "a", "content_base64": b64(b"x" * 2001)}, "limit of 2000 bytes"),
-    ({"filename": "a", "content_base64": "eA==", "other": 1}, "takes no other"),
-    ({"url": "http://files.example/a"}, "must be https on one of"), ({"url": "https://evil.example/a"}, "must be https on one of"),
-    ({"url": "https://u@files.example/a"}, "must be https on one of"), ({"url": "https://files.example:8443/a"}, "must be https on one of"),
-    ({"url": "https://localhost/a"}, "does not download from (private or local)"), ({"url": "https://files.example/a"}, "could not be resolved")])
+@pytest.mark.parametrize(
+    "arguments, says",
+    [
+        ({}, "Give either content_base64 or url."),
+        ({"content_base64": "eA=="}, "needs a filename"),
+        ({"filename": "a", "content_base64": "!!"}, "not valid base64"),
+        ({"filename": "a", "content_base64": "eA==", "url": "https://x/"}, "Give either"),
+        ({"filename": "a", "content_base64": b64(b"x" * 2001)}, "limit of 2000 bytes"),
+        ({"filename": "a", "content_base64": "eA==", "other": 1}, "takes no other"),
+        ({"url": "http://files.example/a"}, "must be https on one of"),
+        ({"url": "https://evil.example/a"}, "must be https on one of"),
+        ({"url": "https://u@files.example/a"}, "must be https on one of"),
+        ({"url": "https://files.example:8443/a"}, "must be https on one of"),
+        ({"url": "https://localhost/a"}, "does not download from (private or local)"),
+        ({"url": "https://files.example/a"}, "could not be resolved"),
+    ],
+)
 def test_files_that_are_refused(pets, backend, ada, arguments, says):
     backend.requests.clear()
     r = pets.call(ada, "addPhoto", petId="p1", **arguments)
@@ -1167,9 +1446,14 @@ def test_without_hosts_there_is_no_url(target, backend, tmp_path):
 
 
 def upload(s, token, operation="addPhoto", params=None, **kw):
+    """Send a file to the upload route of an operation, with its other arguments in the query."""
     headers = {"authorization": f"Bearer {token}"} if token else {}
-    return httpx.post(f"{s.base}/upload/{operation}", headers=headers, params={"petId": "p1"} if params is None else params,
-                      **(kw or {"files": {"file": ("a.png", fake.PNG)}}))
+    return httpx.post(
+        f"{s.base}/upload/{operation}",
+        headers=headers,
+        params={"petId": "p1"} if params is None else params,
+        **(kw or {"files": {"file": ("a.png", fake.PNG)}}),
+    )
 
 
 @pytest.mark.parametrize("raw", [False, True])
@@ -1181,12 +1465,20 @@ def test_the_upload_route(pets, backend, ada, raw):
     assert sorted(parts(seen)) == sorted([("photo", "a.png", fake.PNG), ("kind", None, b"photo"), ("title", None, b"T")])
 
 
-@pytest.mark.parametrize("kw, status", [
-    ({"token": None}, 401), ({"token": "key-ada", "operation": "listPets"}, 404), ({"token": "key-ada", "params": {}}, 400),
-    ({"token": "key-ada", "params": {"petId": "p1", "x": "1"}}, 400), ({"token": "key-ada", "data": {"title": "T"}}, 400),
-    ({"token": "key-ada", "files": {"file": ("a", b"x")}, "data": {"other": "1"}}, 400),
-    ({"token": "key-ada", "files": [("a", ("a", b"x")), ("b", ("b", b"y"))]}, 400),
-    ({"token": "key-ada", "files": {"file": ("a", b"x" * 9000)}}, 413), ({"token": "key-nope"}, 403)])
+@pytest.mark.parametrize(
+    "kw, status",
+    [
+        ({"token": None}, 401),
+        ({"token": "key-ada", "operation": "listPets"}, 404),
+        ({"token": "key-ada", "params": {}}, 400),
+        ({"token": "key-ada", "params": {"petId": "p1", "x": "1"}}, 400),
+        ({"token": "key-ada", "data": {"title": "T"}}, 400),
+        ({"token": "key-ada", "files": {"file": ("a", b"x")}, "data": {"other": "1"}}, 400),
+        ({"token": "key-ada", "files": [("a", ("a", b"x")), ("b", ("b", b"y"))]}, 400),
+        ({"token": "key-ada", "files": {"file": ("a", b"x" * 9000)}}, 413),
+        ({"token": "key-nope"}, 403),
+    ],
+)
 def test_uploads_that_are_refused(pets, backend, kw, status):
     backend.requests.clear()
     assert upload(pets, **kw).status_code == status
@@ -1194,6 +1486,7 @@ def test_uploads_that_are_refused(pets, backend, kw, status):
 
 
 # -- uploads by URL ----------------------------------------------------------------------------------------
+
 
 def test_an_upload_by_url(pets, backend, ada):
     assert pets.call(ada, "create_upload", filename="a.png", other=1)["isError"]
@@ -1249,14 +1542,19 @@ def test_create_upload_is_there_for_uploads_only(target, backend, tmp_path):
         with running(target, c, backend, tmp_path / where) as s:
             listed = {t["name"]: t for t in body_of(s.rpc("tools/list", token="key-ada"))["result"]["tools"]}
         return {n: "upload_id" in t["inputSchema"].get("properties", {}) for n, t in listed.items()}
+
     form = {"requestBody": {"content": {"multipart/form-data": {"schema": {"type": "object", "properties": {"f": {"type": "string", "format": "binary"}}}}}}}
     spec = {"openapi": "3.0.3", "info": {"title": "t", "version": "1"}, "paths": {"/a": {"post": {"operationId": "add", "responses": {}, **form}}}}
     assert names(spec, "both") == {"add": True, "create_upload": False}
-    assert names({**spec, "paths": {**spec["paths"], "/b": {"post": {"operationId": "create_upload", "responses": {}}}}}, "own") == {"add": False, "create_upload": False}
+    assert names({**spec, "paths": {**spec["paths"], "/b": {"post": {"operationId": "create_upload", "responses": {}}}}}, "own") == {
+        "add": False,
+        "create_upload": False,
+    }
     assert names({**spec, "paths": {"/c": {"get": {"operationId": "look", "responses": {}}}}}, "none") == {"look": False}
 
 
 # -- the config file -------------------------------------------------------------------------------------
+
 
 def test_check_accepts(target, backend, tmp_path):
     r = check(target, config(backend.url), tmp_path)
@@ -1265,6 +1563,8 @@ def test_check_accepts(target, backend, tmp_path):
 
 
 def changed(**at):
+    """A change to a config: each `a__b__0__c=value` sets that place, and a value None removes it."""
+
     def change(c):
         for path, value in at.items():
             *keys, last = path.split("__")
@@ -1276,11 +1576,17 @@ def changed(**at):
             else:
                 node[last] = value
         return c
+
     return change
 
 
-APP = {"authorize_url": "https://a/authorize", "token": {"url": "https://a/token"}, "client_id": "x", "take": {"user": "user", "token": "access_token"},
-       "allowed_users": ["a"]}
+APP = {
+    "authorize_url": "https://a/authorize",
+    "token": {"url": "https://a/token"},
+    "client_id": "x",
+    "take": {"user": "user", "token": "access_token"},
+    "allowed_users": ["a"],
+}
 GOOD_LOGIN = {"oidc": {"issuer": "https://a/", "client_id": "x", "allowed_users": ["a"]}}
 BAD = {
     "both targets": (changed(upstream="http://x/mcp", icons=None), "exactly one of upstream or openapi"),
@@ -1299,30 +1605,72 @@ BAD = {
     "bad placeholder": (changed(upstream_headers={"X": "{api_key"}), "upstream_headers"),
     "unknown function": (changed(vars={"a": {"rot13": "{api_key}"}}), "vars.a"),
     "revoke takes a pasted key": (changed(revoke__url="http://x/"), "would also revoke a key the person pasted"),
-    "static with users": (lambda c: {**c, "login": {"users": "a:$argon2id$x"}, "revoke": None, "upstream_headers": {}, "fields": c["fields"][:1]},
-                          "static_tokens can't be used with login.users"),
+    "static with users": (
+        lambda c: {**c, "login": {"users": "a:$argon2id$x"}, "revoke": None, "upstream_headers": {}, "fields": c["fields"][:1]},
+        "static_tokens can't be used with login.users",
+    ),
     "plain password": (lambda c: {**c, "login": {"users": "a:pw"}, "revoke": None, "upstream_headers": {}, "static_tokens": None}, "not argon2id"),
     "no users": (lambda c: {**c, "login": {"users": ""}, "revoke": None, "upstream_headers": {}, "static_tokens": None}, "holds no users"),
     "everyone": (changed(login__oidc={"issuer": "https://a/", "client_id": "x"}), "allowed_groups or allowed_users"),
-    "renew with the access token": (lambda c: {**c, "login": {"oidc": {**GOOD_LOGIN["oidc"], "credential": {
-        "token": "t", "variable": "api_key", "renew": True, "request": {"url": "https://a/t", "headers": {"Authorization": "Bearer {access_token}"}}}}},
-        "fields": [], "revoke": None, "static_tokens": None}, "login.oidc.credential.renew: the request uses {access_token}"),
-    "fields with a provider alone": (lambda c: {**c, "login": GOOD_LOGIN, "revoke": None, "static_tokens": None, "upstream_headers": {}},
-                                     "fields can't be used with login.oidc alone"),
-    "link without a form": (lambda c: {**c, "login": {"oidc": {**GOOD_LOGIN["oidc"], "link": True}}, "fields": [], "revoke": None,
-                                       "static_tokens": None, "upstream_headers": {}}, "login.oidc.link needs a form"),
-    "app for everyone": (lambda c: {**c, "login": {"app": {**APP, "allowed_users": []}}, "fields": [], "revoke": None, "static_tokens": None,
-                                    "upstream_headers": {}}, "login.app needs allowed_groups or allowed_users"),
-    "app without a credential": (lambda c: {**c, "login": {"app": {**APP, "take": {"user": "user"}}}, "fields": [], "revoke": None,
-                                            "static_tokens": None, "upstream_headers": {}}, "take needs the credential besides user"),
-    "app without who": (lambda c: {**c, "login": {"app": {**APP, "take": {"token": "access_token"}}}, "fields": [], "revoke": None,
-                                   "static_tokens": None, "upstream_headers": {}}, "take needs user"),
-    "app groups without where": (lambda c: {**c, "login": {"app": {**APP, "allowed_groups": ["g"]}}, "fields": [], "revoke": None,
-                                            "static_tokens": None, "upstream_headers": {}}, "allowed_groups needs groups"),
-    "app and oidc": (lambda c: {**c, "login": {"app": APP, **GOOD_LOGIN}, "fields": [], "revoke": None, "static_tokens": None,
-                                "upstream_headers": {}}, "one of oidc, app or email"),
-    "fields with the app alone": (lambda c: {**c, "login": {"app": APP}, "revoke": None, "static_tokens": None, "upstream_headers": {}},
-                                  "fields can't be used with login.app alone"),
+    "renew with the access token": (
+        lambda c: {
+            **c,
+            "login": {
+                "oidc": {
+                    **GOOD_LOGIN["oidc"],
+                    "credential": {
+                        "token": "t",
+                        "variable": "api_key",
+                        "renew": True,
+                        "request": {"url": "https://a/t", "headers": {"Authorization": "Bearer {access_token}"}},
+                    },
+                }
+            },
+            "fields": [],
+            "revoke": None,
+            "static_tokens": None,
+        },
+        "login.oidc.credential.renew: the request uses {access_token}",
+    ),
+    "fields with a provider alone": (
+        lambda c: {**c, "login": GOOD_LOGIN, "revoke": None, "static_tokens": None, "upstream_headers": {}},
+        "fields can't be used with login.oidc alone",
+    ),
+    "link without a form": (
+        lambda c: {**c, "login": {"oidc": {**GOOD_LOGIN["oidc"], "link": True}}, "fields": [], "revoke": None, "static_tokens": None, "upstream_headers": {}},
+        "login.oidc.link needs a form",
+    ),
+    "app for everyone": (
+        lambda c: {**c, "login": {"app": {**APP, "allowed_users": []}}, "fields": [], "revoke": None, "static_tokens": None, "upstream_headers": {}},
+        "login.app needs allowed_groups or allowed_users",
+    ),
+    "app without a credential": (
+        lambda c: {**c, "login": {"app": {**APP, "take": {"user": "user"}}}, "fields": [], "revoke": None, "static_tokens": None, "upstream_headers": {}},
+        "take needs the credential besides user",
+    ),
+    "app without who": (
+        lambda c: {
+            **c,
+            "login": {"app": {**APP, "take": {"token": "access_token"}}},
+            "fields": [],
+            "revoke": None,
+            "static_tokens": None,
+            "upstream_headers": {},
+        },
+        "take needs user",
+    ),
+    "app groups without where": (
+        lambda c: {**c, "login": {"app": {**APP, "allowed_groups": ["g"]}}, "fields": [], "revoke": None, "static_tokens": None, "upstream_headers": {}},
+        "allowed_groups needs groups",
+    ),
+    "app and oidc": (
+        lambda c: {**c, "login": {"app": APP, **GOOD_LOGIN}, "fields": [], "revoke": None, "static_tokens": None, "upstream_headers": {}},
+        "one of oidc, app or email",
+    ),
+    "fields with the app alone": (
+        lambda c: {**c, "login": {"app": APP}, "revoke": None, "static_tokens": None, "upstream_headers": {}},
+        "fields can't be used with login.app alone",
+    ),
     "upstream check with openapi": (lambda c: {**c, "login": {"upstream": {}}, "revoke": None}, "with openapi use login.verify"),
     "credential in a static header": (changed(openapi__headers={"authorization": "x"}), "carries the person's credential"),
     "no spec source": (changed(openapi__spec={"wait": 1}), "spec needs url"),
@@ -1359,12 +1707,18 @@ def test_check_reads_variables_as_they_are(target, tmp_path):
     assert check(target, "a: [", tmp_path).returncode == 1
 
 
-@pytest.mark.parametrize("env, says", [({"MCP_BASE_URL": ""}, "MCP_BASE_URL"), ({"MCP_OAUTH_SECRET": ""}, "MCP_OAUTH_SECRET"),
-                                       ({"MCP_BASE_URL": "http://pets.example"}, "not a valid OAuth issuer"), ({"MCP_PORT": "x"}, "MCP_PORT")])
+@pytest.mark.parametrize(
+    "env, says",
+    [
+        ({"MCP_BASE_URL": ""}, "MCP_BASE_URL"),
+        ({"MCP_OAUTH_SECRET": ""}, "MCP_OAUTH_SECRET"),
+        ({"MCP_BASE_URL": "http://pets.example"}, "not a valid OAuth issuer"),
+        ({"MCP_PORT": "x"}, "MCP_PORT"),
+    ],
+)
 def test_a_start_without_its_settings(target, backend, tmp_path, env, says):
-    with pytest.raises(AssertionError, match=says):
-        with running(target, proxy(backend.url), backend, tmp_path, **env):
-            pass
+    with pytest.raises(AssertionError, match=says), running(target, proxy(backend.url), backend, tmp_path, **env):
+        pass
 
 
 def test_an_operation_with_an_upload_id_of_its_own_keeps_it(target, backend, tmp_path):
@@ -1374,9 +1728,13 @@ def test_an_operation_with_an_upload_id_of_its_own_keeps_it(target, backend, tmp
 
     def op(name, **more):
         return {"post": {**form(**more)["post"], "operationId": name}}
+
     own = {"/own": op("own", upload_id={"type": "string"})}
-    for where, paths, offered in (("alone", own, False), ("beside", {**own, "/a": op("add")}, True),
-                                  ("theirs", {**own, "/c": {"post": {"operationId": "create_upload", "responses": {}}}}, False)):
+    for where, paths, offered in (
+        ("alone", own, False),
+        ("beside", {**own, "/a": op("add")}, True),
+        ("theirs", {**own, "/c": {"post": {"operationId": "create_upload", "responses": {}}}}, False),
+    ):
         (tmp_path / where).mkdir()
         (tmp_path / where / "spec.json").write_text(json.dumps({"openapi": "3.0.3", "info": {"title": "t", "version": "1"}, "paths": paths}))
         c = config(backend.url)
@@ -1401,16 +1759,28 @@ def test_an_upload_id_is_a_text(pets, ada, given):
 def test_a_fastapi_file_field_is_a_file(target, backend, tmp_path):
     """OpenAPI 3.1 as FastAPI writes it: a file is `contentMediaType`, not `format: binary`; with a `contentEncoding` it is text."""
     octets = {"type": "string", "contentMediaType": "application/octet-stream"}
-    body = {"type": "object", "required": ["file"], "properties": {
-        "file": {**octets, "title": "File"}, "note": {"type": "string", "contentMediaType": "text/plain", "contentEncoding": "base64"}}}
+    body = {
+        "type": "object",
+        "required": ["file"],
+        "properties": {"file": {**octets, "title": "File"}, "note": {"type": "string", "contentMediaType": "text/plain", "contentEncoding": "base64"}},
+    }
     many = {"type": "object", "properties": {"files": {"type": "array", "items": octets}}}
 
     def op(name, schema):
-        return {"post": {"operationId": name, "responses": {}, "requestBody": {
-            "required": True, "content": {"multipart/form-data": {"schema": {"$ref": f"#/components/schemas/{schema}"}}}}}}
-    spec = {"openapi": "3.1.0", "info": {"title": "t", "version": "1"},
-            "paths": {"/one": op("one", "Body_one"), "/many": op("many", "Body_many")},
-            "components": {"schemas": {"Body_one": body, "Body_many": many}}}
+        return {
+            "post": {
+                "operationId": name,
+                "responses": {},
+                "requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {"$ref": f"#/components/schemas/{schema}"}}}},
+            }
+        }
+
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "t", "version": "1"},
+        "paths": {"/one": op("one", "Body_one"), "/many": op("many", "Body_many")},
+        "components": {"schemas": {"Body_one": body, "Body_many": many}},
+    }
     (tmp_path / "spec.json").write_text(json.dumps(spec))
     c = config(backend.url)
     c["openapi"] = {"spec": {"file": "spec.json"}, "api_url": f"{backend.url}/api"}
