@@ -79,7 +79,7 @@ test.each([
   ["without --days, for the default 90 days", [], 90],
   ["with --days 7, for 7 days", ["--days", "7"], 7],
   ["with --days none, for no expiry", ["--days", "none"], null],
-])("token %s prints a token for an address on the list", async (_, days, expected) => {
+])("token %s prints a token for an address on the list", async (_when, days, expected) => {
   appEnv();
   const file = join(freshDir("cli"), "auth.sqlite");
   const r = await run(["token", ...TOKEN_ARGS, "--file", file, ...days]);
