@@ -7,13 +7,16 @@ package jsonv
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -205,21 +208,146 @@ func Equal(a, b any) bool {
 
 // -- reading -------------------------------------------------------------------------------------------
 
-// Decode reads one JSON document as Python's json.loads does.
+// Decode reads one JSON document as Python's json.loads does with a str: NaN, Infinity and -Infinity are numbers, and
+// anything after the value but whitespace is an error ("Extra data").
 func Decode(data []byte) (any, error) {
+	data, nonFinite := nonFinite(data)
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
-	v, err := value(d, 0)
+	r := reader{d, nonFinite}
+	v, err := r.value(0)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := d.Token(); err == nil {
+	if _, err := d.Token(); err != io.EOF {
 		return nil, errors.New("extra data after the JSON value")
 	}
 	return v, nil
 }
 
-func value(d *json.Decoder, depth int) (any, error) {
+// DecodeBytes reads one JSON document as Python's json.loads does with bytes: the encoding is found as Python finds it
+// (a UTF-8 byte order mark is skipped, UTF-16 and UTF-32 are read), then as Decode.
+func DecodeBytes(data []byte) (any, error) {
+	text, err := pyDecodeText(data)
+	if err != nil {
+		return nil, err
+	}
+	return Decode(text)
+}
+
+// pyDecodeText is the bytes as UTF-8, in the encoding Python's json.detect_encoding names.
+func pyDecodeText(b []byte) ([]byte, error) {
+	switch {
+	case bytes.HasPrefix(b, []byte{0, 0, 0xfe, 0xff}):
+		return utf32(b[4:], binary.BigEndian)
+	case bytes.HasPrefix(b, []byte{0xff, 0xfe, 0, 0}):
+		return utf32(b[4:], binary.LittleEndian)
+	case bytes.HasPrefix(b, []byte{0xfe, 0xff}):
+		return utf16Text(b[2:], binary.BigEndian)
+	case bytes.HasPrefix(b, []byte{0xff, 0xfe}):
+		return utf16Text(b[2:], binary.LittleEndian)
+	case bytes.HasPrefix(b, []byte{0xef, 0xbb, 0xbf}):
+		return b[3:], nil
+	case len(b) >= 4 && b[0] == 0 && b[1] != 0:
+		return utf16Text(b, binary.BigEndian)
+	case len(b) >= 4 && b[0] == 0:
+		return utf32(b, binary.BigEndian)
+	case len(b) >= 4 && b[1] == 0 && (b[2] != 0 || b[3] != 0):
+		return utf16Text(b, binary.LittleEndian)
+	case len(b) >= 4 && b[1] == 0:
+		return utf32(b, binary.LittleEndian)
+	case len(b) == 2 && b[0] == 0:
+		return utf16Text(b, binary.BigEndian)
+	case len(b) == 2 && b[1] == 0:
+		return utf16Text(b, binary.LittleEndian)
+	}
+	return b, nil
+}
+
+func utf16Text(b []byte, order binary.ByteOrder) ([]byte, error) {
+	if len(b)%2 != 0 {
+		return nil, errors.New("truncated UTF-16")
+	}
+	units := make([]uint16, len(b)/2)
+	for i := range units {
+		units[i] = order.Uint16(b[2*i:])
+	}
+	return []byte(string(utf16.Decode(units))), nil
+}
+
+func utf32(b []byte, order binary.ByteOrder) ([]byte, error) {
+	if len(b)%4 != 0 {
+		return nil, errors.New("truncated UTF-32")
+	}
+	var out strings.Builder
+	for i := 0; i < len(b); i += 4 {
+		r := order.Uint32(b[i:])
+		if r > unicode.MaxRune {
+			return nil, errors.New("not UTF-32")
+		}
+		out.WriteRune(rune(r))
+	}
+	return []byte(out.String()), nil
+}
+
+// nonFinite finds NaN, Infinity and -Infinity outside strings, which encoding/json refuses: each becomes 0 or -0 padded
+// with spaces to its length, and the map has it by its offset, so the reader gives the number back as Python spells it.
+func nonFinite(data []byte) ([]byte, map[int64]Number) {
+	var found map[int64]Number
+	var out []byte
+	inString := false
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		if inString {
+			switch c {
+			case '\\':
+				i++
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			continue
+		}
+		if i > 0 && partOfLiteral(data[i-1]) {
+			continue
+		}
+		for _, word := range []string{"NaN", "Infinity", "-Infinity"} {
+			if !bytes.HasPrefix(data[i:], []byte(word)) {
+				continue
+			}
+			if out == nil {
+				out, found = bytes.Clone(data), map[int64]Number{}
+			}
+			zero := "0"
+			if word[0] == '-' {
+				zero = "-0"
+			}
+			copy(out[i:], zero+strings.Repeat(" ", len(word)-len(zero)))
+			found[int64(i)] = Number(word)
+			i += len(word) - 1
+			break
+		}
+	}
+	if out == nil {
+		return data, nil
+	}
+	return out, found
+}
+
+func partOfLiteral(c byte) bool {
+	return c == '-' || c == '+' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+type reader struct {
+	d         *json.Decoder
+	nonFinite map[int64]Number
+}
+
+func (r reader) value(depth int) (any, error) {
+	d := r.d
 	if depth > 10000 {
 		return nil, errors.New("nested too deep")
 	}
@@ -237,7 +365,7 @@ func value(d *json.Decoder, depth int) (any, error) {
 				if err != nil {
 					return nil, err
 				}
-				v, err := value(d, depth+1)
+				v, err := r.value(depth + 1)
 				if err != nil {
 					return nil, err
 				}
@@ -248,7 +376,7 @@ func value(d *json.Decoder, depth int) (any, error) {
 		case '[':
 			out := []any{}
 			for d.More() {
-				v, err := value(d, depth+1)
+				v, err := r.value(depth + 1)
 				if err != nil {
 					return nil, err
 				}
@@ -259,6 +387,9 @@ func value(d *json.Decoder, depth int) (any, error) {
 		}
 		return nil, fmt.Errorf("unexpected %v", t)
 	case json.Number:
+		if n, ok := r.nonFinite[d.InputOffset()-int64(len(t))]; ok {
+			return n, nil
+		}
 		return PyNumber(t), nil
 	}
 	return t, nil

@@ -176,7 +176,7 @@ func ReadAnswer(resp *http.Response, limit int, redact *Redaction, inRoute bool)
 	r.File = false
 	r.Body = data
 	if redact.Some() && IsText(mime) {
-		if v, err := jsonv.Decode(data); err == nil {
+		if v, err := jsonv.DecodeBytes(data); err == nil {
 			switch v.(type) {
 			case *jsonv.Object, []any:
 				if clean := redact.Redacted(v); !jsonv.Equal(clean, v) {
