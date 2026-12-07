@@ -77,12 +77,13 @@ func (f *Forwarder) Serve(w http.ResponseWriter, r *http.Request, access *signin
 		writeJSON(w, 413, `{"error": "too large"}`)
 		return
 	}
-	resp, err := f.send(r, body, access.Grant)
+	rewrite := f.Instructions != nil && *f.Instructions != "" && isInitialize(body)
+	resp, err := f.send(r, body, access.Grant, rewrite)
 	if err == nil && resp.StatusCode == http.StatusUnauthorized && f.Reissue != nil {
 		// The app refused the credential: made again where the config allows it, and the request sent once more.
 		if next := f.Reissue(r.Context(), access.Token, access.Grant); next != nil {
 			resp.Body.Close()
-			resp, err = f.send(r, body, next)
+			resp, err = f.send(r, body, next, rewrite)
 		}
 	}
 	if err != nil {
@@ -94,7 +95,7 @@ func (f *Forwarder) Serve(w http.ResponseWriter, r *http.Request, access *signin
 		return
 	}
 	defer resp.Body.Close()
-	if f.Instructions != nil && *f.Instructions != "" && isInitialize(body) {
+	if rewrite {
 		f.rewritten(w, resp)
 		return
 	}
@@ -116,7 +117,9 @@ type headerError struct{}
 
 func (headerError) Error() string { return "the grant's headers could not be made" }
 
-func (f *Forwarder) send(r *http.Request, body []byte, grant signin.Grant) (*http.Response, error) {
+// send forwards the request with the grant's headers. With rewrite (the answer to initialize gets the instructions), the
+// upstream is asked for an answer the service can read: gzip at most, whatever the client accepts.
+func (f *Forwarder) send(r *http.Request, body []byte, grant signin.Grant, rewrite bool) (*http.Response, error) {
 	added, err := f.HeadersFor(grant)
 	if err != nil {
 		return nil, headerError{}
@@ -148,6 +151,9 @@ func (f *Forwarder) send(r *http.Request, body []byte, grant signin.Grant) (*htt
 	if _, ok := req.Header["User-Agent"]; !ok {
 		req.Header["User-Agent"] = nil // none of Go's own
 	}
+	if _, ok := req.Header["Accept-Encoding"]; ok && rewrite {
+		req.Header["Accept-Encoding"] = []string{"gzip"}
+	}
 	if len(body) == 0 && (r.Method == http.MethodGet || r.Method == http.MethodDelete || r.Method == http.MethodHead) {
 		req.Body, req.ContentLength = http.NoBody, 0
 	}
@@ -171,7 +177,9 @@ func copyHeaders(w http.ResponseWriter, resp *http.Response, more map[string]boo
 
 func (f *Forwarder) rewritten(w http.ResponseWriter, resp *http.Response) {
 	var reader io.Reader = resp.Body
-	if strings.EqualFold(strings.TrimSpace(resp.Header.Get("Content-Encoding")), "gzip") {
+	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
+	case "", "identity":
+	case "gzip":
 		// decoded, so content-encoding goes and content-length is ours
 		gz, err := gzip.NewReader(resp.Body)
 		if err != nil {
@@ -179,6 +187,10 @@ func (f *Forwarder) rewritten(w http.ResponseWriter, resp *http.Response) {
 			return
 		}
 		reader = gz
+	default:
+		// an encoding the service can't read, though it asked for gzip at most: passed on as it came, without the instructions
+		f.stream(w, resp)
+		return
 	}
 	raw, err := io.ReadAll(reader)
 	if err != nil {

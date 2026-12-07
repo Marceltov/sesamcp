@@ -305,7 +305,9 @@ func (p *Provider) renewed(ctx context.Context, token string) Grant {
 		if next == nil {
 			return grant // used as it is: the app decides, and a refusal makes it again
 		}
-		p.regrant(token, data, next)
+		if !p.regrant(token, data, next) {
+			return nil
+		}
 		return next
 	}
 	var next Grant
@@ -335,7 +337,9 @@ func (p *Provider) renewed(ctx context.Context, token string) Grant {
 		p.drop(token, data.Refresh)
 		return nil
 	}
-	p.regrant(token, data, next)
+	if !p.regrant(token, data, next) {
+		return nil
+	}
 	return next
 }
 
@@ -363,14 +367,21 @@ func (p *Provider) Reissue(ctx context.Context, token string, refused Grant) Gra
 		}
 		return nil
 	}
-	if next != nil {
-		p.regrant(token, data, next)
+	if next != nil && !p.regrant(token, data, next) {
+		return nil
 	}
 	return next
 }
 
-// regrant: the pair of an access token keeps grant from now on; its refresh token gives it to the next pair.
-func (p *Provider) regrant(token string, data tokenEntry, grant Grant) {
+// regrant: the pair of an access token keeps grant from now on; its refresh token gives it to the next pair. False when
+// the pair ended while the credential was being renewed (/revoke, or the refresh token rotated): it isn't written back.
+func (p *Provider) regrant(token string, data tokenEntry, grant Grant) bool {
+	p.counting.Lock() // /revoke and the rotation drop the pair under it
+	defer p.counting.Unlock()
+	var current tokenEntry
+	if !p.Store.Get("access", token, &current) || current.Refresh != data.Refresh {
+		return false
+	}
 	now := time.Now().Unix()
 	data.Grant = grant
 	_ = p.Store.Put("access", token, data, time.Duration(max(1, data.ExpiresAt-now))*time.Second)
@@ -379,6 +390,7 @@ func (p *Provider) regrant(token string, data tokenEntry, grant Grant) {
 		pair.Grant = grant
 		_ = p.Store.Put("refresh", data.Refresh, pair, time.Duration(max(1, pair.ExpiresAt-now))*time.Second)
 	}
+	return true
 }
 
 // VerifyToken is a token's grant: ours, or a raw one static_tokens passes on.
@@ -422,7 +434,9 @@ func (p *Provider) drop(access, refresh string) {
 
 // revoke drops a pair, and lets the config revoke what it made for it.
 func (p *Provider) revoke(ctx context.Context, data tokenEntry, access, refresh string) {
+	p.counting.Lock() // a renewal in flight sees the pair gone and doesn't write it back (regrant)
 	p.drop(access, refresh)
+	p.counting.Unlock()
 	if p.Hooks.OnRevoke != nil && data.Grant["linked"] == "" { // a linked key is the next sign-in's
 		if err := p.Hooks.OnRevoke(ctx, data.Grant); err != nil {
 			// the pair is gone already; a failed clean-up only leaves a stray credential
