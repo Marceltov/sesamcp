@@ -31,6 +31,8 @@ TOKEN_VIEW = ("id", "name", "scope", "start", "created_at", "expires_at", "last_
 
 @dataclass(frozen=True)
 class RestCaller:
+    """Who a REST request acts as: the person, the name shown for them, the token's scope, and what kind of credential it was."""
+
     person: str
     actor: str
     scope: str
@@ -46,6 +48,8 @@ def _iso(when: datetime) -> str:
 
 
 class Access:
+    """A person's connections and API tokens, in one record per person in the store, and the check of either at every call."""
+
     def __init__(self, store: AsyncKeyValue, *, token_prefix: str, allowed: Callable[[str], Awaitable[bool]] | None = None):
         """`allowed(person)` is asked at every call: a person it says no to is out, with every client and token they have."""
         if not token_prefix:
@@ -61,6 +65,7 @@ class Access:
         await self.store.put(_hash(person), record, collection="people")
 
     async def allows(self, person: str) -> bool:
+        """Whether the person may still come in; without an `allowed` check, everyone may."""
         return self._allowed is None or await self._allowed(person)
 
     # -- connections ------------------------------------------------------------------------
@@ -74,8 +79,7 @@ class Access:
             record = await self._record(person)
             found = record["connections"].get(client_id)
             if found is None:
-                found = {"id": secrets.token_urlsafe(12), "client_id": client_id, "client_name": client_name,
-                         "created_at": _iso(datetime.now(UTC))}
+                found = {"id": secrets.token_urlsafe(12), "client_id": client_id, "client_name": client_name, "created_at": _iso(datetime.now(UTC))}
                 record["connections"][client_id] = found
                 await self._save(person, record)
         return {**grant, "connection": found["id"], "client_name": client_name}
@@ -92,6 +96,7 @@ class Access:
         return sorted((await self._record(person))["connections"].values(), key=lambda c: c["created_at"], reverse=True)
 
     async def revoke_connection(self, person: str, connection_id: str) -> bool:
+        """Revoke one of the person's connections; False when they have none by that id. Every token of that client is dead from its next call."""
         async with self._lock:
             record = await self._record(person)
             kept = {client: c for client, c in record["connections"].items() if c["id"] != connection_id}
@@ -102,8 +107,7 @@ class Access:
 
     # -- API tokens -------------------------------------------------------------------------
 
-    async def create_api_token(self, person: str, label: str, *, name: str, scope: str,
-                               expires_in_days: int | None = API_TOKEN_DAYS.default) -> dict:
+    async def create_api_token(self, person: str, label: str, *, name: str, scope: str, expires_in_days: int | None = API_TOKEN_DAYS.default) -> dict:
         """The new token (`token`, in this answer only) and what is known of it, or `{"error": why}`. None: it never expires."""
         name = name.strip()
         if not name or len(name) > 60:
@@ -114,9 +118,15 @@ class Access:
             return {"error": f"a token lives 1 to {API_TOKEN_DAYS.max} days, or has no expiry when chosen explicitly"}
         token = self.token_prefix + secrets.token_urlsafe(32)
         now = datetime.now(UTC)
-        view = {"id": secrets.token_urlsafe(12), "name": name, "scope": scope, "start": token[:len(self.token_prefix) + 4],
-                "created_at": _iso(now), "last_used_at": None,
-                "expires_at": None if expires_in_days is None else _iso(now + timedelta(days=expires_in_days))}
+        view = {
+            "id": secrets.token_urlsafe(12),
+            "name": name,
+            "scope": scope,
+            "start": token[: len(self.token_prefix) + 4],
+            "created_at": _iso(now),
+            "last_used_at": None,
+            "expires_at": None if expires_in_days is None else _iso(now + timedelta(days=expires_in_days)),
+        }
         async with self._lock:
             record = await self._record(person)
             record["tokens"][view["id"]] = {**view, "hash": _hash(token)}
@@ -130,6 +140,7 @@ class Access:
         return [{k: t[k] for k in TOKEN_VIEW} for t in tokens]
 
     async def revoke_api_token(self, person: str, token_id: str) -> bool:
+        """Revoke one of the person's API tokens; False when they have none by that id."""
         async with self._lock:
             record = await self._record(person)
             found = record["tokens"].pop(token_id, None)

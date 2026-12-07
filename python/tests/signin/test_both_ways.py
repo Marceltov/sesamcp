@@ -2,9 +2,9 @@
 
 import httpx
 import pytest
-
 from sesamcp.signin import LoginRejected
 from sesamcp.signin.oidc import OidcClient
+
 from tests.signin.conftest import FIELDS, authorize, register
 from tests.signin.fake_oidc import FakeProvider
 from tests.signin.test_oidc import LOGIN
@@ -13,6 +13,7 @@ CALLS = []
 
 
 async def check_form(form):
+    """The form's check, which records the call: the password "pw" gives a credential."""
     CALLS.append(("form", dict(form)))
     if form["password"] == "pw":
         return {"credential": "from-form"}
@@ -20,26 +21,29 @@ async def check_form(form):
 
 
 async def check_identity(claims):
+    """The provider sign-in's check, which records the call: the user is the preferred username."""
     CALLS.append(("identity", claims.get("preferred_username")))
     return {"user": claims["preferred_username"]}
 
 
 @pytest.fixture
 def idp():
+    """The fake provider."""
     return FakeProvider()
 
 
 @pytest.fixture
 def both(app_factory, idp, monkeypatch):
+    """A sign-in app with both ways in, the form and the provider."""
     CALLS.clear()
     real_init = OidcClient.__init__
-    monkeypatch.setattr(OidcClient, "__init__",
-                        lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
+    monkeypatch.setattr(OidcClient, "__init__", lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
     with app_factory(fields=FIELDS, check_login=check_form, oidc=LOGIN, check_identity=check_identity) as c:
         yield c
 
 
 def pending(http):
+    """A new client's pending sign-in."""
     return authorize(http, register(http)["client_id"])[0]
 
 
@@ -77,8 +81,7 @@ def test_form_only_unchanged(client):
 
 def test_oidc_only_unchanged(app_factory, idp, monkeypatch):
     real_init = OidcClient.__init__
-    monkeypatch.setattr(OidcClient, "__init__",
-                        lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
+    monkeypatch.setattr(OidcClient, "__init__", lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
     with app_factory(fields=[], oidc=LOGIN, check_login=check_identity) as c:
         page = c.get("/login", params={"id": pending(c)}).text
         assert "Continue with Authentik" in page and 'name="password"' not in page

@@ -18,13 +18,14 @@ def _with_instructions(message, instructions: str):
 
 
 def inject_instructions(body: bytes, content_type: str, instructions: str) -> bytes:
+    """The body with the house rules added to an initialize result, as server-sent events or plain JSON; any other body comes back unchanged."""
     if content_type.split(";")[0].strip().lower() == "text/event-stream":
         lines = body.splitlines(keepends=True)
         for i, line in enumerate(lines):
             if not line.startswith(b"data:"):
                 continue
             payload = line[5:]
-            ending = payload[len(payload.rstrip(b"\r\n")):]
+            ending = payload[len(payload.rstrip(b"\r\n")) :]
             try:
                 message = json.loads(payload)
             except ValueError:

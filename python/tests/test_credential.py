@@ -7,16 +7,16 @@ import time
 
 import httpx
 import pytest
+from sesamcp.app import build_provider, build_proxy_app
+from sesamcp.config import Config, ConfigError, load_config
+from sesamcp.login import RENEWABLE, build_hooks, grant_variables
 from sesamcp.signin import LoginRejected
+from sesamcp.signin.app import EXPIRES
 from sesamcp.signin.oidc import OidcClient
 from starlette.testclient import TestClient
 
 from tests.examples import example
 from tests.fake_oidc import CLIENT_ID, CLIENT_SECRET, ISSUER, FakeProvider
-from sesamcp.app import build_proxy_app, build_provider
-from sesamcp.config import Config, ConfigError, load_config
-from sesamcp.login import RENEWABLE, build_hooks, grant_variables
-from sesamcp.signin.app import EXPIRES
 from tests.test_app import BASE, REDIRECT, mcp, start_login
 
 ENV = dict(OIDC_ISSUER=ISSUER, OIDC_CLIENT_ID=CLIENT_ID, OIDC_CLIENT_SECRET=CLIENT_SECRET)
@@ -24,17 +24,19 @@ CLAIMS = {"preferred_username": "marcel", "groups": ["opencloud-users"], "access
 
 
 def opencloud_oidc(url="http://oc"):
+    """The OpenCloud example that signs in at a provider, for an OpenCloud at `url`."""
     return example("opencloud-oidc", OPENCLOUD_MCP_URL=f"{url}/mcp", OPENCLOUD_URL=url, **ENV)
 
 
 def cloud(seen: list, status=200, answer=None):
     """A fake OpenCloud: /auth-app/tokens makes an app token for a bearer token, /mcp echoes the headers."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/auth-app/tokens":
             seen.append(request)
-            return httpx.Response(status, json=answer if answer is not None else
-                                  {"token": "app-token-1", "label": "Claude", "expiration_date": "2027-02-17"})
+            return httpx.Response(status, json=answer if answer is not None else {"token": "app-token-1", "label": "Claude", "expiration_date": "2027-02-17"})
         return httpx.Response(200, json={"headers": dict(request.headers)})
+
     return httpx.MockTransport(handler)
 
 
@@ -61,11 +63,14 @@ async def test_who_may_not_get_in_buys_nothing():
     assert seen == []
 
 
-@pytest.mark.parametrize("status, answer, message", [
-    (401, {}, "refused"),
-    (200, {"label": "no token here"}, "holds no 'token'"),
-    (200, [], "holds no 'token'"),
-])
+@pytest.mark.parametrize(
+    "status, answer, message",
+    [
+        (401, {}, "refused"),
+        (200, {"label": "no token here"}, "holds no 'token'"),
+        (200, [], "holds no 'token'"),
+    ],
+)
 async def test_a_refused_or_odd_answer_is_shown(status, answer, message):
     check = build_hooks(opencloud_oidc(), httpx.AsyncClient(transport=cloud([], status, answer))).check_login
     with pytest.raises(LoginRejected, match=message):
@@ -75,14 +80,14 @@ async def test_a_refused_or_odd_answer_is_shown(status, answer, message):
 async def test_an_unreachable_service_is_named():
     def down(_):
         raise httpx.ConnectError("down")
+
     check = build_hooks(opencloud_oidc(), httpx.AsyncClient(transport=httpx.MockTransport(down))).check_login
     with pytest.raises(LoginRejected, match="unreachable"):
         await check(dict(CLAIMS))
 
 
 def test_the_provider_is_asked_for_the_access_token(tmp_path):
-    provider = build_provider(Config(service=opencloud_oidc(), base_url=BASE, oauth_secret="s"), httpx.AsyncClient(),
-                              tmp_path / "oauth")
+    provider = build_provider(Config(service=opencloud_oidc(), base_url=BASE, oauth_secret="s"), httpx.AsyncClient(), tmp_path / "oauth")
     assert provider.oidc.pass_access_token
     plain = example("authentik", OPENBB_MCP_URL="http://up/mcp", **ENV)
     provider = build_provider(Config(service=plain, base_url=BASE, oauth_secret="s"), httpx.AsyncClient(), tmp_path / "o2")
@@ -90,6 +95,7 @@ def test_the_provider_is_asked_for_the_access_token(tmp_path):
 
 
 def load(tmp_path, yaml):
+    """The whole config of this YAML."""
     path = tmp_path / "proxy.yaml"
     path.write_text(textwrap.dedent(yaml))
     return load_config({"SESAMCP_CONFIG": str(path), "MCP_BASE_URL": BASE, "MCP_OAUTH_SECRET": "s", **ENV})
@@ -117,9 +123,11 @@ class AppTokensThenReal(httpx.AsyncBaseTransport):
     echoes the headers it got: in-process transports buffer and break the proxy's streaming."""
 
     def __init__(self, seen: list):
+        """`seen` collects the app-token requests."""
         self.tokens, self.real = cloud(seen), httpx.AsyncHTTPTransport()
 
     async def handle_async_request(self, request):
+        """Send /auth-app/tokens to the fake OpenCloud, the rest to the real server."""
         if request.url.path == "/auth-app/tokens":
             return await self.tokens.handle_async_request(request)
         return await self.real.handle_async_request(request)
@@ -129,11 +137,14 @@ def test_whole_flow_signs_in_once_and_forwards_the_app_token(trilium, tmp_path, 
     idp = FakeProvider()
     idp.claims["groups"] = ["opencloud-users"]
     real_init = OidcClient.__init__
-    monkeypatch.setattr(OidcClient, "__init__",
-                        lambda self, login, transport=None: real_init(self, login, transport=httpx.MockTransport(idp.handler)))
+    monkeypatch.setattr(OidcClient, "__init__", lambda self, login, transport=None: real_init(self, login, transport=httpx.MockTransport(idp.handler)))
     seen = []
-    app = build_proxy_app(Config(service=opencloud_oidc(trilium[0]), base_url=BASE, oauth_secret="s"), store_dir=tmp_path / "oauth",
-                    transport=AppTokensThenReal(seen), failed_login_delay=0)
+    app = build_proxy_app(
+        Config(service=opencloud_oidc(trilium[0]), base_url=BASE, oauth_secret="s"),
+        store_dir=tmp_path / "oauth",
+        transport=AppTokensThenReal(seen),
+        failed_login_delay=0,
+    )
     with TestClient(app, base_url=BASE) as c:
         client_id, pending, verifier = start_login(c)
         r = c.post("/login", data={"id": pending}, follow_redirects=False)
@@ -142,12 +153,12 @@ def test_whole_flow_signs_in_once_and_forwards_the_app_token(trilium, tmp_path, 
         idp.codes["code-1"] = url.params["nonce"]
         r = c.get("/login/callback", params={"code": "code-1", "state": url.params["state"]}, follow_redirects=False)
         code = httpx.URL(r.headers["location"]).params["code"]
-        tokens = c.post("/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT,
-                                        "client_id": client_id, "code_verifier": verifier}).json()
+        tokens = c.post(
+            "/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": client_id, "code_verifier": verifier}
+        ).json()
         assert "refresh_token" in tokens
         echoed = mcp(c, f"Bearer {tokens['access_token']}").json()
-        refreshed = c.post("/token", data={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"],
-                                           "client_id": client_id}).json()
+        refreshed = c.post("/token", data={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"], "client_id": client_id}).json()
         again = mcp(c, f"Bearer {refreshed['access_token']}").json()
     basic = "Basic " + base64.b64encode(b"marcel:app-token-1").decode()
     assert echoed["headers"]["authorization"] == basic and again["headers"]["authorization"] == basic
@@ -160,16 +171,18 @@ MEALIE_ENV = dict(MEALIE_URL="http://mealie:9000", MEALIE_REVERSE_PROXY_SECRET="
 
 
 def mealie():
+    """The Mealie example that signs in at a provider."""
     return example("mealie-oidc", **MEALIE_ENV)
 
 
 def reverse_proxy(seen: list, answer: dict | None = None, status: int = 200):
     """A fake Mealie: /api/auth/reverse-proxy makes a new session token for X-Forwarded-User at every call."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        body = answer if answer is not None else {"access_token": f"mealie-{len(seen)}", "token_type": "bearer",
-                                                 "expires_in": 172800}
+        body = answer if answer is not None else {"access_token": f"mealie-{len(seen)}", "token_type": "bearer", "expires_in": 172800}
         return httpx.Response(status, json=body)
+
     return httpx.MockTransport(handler)
 
 
@@ -227,8 +240,8 @@ def test_renew_is_refused_when_the_request_needs_the_access_token(tmp_path):
 
 
 async def signed_in(tmp_path, transport):
-    provider = build_provider(Config(service=mealie(), base_url=BASE, oauth_secret="s"), httpx.AsyncClient(transport=transport),
-                              tmp_path / "oauth")
+    """A signed-in token for Mealie, issued without the sign-in pages."""
+    provider = build_provider(Config(service=mealie(), base_url=BASE, oauth_secret="s"), httpx.AsyncClient(transport=transport), tmp_path / "oauth")
     hooks = build_hooks(mealie(), httpx.AsyncClient(transport=transport))
     grant = await hooks.check_login({"email": "marcel@example.org", "groups": ["mealie-users"]})
     tokens = await provider._issue("client", [], grant, None)
@@ -238,8 +251,7 @@ async def signed_in(tmp_path, transport):
 async def test_a_refused_credential_is_made_again_once_for_calls_at_once(tmp_path):
     seen = []
     provider, grant, tokens = await signed_in(tmp_path, reverse_proxy(seen))
-    first, second = await asyncio.gather(provider.reissue(tokens.access_token, grant),
-                                         provider.reissue(tokens.access_token, grant))
+    first, second = await asyncio.gather(provider.reissue(tokens.access_token, grant), provider.reissue(tokens.access_token, grant))
     assert first == second and first["token"] == "mealie-2" and len(seen) == 2
     assert (await provider.load_access_token(tokens.access_token)).claims["grant"]["token"] == "mealie-2"
     refreshed = await provider.store.get(tokens.refresh_token, collection="refresh")
@@ -258,8 +270,7 @@ async def test_a_credential_that_ends_is_made_again_before_it_does(tmp_path):
     seen = []
     provider, grant, tokens = await signed_in(tmp_path, reverse_proxy(seen))
     data = await provider.store.get(tokens.access_token, collection="access")
-    await provider.store.put(tokens.access_token, {**data, "grant": {**grant, EXPIRES: str(int(time.time()) + 5)}},
-                             collection="access")
+    await provider.store.put(tokens.access_token, {**data, "grant": {**grant, EXPIRES: str(int(time.time()) + 5)}}, collection="access")
     loaded = await provider.load_access_token(tokens.access_token)
     assert loaded.claims["grant"]["token"] == "mealie-2" and len(seen) == 2
     assert (await provider.load_access_token(tokens.access_token)).claims["grant"]["token"] == "mealie-2"

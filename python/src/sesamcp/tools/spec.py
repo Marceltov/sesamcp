@@ -18,11 +18,13 @@ from sesamcp.tools.urls import host_of, yaml_where
 
 
 class SpecError(RuntimeError):
-    pass
+    """The spec can't be had or read; the message says from where and why."""
 
 
 @dataclass(frozen=True)
 class SpecSource:
+    """Where the spec comes from: a URL, a file, a URL made from the running app's version, or the bundled copy to fall back on."""
+
     url: str | None = None
     file: Path | None = None
     version_url: str | None = None
@@ -58,13 +60,13 @@ def parse_spec(text: str, origin: str) -> dict:
 
 
 def load_spec(path: Path) -> dict:
+    """The spec in a file, JSON or YAML; a SpecError when it is missing or unreadable."""
     if not path.exists():
         raise SpecError(f"OpenAPI spec not found at {path}.")
     return parse_spec(path.read_text(), str(path))
 
 
-def fetch(url: str, wait: float, *, transport=None, headers=(), sleep: Callable[[float], None] = time.sleep,
-          refusal_ok: bool = False):
+def fetch(url: str, wait: float, *, transport=None, headers=(), sleep: Callable[[float], None] = time.sleep, refusal_ok: bool = False):
     """GET `url`, retrying connection errors and 5xx answers for up to `wait` seconds (the app and this
     server start together); any other error answer won't fix itself and fails at once."""
     deadline = time.monotonic() + wait
@@ -92,15 +94,14 @@ def _release_url(source: SpecSource, get) -> str:
         return source.template.format(version=version.removeprefix("v"))
     try:
         version = get(source.version_url, source.wait).json()[source.version_field]
-    except (ValueError, KeyError, TypeError) as e:
+    except (ValueError, KeyError, TypeError):
         raise SpecError(f"{host_of(source.version_url)} did not name a {source.version_field!r}.") from None
     return source.template.format(version=str(version).removeprefix("v"))
 
 
-def resolve_spec(source: SpecSource, *, transport=None, sleep: Callable[[float], None] = time.sleep
-                 ) -> tuple[dict, str]:
+def resolve_spec(source: SpecSource, *, transport=None, sleep: Callable[[float], None] = time.sleep) -> tuple[dict, str]:
     """The spec and where it came from."""
-    get = lambda url, wait, **kw: fetch(url, wait, transport=transport, headers=source.headers, sleep=sleep, **kw)  # noqa: E731
+    get = lambda url, wait, **kw: fetch(url, wait, transport=transport, headers=source.headers, sleep=sleep, **kw)
     if source.file:
         return load_spec(Path(source.file)), str(source.file)
     if source.url or (source.version_url and source.template):
@@ -110,8 +111,10 @@ def resolve_spec(source: SpecSource, *, transport=None, sleep: Callable[[float],
         except SpecError as e:
             if not source.bundled:
                 raise
-            print(f"Could not download the OpenAPI spec: {e} Falling back to the bundled {source.bundled.name}, "
-                  "which may not match the running version.", file=sys.stderr)
+            print(
+                f"Could not download the OpenAPI spec: {e} Falling back to the bundled {source.bundled.name}, which may not match the running version.",
+                file=sys.stderr,
+            )
     if source.bundled:
         return load_spec(Path(source.bundled)), f"{Path(source.bundled).name} (bundled)"
     raise SpecError("no OpenAPI spec source: set url, file, version_url with template, or bundled")

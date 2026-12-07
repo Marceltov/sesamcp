@@ -2,14 +2,17 @@ from tests.signin.conftest import call_whoami, login, register
 
 
 def revoke(http, token, client_id, **extra):
+    """Revoke a token at /revoke."""
     return http.post("/revoke", data={"token": token, "client_id": client_id, **extra})
 
 
 def recorder():
+    """The grants revoked, and the on_revoke hook that records them."""
     calls = []
 
     async def on_revoke(grant):
         calls.append(grant)
+
     return calls, on_revoke
 
 
@@ -27,8 +30,7 @@ def test_revoking_by_access_token_kills_the_pair(client):
     tokens = login(client)
     assert revoke(client, tokens["access_token"], tokens["client_id"]).status_code == 200
     assert call_whoami(client, tokens["access_token"]).status_code == 401
-    r = client.post("/token", data={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"],
-                                    "client_id": tokens["client_id"]})
+    r = client.post("/token", data={"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"], "client_id": tokens["client_id"]})
     assert r.status_code in (400, 401)
 
 
@@ -58,6 +60,7 @@ def test_confidential_client_needs_its_secret(client):
 def test_on_revoke_failure_still_revokes(app_factory):
     async def boom(grant):
         raise RuntimeError("service down")
+
     with app_factory(on_revoke=boom) as c:
         tokens = login(c)
         assert revoke(c, tokens["refresh_token"], tokens["client_id"]).status_code == 200

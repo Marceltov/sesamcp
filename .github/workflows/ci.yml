@@ -28,6 +28,17 @@ jobs:
           path: coverage/python-unit/lcov.info
           if-no-files-found: error
           retention-days: 3
+  python-checks:
+    name: Python Checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run ruff format --check ..
   python-live:
     runs-on: ubuntu-latest
     defaults:

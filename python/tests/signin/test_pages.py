@@ -1,20 +1,22 @@
 import re
 
 import pytest
-
 from sesamcp.signin.pages import LoginField, PageTheme, dead_end_page, login_page
 
-FIELDS = [LoginField("email", "Email", type="email", required=True),
-          LoginField("one_time_password", "2FA code", autocomplete="one-time-code", inputmode="numeric")]
+FIELDS = [
+    LoginField("email", "Email", type="email", required=True),
+    LoginField("one_time_password", "2FA code", autocomplete="one-time-code", inputmode="numeric"),
+]
 
 
 def page(**kw):
-    args = dict(service_name="InvoiceNinja", fields=FIELDS, pending_id="p1", client_name="claude.ai",
-                redirect_host="claude.ai")
+    """The sign-in page, with these arguments changed."""
+    args = dict(service_name="InvoiceNinja", fields=FIELDS, pending_id="p1", client_name="claude.ai", redirect_host="claude.ai")
     return login_page(**{**args, **kw})
 
 
 def inputs(html: str) -> list[str]:
+    """The page's input elements."""
     return re.findall(r"<input [^>]*>", html)
 
 
@@ -53,11 +55,12 @@ def test_error_and_status():
 
 
 def test_hint_and_group_render_as_a_collapsed_section():
-    fields = [LoginField("username", "Username"),
-              LoginField("token", "API token", type="password", group="Signed in through single sign-on?",
-                         hint="Paste the API token <from My Profile>.")]
+    fields = [
+        LoginField("username", "Username"),
+        LoginField("token", "API token", type="password", group="Signed in through single sign-on?", hint="Paste the API token <from My Profile>."),
+    ]
     html = page(fields=fields).body.decode()
-    details = html[html.index("<details>"):html.index("</details>")]
+    details = html[html.index("<details>") : html.index("</details>")]
     assert "<summary>Signed in through single sign-on?</summary>" in details
     assert 'name="token"' in details and 'name="username"' not in details
     assert "Paste the API token &lt;from My Profile&gt;." in details
@@ -135,15 +138,19 @@ def test_dead_end_pages_carry_the_theme():
 
 
 def test_a_field_says_where_its_value_comes_from():
-    field = LoginField("token", "API token", icon="key", link=("Open MailFlow", "https://mail.example.org/?a=1&b=2"),
-                       path=("Settings", "<Security>"), bullets=("Scopes", ("read", "draft")))
+    field = LoginField(
+        "token",
+        "API token",
+        icon="key",
+        link=("Open MailFlow", "https://mail.example.org/?a=1&b=2"),
+        path=("Settings", "<Security>"),
+        bullets=("Scopes", ("read", "draft")),
+    )
     html = page(fields=[field]).body.decode()
-    assert ('<a href="https://mail.example.org/?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">'
-            "Open MailFlow") in html
+    assert ('<a href="https://mail.example.org/?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">Open MailFlow') in html
     assert "<span>&lt;Security&gt;</span>" in html
     assert "<li>read</li><li>draft</li>" in html
-    assert html.index('<label for="f-token">') < html.index("Open MailFlow") < html.index("Settings") < html.index(
-        "Scopes") < html.index('name="token"')
+    assert html.index('<label for="f-token">') < html.index("Open MailFlow") < html.index("Settings") < html.index("Scopes") < html.index('name="token"')
     assert 'aria-describedby="f-token-path f-token-bullets"' in html
     assert "→" not in html and "↗" not in html  # arrows are icons, never characters
     assert html.count('aria-hidden="true" viewBox') >= 5  # key, link, path, scopes, button

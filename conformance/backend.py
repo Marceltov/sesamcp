@@ -18,6 +18,7 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4
 
 
 def op(operation, summary="", params=(), body=None, **more):
+    """An operation of the fake API's spec, with its parameters and JSON body when it has them."""
     out = {"operationId": operation, "summary": summary, "responses": {"200": {"description": "ok"}}, **more}
     if params:
         out["parameters"] = list(params)
@@ -27,14 +28,17 @@ def op(operation, summary="", params=(), body=None, **more):
 
 
 def query(name, schema=None, **more):
+    """A query parameter of the spec, a string unless `schema` says otherwise."""
     return {"name": name, "in": "query", "schema": schema or {"type": "string"}, **more}
 
 
 def path(name):
+    """A required string path parameter of the spec."""
     return {"name": name, "in": "path", "required": True, "schema": {"type": "string"}}
 
 
 def obj(required=(), **properties):
+    """An object schema with these properties, and the ones `required` names."""
     return {"type": "object", "properties": properties, **({"required": list(required)} if required else {})}
 
 
@@ -44,28 +48,58 @@ SPEC = {
     "info": {"title": "Pets", "version": "2.5.1 (build 9)"},
     "paths": {
         "/pets": {
-            "get": op("listPets", "List pets.", [query("cursor"), query("tag", {"type": "array", "items": TEXT}),
-                                                 query("ids", {"type": "array", "items": TEXT}, style="form", explode=False),
-                                                 {"name": "X-Version", "in": "header", "schema": TEXT}]),
-            "post": op("createPet", "Create a pet.", body={
-                "text/csv": {"schema": TEXT},
-                "application/json": {"schema": {"allOf": [
-                    obj(["name"], name=TEXT, owner={"$ref": "#/components/schemas/Owner"}),
-                    {"oneOf": [obj(["kind", "indoor"], kind={"type": "string", "enum": ["cat"]}, indoor={"type": "boolean"}),
-                               obj(["kind"], kind={"type": "string", "enum": ["dog"]}, breed=TEXT)]}]}}})},
+            "get": op(
+                "listPets",
+                "List pets.",
+                [
+                    query("cursor"),
+                    query("tag", {"type": "array", "items": TEXT}),
+                    query("ids", {"type": "array", "items": TEXT}, style="form", explode=False),
+                    {"name": "X-Version", "in": "header", "schema": TEXT},
+                ],
+            ),
+            "post": op(
+                "createPet",
+                "Create a pet.",
+                body={
+                    "text/csv": {"schema": TEXT},
+                    "application/json": {
+                        "schema": {
+                            "allOf": [
+                                obj(["name"], name=TEXT, owner={"$ref": "#/components/schemas/Owner"}),
+                                {
+                                    "oneOf": [
+                                        obj(["kind", "indoor"], kind={"type": "string", "enum": ["cat"]}, indoor={"type": "boolean"}),
+                                        obj(["kind"], kind={"type": "string", "enum": ["dog"]}, breed=TEXT),
+                                    ]
+                                },
+                            ]
+                        }
+                    },
+                },
+            ),
+        },
         "/pets/{petId}": {
             "parameters": [path("petId")],
             "get": op("getPet", "One pet."),
             "put": op("replacePet", "Replace."),
             "patch": op("updatePet", "Update.", body={"application/json": {"schema": {"$ref": "#/components/schemas/Change"}}}),
-            "delete": op("deletePet", "Delete.")},
+            "delete": op("deletePet", "Delete."),
+        },
         "/pets/search": {"post": op("searchPets", "Search.", body={"application/json": {"schema": obj(text=TEXT)}})},
         "/pets/{id}/move": {"put": op("movePet", "Move.", [path("id")], {"application/json": {"schema": obj(["id"], id=TEXT)}})},
         "/pets/{petId}/owners/{ownerId}": {"delete": op("detachOwner", "Detach.", [path("petId"), path("ownerId")])},
-        "/pets/{petId}/photo": {"post": op("addPhoto", "Add a photo.", [path("petId"), query("note")], {
-            "multipart/form-data": {"schema": obj(["photo"], photo=FILE, title=TEXT, kind={"type": "string", "enum": ["photo"]})}})},
-        "/pets/{petId}/photos": {"post": op("addPhotos", "Add photos.", [path("petId")], {
-            "multipart/form-data": {"schema": obj(photos={"type": "array", "items": FILE})}})},
+        "/pets/{petId}/photo": {
+            "post": op(
+                "addPhoto",
+                "Add a photo.",
+                [path("petId"), query("note")],
+                {"multipart/form-data": {"schema": obj(["photo"], photo=FILE, title=TEXT, kind={"type": "string", "enum": ["photo"]})}},
+            )
+        },
+        "/pets/{petId}/photos": {
+            "post": op("addPhotos", "Add photos.", [path("petId")], {"multipart/form-data": {"schema": obj(photos={"type": "array", "items": FILE})}})
+        },
         "/pets/note": {"post": op("addNote", "Plain text.", body={"text/plain": {"schema": TEXT}})},
         "/pets/form": {"post": op("sendForm", "A form.", body={"application/x-www-form-urlencoded": {"schema": obj(a=TEXT, b=TEXT)}})},
         "/pets/tags": {"put": op("setTags", "A list.", body={"application/json": {"schema": {"type": "array", "items": TEXT}}})},
@@ -74,15 +108,21 @@ SPEC = {
         "/admin/reset": {"post": op("resetAll", "Wipe.")},
         "/broken": {"get": op("getBroken", "To be removed.")},
     },
-    "components": {"schemas": {
-        "Owner": obj(name=TEXT, pet={"$ref": "#/components/schemas/Change"}),
-        "Change": obj(name={"type": "string", "nullable": True, "description": "The new name."}, id={"type": "integer", "readOnly": True}),
-        "Unused": obj(x=TEXT)}},
+    "components": {
+        "schemas": {
+            "Owner": obj(name=TEXT, pet={"$ref": "#/components/schemas/Change"}),
+            "Change": obj(name={"type": "string", "nullable": True, "description": "The new name."}, id={"type": "integer", "readOnly": True}),
+            "Unused": obj(x=TEXT),
+        }
+    },
 }
 
 
 class Backend:
+    """The faked app, provider and MCP server on one port; a test changes what they answer through its attributes."""
+
     def __init__(self):
+        """Ada signed in at the provider, and every answer as it is by default."""
         self.requests: list[dict] = []
         self.codes: dict[str, dict] = {}
         self.person = {"sub": "sub-ada", "preferred_username": "ada", "groups": ["pets"]}
@@ -107,10 +147,10 @@ class Backend:
                 n = int(self.headers.get("content-length") or 0)
                 raw = self.rfile.read(n)
                 u = urlsplit(self.path)
-                seen = {"method": self.command, "path": u.path, "query": u.query, "raw": raw,
-                        "headers": {k.lower(): v for k, v in self.headers.items()}}
+                seen = {"method": self.command, "path": u.path, "query": u.query, "raw": raw, "headers": {k.lower(): v for k, v in self.headers.items()}}
                 backend.requests.append(seen)
                 backend.answer(self, seen, {k: v[0] for k, v in parse_qs(u.query).items()})
+
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_one
 
             def send(self, status, body=b"", kind="application/json", **headers):
@@ -126,13 +166,16 @@ class Backend:
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
 
     def close(self):
+        """Stop the server."""
         self.http.shutdown()
         self.http.server_close()
 
     def to(self, path: str) -> list[dict]:
+        """The requests that reached this path, oldest first."""
         return [r for r in self.requests if r["path"] == path]
 
     def answer(self, h, r, q):
+        """The answer of the fake API, by path; the MCP server, the provider and the app's sign-in each have their own."""
         p = r["path"]
         if p == "/openapi.json":
             return h.send(200, SPEC)
@@ -182,9 +225,17 @@ class Backend:
         if p == "/api/files/gone":
             return h.send(404, {"message": "no such file"})
         if p == "/api/owners":  # what redaction takes out
-            return h.send(200, {"owners": [
-                {"name": "Ada", "serial_number": "01S00A123456", "ip_address": "192.168.1.5", "home": {"ip_address": "10.0.0.1", "door": "red"}},
-                {"name": "Bob", "serial_number": 42, "ip_address": None}, {"name": "Cy", "serial_number": None}, {"name": "Di", "serial_number": "abc"}]})
+            return h.send(
+                200,
+                {
+                    "owners": [
+                        {"name": "Ada", "serial_number": "01S00A123456", "ip_address": "192.168.1.5", "home": {"ip_address": "10.0.0.1", "door": "red"}},
+                        {"name": "Bob", "serial_number": 42, "ip_address": None},
+                        {"name": "Cy", "serial_number": None},
+                        {"name": "Di", "serial_number": "abc"},
+                    ]
+                },
+            )
         if p == "/api/files/secret":
             return h.send(409, {"detail": {"serial_number": "01S00A123456", "ip_address": "192.168.1.5", "why": "busy"}})
         if p == "/api/pets" and r["method"] == "GET":
@@ -192,6 +243,7 @@ class Backend:
         return h.send(200, {"ok": True})
 
     def mcp(self, h, r):
+        """The fake MCP server, for a known key only: an initialize result with instructions of its own, a stream, and `{"ok": true}` for the rest."""
         sent = json.loads(r["raw"] or b"{}")
         if r["headers"].get("x-api-key", "key-ada") not in KEYS | (self.minted if self.taking else set()):
             return h.send(401, {"error": "bad key"})
@@ -217,10 +269,19 @@ class Backend:
     # -- the OpenID Connect provider: whoever is asked is `person`, already signed in -------------
 
     def oidc(self, h, r, q, p):
+        """The fake OpenID Connect provider: discovery, keys, the redirect and the token endpoint, with ID tokens for `person`."""
         issuer = f"{self.url}/oidc/"
         if p == "/.well-known/openid-configuration":
-            return h.send(200, {"issuer": issuer, "authorization_endpoint": f"{issuer}authorize", "token_endpoint": f"{issuer}token",
-                                "jwks_uri": f"{issuer}jwks", "userinfo_endpoint": f"{issuer}userinfo"})
+            return h.send(
+                200,
+                {
+                    "issuer": issuer,
+                    "authorization_endpoint": f"{issuer}authorize",
+                    "token_endpoint": f"{issuer}token",
+                    "jwks_uri": f"{issuer}jwks",
+                    "userinfo_endpoint": f"{issuer}userinfo",
+                },
+            )
         if p == "/jwks":
             return h.send(200, {"keys": [{**json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(self.key.public_key())), "kid": "k1"}]})
         if p == "/authorize":
@@ -244,6 +305,7 @@ class Backend:
     # -- the app's own sign-in: whoever is asked is ada, already signed in at the app ------------------
 
     def app(self, h, r, q, p):
+        """The app's own sign-in: the redirect hands out a code, and the token endpoint trades it, or a refresh token, for an API key."""
         if p == "/authorize":
             code = f"a{len(self.codes)}"
             self.codes[code] = q
@@ -268,8 +330,15 @@ class Backend:
         return h.send(200, self.app_tokens("key-ada"))
 
     def app_tokens(self, key: str) -> dict:
+        """The app's token answer for an API key, with a new refresh token, as `app_answer` changes it."""
         refresh = f"rt-{len(self.requests)}"
         self.app_refreshes[refresh] = "key-anna"
-        answer = {"access_token": key, "token_type": "Bearer", "refresh_token": refresh, "expires_in": 3600,
-                  "user": {"username": "ada", "groups": ["pets"]}, **self.app_answer}
+        answer = {
+            "access_token": key,
+            "token_type": "Bearer",
+            "refresh_token": refresh,
+            "expires_in": 3600,
+            "user": {"username": "ada", "groups": ["pets"]},
+            **self.app_answer,
+        }
         return {k: v for k, v in answer.items() if v is not None}

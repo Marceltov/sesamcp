@@ -17,4 +17,5 @@ async def test_other_secret_reads_as_missing(tmp_path):
 def test_file_store_uses_threads(tmp_path):
     build_store(tmp_path, secret="k", salt="test")
     import caio
+
     assert caio.AsyncioContext.__module__ == "caio.thread_aio_asyncio"
