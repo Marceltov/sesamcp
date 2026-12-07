@@ -200,8 +200,10 @@ func TestHealthcheckIsACommand(t *testing.T) {
 }
 
 func TestNoCommandMeansTheService(t *testing.T) {
-	for _, args := range [][]string{nil, {"serve"}, {"version", "x"}} {
-		if _, ran := command(args); ran {
+	cases := [][]string{nil, []string{"serve"}, []string{"version", "x"}}
+	for _, args := range cases {
+		_, ran := command(args)
+		if ran {
 			t.Fatalf("%q ran a command", args)
 		}
 	}
