@@ -35,18 +35,6 @@ items:
     details: |
       Seen with Invoice Ninja: an id from another company gets a 401, and the tool says to reconnect although the sign-in is fine. Only a failed check of the credential itself ends the login.
 
-  - id: pick-from-a-list
-    status: next
-    when: Next
-    icon: format-list-checks
-    title: A credential per account or company from one sign-in
-    summary: "`login.exchange` picks one entry of a list in the login answer, so a person's token for the chosen company is minted, not pasted."
-    links:
-      - {label: "#26", url: "https://github.com/Marceltov/sesamcp/issues/26"}
-      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-the-persons-own-credential-the-highest-way-first"}
-    details: |
-      Invoice Ninja answers its login with one entry per company. No match, or more than one, refuses the login; there is never a silent fallback to the first entry.
-
   - id: stdio-proxy
     status: next
     when: Next
@@ -73,6 +61,18 @@ items:
       Off by default, with truthful hints (a read-only tool takes only GET) and the same credential, redaction, `never_exposed` and limits as the generated tools. A new ADR amends ADR 0003 and says when a config may open it.
 
   # ---- done, newest first ----------------------------------------------------------------------------------------------
+  - id: pick-from-a-list
+    status: done
+    date: 2026-12-07
+    icon: format-list-checks
+    title: A credential per account or company from one sign-in
+    summary: "`login.exchange` picks one entry of a list in the login answer (`data[company.id=\"42\"].token`), so a person's token for the chosen company is taken, not pasted."
+    links:
+      - {label: "#26", url: "https://github.com/Marceltov/sesamcp/issues/26"}
+      - {label: "PR #53", url: "https://github.com/Marceltov/sesamcp/pull/53"}
+      - {label: "V1", url: "https://sesamcp.marceltov.de/values/#v1-the-persons-own-credential-the-highest-way-first"}
+    details: |
+      Invoice Ninja answers its login with one entry per company. No match, or more than one, refuses the login; there is never a silent fallback to the first entry.
   - id: go-service-phase-2
     status: done
     date: 2026-12-07
