@@ -142,7 +142,6 @@ func contains(l []any, v any) bool {
 	return false
 }
 
-// from30 is OpenAPI 3.0's `nullable` and boolean exclusive bounds.
 // nullable is OpenAPI 3.0's nullable as 3.1 says it: null among the types, the variants or the values.
 func nullable(out *jsonv.Object) {
 	switch t := out.Get("type").(type) {
@@ -183,6 +182,7 @@ func hasNullType(schemas []any) bool {
 // exclusiveBounds is OpenAPI 3.0's boolean exclusive bounds with the bound each qualifies.
 var exclusiveBounds = [][2]string{{"exclusiveMinimum", "minimum"}, {"exclusiveMaximum", "maximum"}}
 
+// from30 is OpenAPI 3.0's `nullable` and boolean exclusive bounds.
 func from30(schema *jsonv.Object) *jsonv.Object {
 	out := schema.Without("nullable")
 	if truthyJS(schema.Get("nullable")) {

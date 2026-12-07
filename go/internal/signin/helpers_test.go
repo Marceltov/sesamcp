@@ -95,3 +95,19 @@ func TestAFailedCheckThatCouldNotReachTheAppIsNoAttempt(t *testing.T) {
 		t.Fatalf("%+v", pend)
 	}
 }
+
+func TestAFailedUserInfoIsNamedAsHttpxNamesIt(t *testing.T) {
+	cases := map[string]error{
+		"JSONDecodeError": errors.New("oidc: failed to decode userinfo: unexpected end"),
+		"HTTPStatusError": errors.New("404 Not Found: no such page"),
+		"ConnectError":    errors.New("dial tcp: connection refused"),
+	}
+	for want, err := range cases {
+		if got := infoKind(err); got != want {
+			t.Errorf("%v: got %s, want %s", err, got, want)
+		}
+	}
+	if got := infoKind(errors.New("500 Internal Server Error")); got != "HTTPStatusError" {
+		t.Errorf("%s", got)
+	}
+}

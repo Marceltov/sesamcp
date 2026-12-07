@@ -2,6 +2,12 @@ package openapi
 
 import (
 	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -46,6 +52,72 @@ func TestBase64IsChecked(t *testing.T) {
 		}
 		if args.Len() != 0 {
 			t.Errorf("%s: the file's inputs stayed in the arguments", content)
+		}
+	}
+}
+
+func TestAPinnedClientConnectsToItsAddressWhateverTheURLNames(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+	defer server.Close()
+	client := pinnedClient("files.example", server.Listener.Addr().String())
+	resp, err := client.Get("http://files.example/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("the redirect was followed: %d", resp.StatusCode)
+	}
+}
+
+func TestADownloadIsReadWithinTheLimitAndNamed(t *testing.T) {
+	d := &Downloader{Limit: 4}
+	answer := func(status int, body string, header http.Header) *http.Response {
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: header}
+	}
+	if data, err := d.read(answer(http.StatusOK, "abcd", http.Header{})); err != nil || string(data) != "abcd" {
+		t.Fatalf("%q %v", data, err)
+	}
+	refusals := map[string]*http.Response{
+		"limit of 4 bytes":               answer(http.StatusOK, "abcde", http.Header{}),
+		"HTTP 404.":                      answer(http.StatusNotFound, "", http.Header{}),
+		"HTTP 302 (redirects are not fo": answer(http.StatusFound, "", http.Header{"Location": {"/x"}}),
+	}
+	for says, resp := range refusals {
+		if _, err := d.read(resp); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v", says, err)
+		}
+	}
+	u, _ := url.Parse("https://files.example/dir/report%20one.pdf")
+	if got := downloadName(answer(http.StatusOK, "", http.Header{}), u); got != "report one.pdf" {
+		t.Errorf("%q", got)
+	}
+	named := answer(http.StatusOK, "", http.Header{"Content-Disposition": {`attachment; filename="given.txt"`}})
+	if got := downloadName(named, u); got != "given.txt" {
+		t.Errorf("%q", got)
+	}
+	root, _ := url.Parse("https://files.example/")
+	if got := downloadName(answer(http.StatusOK, "", http.Header{}), root); got != "download" {
+		t.Errorf("%q", got)
+	}
+}
+
+type timeoutError struct{}
+
+func (timeoutError) Error() string { return "timeout" }
+func (timeoutError) Timeout() bool { return true }
+
+func TestAFailedDownloadIsNamedAsHttpxNamesIt(t *testing.T) {
+	cases := map[string]error{
+		"ConnectTimeout": timeoutError{},
+		"ConnectError":   &net.OpError{Op: "dial", Err: errors.New("refused")},
+		"ReadError":      errors.New("reset"),
+	}
+	for want, err := range cases {
+		if got := kindOf(err); got != want {
+			t.Errorf("%v: got %s, want %s", err, got, want)
 		}
 	}
 }
