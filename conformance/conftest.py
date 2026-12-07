@@ -69,7 +69,7 @@ class GoTarget(PythonTarget):
     """The Go service has no library: its run starts the service in proxy mode before a stand-in of the example server
     (targets/go.py), with the same sign-in form."""
 
-    command = (sys.executable, str(HERE / "targets" / "go.py"))
+    command = sys.executable, str(HERE / "targets" / "go.py")
     library = False
 
 
@@ -83,11 +83,13 @@ NOT_IN_GO = {
 
 
 def pytest_configure(config):
+    """Registers the markers of what the Go service doesn't do."""
     for marker, reason in NOT_IN_GO.items():
         config.addinivalue_line("markers", f"{marker}: {reason}")
 
 
 def pytest_collection_modifyitems(config, items):
+    """For the Go target, skips the tests marked with what it doesn't do, with the reason."""
     if config.getoption("--target") != "go":
         return
     for item in items:
