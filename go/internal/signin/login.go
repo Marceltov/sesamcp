@@ -229,31 +229,13 @@ func (p *Provider) sleep(ctx context.Context) {
 }
 
 func (p *Provider) login(w http.ResponseWriter, r *http.Request) {
-	var form lastValues
-	switch r.Method {
-	case http.MethodGet, http.MethodHead:
-		form = lastOf(r.URL.Query())
-	case http.MethodPost:
-		if p.foreign(w, r) {
-			return
-		}
-		form = formOf(w, r)
-	default:
-		method(nil, http.MethodGet, http.MethodPost)(w, r)
+	form, ok := p.loginForm(w, r)
+	if !ok {
 		return
 	}
 	pendingID := form["id"]
-	var pend pending
-	if pendingID == "" || !p.Store.Get("pending", pendingID, &pend) {
-		p.expired(w)
-		return
-	}
-	if pend.Done {
-		p.alreadyDone(w)
-		return
-	}
-	if pend.Attempts >= maxAttempts {
-		p.expired(w)
+	pend, ok := p.openPending(w, pendingID)
+	if !ok {
 		return
 	}
 	who, page := p.context(pendingID, pend)
@@ -274,6 +256,44 @@ func (p *Provider) login(w http.ResponseWriter, r *http.Request) {
 		p.sendCode(w, r, pendingID, to, form["relink"] == "1", page)
 		return
 	}
+	p.checkForm(w, r, pendingID, form, who, page)
+}
+
+// loginForm is the sign-in page's parameters: a GET's query, a POST's form from this site. ok is false when it answered.
+func (p *Provider) loginForm(w http.ResponseWriter, r *http.Request) (lastValues, bool) {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		return lastOf(r.URL.Query()), true
+	case http.MethodPost:
+		if p.foreign(w, r) {
+			return nil, false
+		}
+		return formOf(w, r), true
+	}
+	method(nil, http.MethodGet, http.MethodPost)(w, r)
+	return nil, false
+}
+
+// openPending is the pending sign-in, while it may still be tried. ok is false when it answered.
+func (p *Provider) openPending(w http.ResponseWriter, pendingID string) (pending, bool) {
+	var pend pending
+	if pendingID == "" || !p.Store.Get("pending", pendingID, &pend) {
+		p.expired(w)
+		return pend, false
+	}
+	if pend.Done {
+		p.alreadyDone(w)
+		return pend, false
+	}
+	if pend.Attempts >= maxAttempts {
+		p.expired(w)
+		return pend, false
+	}
+	return pend, true
+}
+
+// checkForm checks the form's values with the config, within the limit of failed sign-ins.
+func (p *Provider) checkForm(w http.ResponseWriter, r *http.Request, pendingID string, form lastValues, who Client, page pageFunc) {
 	// Only declared fields, only text: a missing field is "".
 	values := p.values(form)
 	keys := p.keys(r, values)
@@ -327,353 +347,6 @@ func (p *Provider) toProvider(w http.ResponseWriter, r *http.Request, pendingID 
 		Browser: digest(value)}, pendingTTL)
 	p.bind(w, cookie, value)
 	Redirect(w, to, 303)
-}
-
-// -- a code by email -------------------------------------------------------------------------------
-
-// sendCode is a round of its own: a code for this browser. For an address that may not sign in everything is the same
-// but the mail.
-func (p *Provider) sendCode(w http.ResponseWriter, r *http.Request, pendingID, to string, relink bool, page pageFunc) bool {
-	keys := map[string]int{"inbox " + digest(to): mail.PerInbox}
-	if who := p.address(r); who != "" {
-		keys["sender "+who] = mail.PerSender
-	}
-	_, waitFor := p.mails.Reserve(keys)
-	if waitFor > 0 {
-		tooMany(page(wait(waitFor, "codes"), 429), waitFor).Write(w)
-		return false
-	}
-	roundID, code, value := tokenURLSafe(32), mail.NewCode(), tokenURLSafe(32)
-	cookie, allowed := p.cookieName(roundID), p.Email.allows(to)
-	data := round{PendingID: pendingID, Email: to, Relink: relink, Until: float64(time.Now().Unix()) + mailTTL.Seconds(),
-		Cookie: cookie, Browser: digest(value)}
-	if allowed {
-		data.CodeHash = mail.CodeHash(roundID, code)
-	}
-	_ = p.Store.Put("mailed", roundID, data, mailTTL)
-	var pend pending
-	if !p.Store.Get("pending", pendingID, &pend) || pend.Done {
-		p.expired(w)
-		return false
-	}
-	who, _ := p.context(pendingID, pend)
-	if allowed {
-		p.Email.Post(to, code, who.Name)
-	}
-	p.bind(w, cookie, value)
-	p.codePage(roundID, to, who, "", 200).Write(w)
-	return true
-}
-
-func (p *Provider) codePage(roundID, to string, who Client, errText string, status int) *pages.Page {
-	return pages.CodePage(p.ServiceName, roundID, to, who.Name, host(who.RedirectURI), errText, status, p.Theme)
-}
-
-// code takes the code from the mail, in the browser that asked for it; or the wish for a new one.
-func (p *Provider) code(w http.ResponseWriter, r *http.Request) {
-	if p.foreign(w, r) {
-		return
-	}
-	form := formOf(w, r)
-	roundID := form["id"]
-	var data round
-	if roundID == "" || !p.Store.Get("mailed", roundID, &data) || data.Until < float64(time.Now().Unix()) ||
-		data.Attempts >= maxAttempts {
-		p.expired(w)
-		return
-	}
-	if !p.sameBrowser(r, data) {
-		p.elsewhere(w)
-		return
-	}
-	var pend pending
-	if !p.Store.Get("pending", data.PendingID, &pend) || pend.Attempts >= maxAttempts {
-		p.expired(w)
-		return
-	}
-	if pend.Done {
-		p.alreadyDone(w)
-		return
-	}
-	to := data.Email
-	who, _ := p.context(data.PendingID, pend)
-	page := func(errText string, status int) *pages.Page { return p.codePage(roundID, to, who, errText, status) }
-	if form["way"] == "again" {
-		if p.sendCode(w, r, data.PendingID, to, data.Relink, page) {
-			p.counting.Lock()
-			p.Store.Delete("mailed", roundID)
-			p.counting.Unlock()
-		}
-		return
-	}
-	keys := map[string]int{"account " + digest("email\x00"+to): perAccount}
-	if sender := p.address(r); sender != "" {
-		keys["address "+sender] = perAddress
-	}
-	tried, waitFor := p.limit.Reserve(keys)
-	if waitFor > 0 {
-		tooMany(page(wait(waitFor, "failed logins"), 429), waitFor).Write(w)
-		return
-	}
-	if !p.attempt(roundID, "mailed") {
-		p.limit.GiveBack(keys, tried)
-		p.expired(w)
-		return
-	}
-	if subtle.ConstantTimeCompare([]byte(mail.CodeHash(roundID, mail.TypedCode(form[paramCode]))), []byte(data.CodeHash)) != 1 {
-		p.sleep(r.Context())
-		page("This code is wrong.", 401).Write(w)
-		return
-	}
-	p.limit.GiveBack(keys, tried)
-	p.counting.Lock() // of two that were right at once, one goes on
-	var again round
-	if !p.Store.Get("mailed", roundID, &again) {
-		p.counting.Unlock()
-		p.alreadyDone(w)
-		return
-	}
-	p.Store.Delete("mailed", roundID)
-	p.counting.Unlock()
-	if !p.link {
-		p.complete(w, data.PendingID, Grant{keyEmail: to})
-		return
-	}
-	p.linkedOrForm(w, data, linkKey(keyEmail, to), to, data.PendingID)
-}
-
-// callback is where the provider sends the browser back. The state works once; then the code is traded, the ID token
-// checked, and its claims go to the check.
-func (p *Provider) callback(w http.ResponseWriter, r *http.Request) {
-	q := lastOf(r.URL.Query())
-	state := q[paramState]
-	var data round
-	found := state != "" && p.Store.Get("oidc", state, &data)
-	if found {
-		if !p.sameBrowser(r, data) {
-			p.elsewhere(w) // before the state is used up: the browser that started it may still come
-			return
-		}
-		p.counting.Lock()
-		found = p.Store.Get("oidc", state, &data)
-		p.Store.Delete("oidc", state)
-		p.counting.Unlock()
-	}
-	var pend pending
-	if !found || !p.Store.Get("pending", data.PendingID, &pend) || pend.Attempts >= maxAttempts {
-		p.expired(w)
-		return
-	}
-	if pend.Done {
-		p.alreadyDone(w)
-		return
-	}
-	name := p.Remote.Name()
-	if e, ok := q.get(paramError); ok && e != "" {
-		p.deadEnd(w, "Sign-in at "+name+" not completed", fmt.Sprintf("%s answered \"%s\". Go back to your app and start the login again.",
-			name, e), 400, false)
-		return
-	}
-	who, page := p.context(data.PendingID, pend)
-	tokens, err := p.Remote.Exchange(r.Context(), q[paramCode], data.Verifier, p.callbackURL())
-	var claims map[string]any
-	if err == nil {
-		claims, err = p.Remote.Claims(r.Context(), tokens, data.Nonce)
-	}
-	if err == nil && p.Remote.PassAccessToken() {
-		access, ok := tokens["access_token"].(string)
-		if !ok {
-			err = oidcErr("%s sent no access token.", name)
-		} else {
-			claims["access_token"] = access
-		}
-	}
-	if err != nil {
-		msg := "the sign-in failed"
-		if e, ok := err.(*OidcError); ok {
-			msg = e.Msg
-		}
-		p.log.Warn("sign-in at the provider failed: " + msg)
-		p.deadEnd(w, "Sign-in at "+name+" failed", msg+" Go back to your app and start the login again.", 400, false)
-		return
-	}
-	grant, err := p.Hooks.CheckIdentity(r.Context(), claims, who)
-	if err != nil {
-		if rejected, ok := err.(*Rejected); ok {
-			p.sleep(r.Context())
-			page(rejected.Msg, 403).Write(w)
-			return
-		}
-		p.log.Error("check_login failed: " + errKind(err)) // never the claims
-		page("Could not reach "+p.ServiceName+".", 502).Write(w)
-		return
-	}
-	if grant == nil {
-		p.linkedOrAsk(w, data, claims, page)
-		return
-	}
-	p.complete(w, data.PendingID, grant)
-}
-
-// -- link once ------------------------------------------------------------------------------------
-
-// linkKey is where the key linked to an identity is stored: the provider's issuer and the person's sub, hashed.
-func linkKey(issuer, sub string) string { return digest(issuer + "\n" + sub) }
-
-// linkedOrAsk: the provider knows who this is, the app has no credential for it. Use the key linked to this identity, or
-// ask for it once.
-func (p *Provider) linkedOrAsk(w http.ResponseWriter, data round, claims map[string]any, page pageFunc) {
-	name := p.Remote.Name()
-	sub, _ := claims["sub"].(string)
-	if !p.link || sub == "" {
-		what := "gave no " + p.ServiceName + " login"
-		if p.link {
-			what = "sent no account id (sub)"
-		}
-		p.deadEnd(w, "Sign-in at "+name+" not enough", name+" "+what+" for this account.", 403, false)
-		return
-	}
-	user := sub
-	for _, k := range []string{"preferred_username", claimEmail} {
-		if v, ok := claims[k]; ok && truthy(v) {
-			user = pyStr(v)
-			break
-		}
-	}
-	issuer := ""
-	if o, ok := p.Remote.(*OidcClient); ok {
-		issuer = o.login.Issuer
-	}
-	p.linkedOrForm(w, data, linkKey(issuer, sub), user, data.PendingID)
-}
-
-func truthy(v any) bool {
-	switch t := v.(type) {
-	case nil:
-		return false
-	case string:
-		return t != ""
-	case bool:
-		return t
-	case []any:
-		return len(t) > 0
-	case map[string]any:
-		return len(t) > 0
-	}
-	return fmt.Sprint(v) != "0"
-}
-
-func (p *Provider) linkedOrForm(w http.ResponseWriter, data round, key, user, pendingID string) {
-	if !data.Relink {
-		var linked linkEntry
-		if p.Store.Get("links", key, &linked) {
-			var pend pending
-			if !p.Store.Get("pending", pendingID, &pend) || pend.Done {
-				p.alreadyDone(w)
-				return
-			}
-			p.complete(w, pendingID, linked.Grant)
-			return
-		}
-	}
-	linkingID := tokenURLSafe(32)
-	_ = p.Store.Put("linking", linkingID, round{PendingID: pendingID, Key: key, User: user, Cookie: data.Cookie,
-		Browser: data.Browser}, pendingTTL)
-	p.linkPage(w, linkingID, pendingID, user, "", 200)
-}
-
-func (p *Provider) linkPage(w http.ResponseWriter, linkingID, pendingID, user, errText string, status int) {
-	p.linkPageOf(w, linkingID, pendingID, user, errText, status, 0)
-}
-
-func (p *Provider) linkPageOf(w http.ResponseWriter, linkingID, pendingID, user, errText string, status, retry int) {
-	var pend pending
-	if !p.Store.Get("pending", pendingID, &pend) || pend.Done {
-		p.expired(w)
-		return
-	}
-	who, _ := p.context(pendingID, pend)
-	note := ""
-	if p.Email != nil {
-		note = fmt.Sprintf("Signed in as %s. Link your %s login once: from then on, a code by email is enough.", user, p.ServiceName)
-	} else {
-		n := p.Remote.Name()
-		note = fmt.Sprintf("Signed in at %s as %s. Link your %s login once: from then on, signing in at %s is enough.", n, user,
-			p.ServiceName, n)
-	}
-	page := pages.LoginPage(pages.Login{ServiceName: p.ServiceName, Fields: p.Fields, PendingID: linkingID, ClientName: who.Name,
-		RedirectHost: host(pend.Params.RedirectURI), Error: errText, Status: status, Theme: p.Theme, Action: "/login/link",
-		Note: note})
-	if retry > 0 {
-		tooMany(page, retry)
-	}
-	page.Write(w)
-}
-
-func (p *Provider) linkRoute(w http.ResponseWriter, r *http.Request) {
-	if p.foreign(w, r) {
-		return
-	}
-	form := formOf(w, r)
-	linkingID := form["id"]
-	var data round
-	var pend pending
-	if linkingID == "" || !p.Store.Get("linking", linkingID, &data) || !p.Store.Get("pending", data.PendingID, &pend) ||
-		pend.Attempts >= maxAttempts {
-		p.expired(w)
-		return
-	}
-	if !p.sameBrowser(r, data) {
-		p.elsewhere(w)
-		return
-	}
-	if pend.Done {
-		p.alreadyDone(w)
-		return
-	}
-	who, _ := p.context(data.PendingID, pend)
-	values := p.values(form)
-	keys := p.keys(r, values)
-	tried, waitFor := p.limit.Reserve(keys)
-	if waitFor > 0 {
-		p.linkPageOf(w, linkingID, data.PendingID, data.User, wait(waitFor, "failed logins"), 429, waitFor)
-		return
-	}
-	if !p.attempt(linkingID, "linking") {
-		p.limit.GiveBack(keys, tried)
-		p.expired(w)
-		return
-	}
-	grant, err := p.Hooks.CheckLogin(r.Context(), values, who)
-	if err != nil {
-		if rejected, ok := err.(*Rejected); ok {
-			p.sleep(r.Context())
-			p.linkPage(w, linkingID, data.PendingID, data.User, rejected.Msg, 401)
-			return
-		}
-		p.limit.GiveBack(keys, tried)
-		p.uncount(linkingID, "linking")
-		p.log.Error("check_login failed: " + errKind(err)) // never the form
-		p.linkPage(w, linkingID, data.PendingID, data.User, "Could not reach "+p.ServiceName+".", 502)
-		return
-	}
-	p.limit.GiveBack(keys, tried)
-	p.counting.Lock()
-	var again round
-	if !p.Store.Get("linking", linkingID, &again) {
-		p.counting.Unlock()
-		p.alreadyDone(w)
-		return
-	}
-	p.Store.Delete("linking", linkingID)
-	p.counting.Unlock()
-	linked := Grant{}
-	for k, v := range grant {
-		linked[k] = v
-	}
-	linked["linked"] = "True"
-	_ = p.Store.Put("links", data.Key, linkEntry{Grant: linked}, 0)
-	p.complete(w, data.PendingID, linked)
 }
 
 // complete: a sign-in was accepted. One code for the client, and the pending sign-in marked done.
