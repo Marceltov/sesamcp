@@ -114,6 +114,7 @@ class Secrets {
     return new Promise(done => this.waiting.push(done));
   }
 
+  /** Lets the process end: stdin is read no further. */
   close(): void {
     this.lines.close();
   }
