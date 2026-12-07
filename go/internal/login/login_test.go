@@ -30,7 +30,7 @@ func TestARequestToNothingIsAConnectErrorThatSaysOnlyItsKind(t *testing.T) {
 	url := "http://" + l.Addr().String() + "/login"
 	l.Close()
 	s := &Service{Config: &config.Service{}, Client: &http.Client{}}
-	_, err = s.send(context.Background(), &config.HTTPRequest{Method: "POST", URL: url}, nil)
+	_, err = s.send(context.Background(), &config.HTTPRequest{Method: http.MethodPost, URL: url}, nil)
 	kind, ok := err.(interface{ Kind() string })
 	if !ok || kind.Kind() != "ConnectError" || err.Error() != "ConnectError" {
 		t.Fatalf("%v", err)
