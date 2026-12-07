@@ -12,7 +12,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { parseUsers, type HttpRequest, type Service, type Way } from "./config.js";
 import { formKind, formWays, grantNames } from "./ways.js";
-import { computeVars, headersFor, isObject, pick, placeholders, render, renderJson, type Vars } from "./credentials.js";
+import { Ambiguous, computeVars, headersFor, isObject, pick, placeholders, render, renderJson, take, type Vars } from "./credentials.js";
 import { hashPassword, passwordMatches } from "./password.js";
 import { EXPIRES, REFRESH } from "./app.js";
 
@@ -404,10 +404,18 @@ class ConfiguredLogin implements Hooks {
 }
 
 /** login.exchange: the variables one step's `take` names in its answer, every one there and not empty. */
-function taken(json: unknown, take: Record<string, string>): Vars {
+function taken(json: unknown, paths: Record<string, string>): Vars {
   const out: Vars = {};
-  for (const [name, path] of Object.entries(take)) {
-    const value = pick(json, path);
+  for (const [name, path] of Object.entries(paths)) {
+    let value: unknown;
+    try {
+      value = take(json, path);
+    } catch (e) {
+      if (e instanceof Ambiguous) {
+        throw new LoginRejected(`The login answer holds more than one entry for '${path}'.`);
+      }
+      value = undefined;
+    }
     if ((typeof value !== "string" && typeof value !== "number") || value === "") {
       throw new LoginRejected(`The login answer holds no '${path}'.`);
     }

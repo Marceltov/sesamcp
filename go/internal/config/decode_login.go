@@ -30,8 +30,18 @@ func (d *decoder) request(v any, path []string, method string) *HTTPRequest {
 	return r
 }
 
+// take is what an exchange step's answer gives: variable -> take path.
 func (d *decoder) take(v any, path []string) Pairs {
-	m, _ := d.strMap(v, path)
+	m, good := d.strMap(v, path)
+	if !good {
+		return m
+	}
+	for _, t := range m {
+		if err := CheckTake(t.Value); err != nil {
+			d.valueError(path, err)
+			break
+		}
+	}
 	return m
 }
 

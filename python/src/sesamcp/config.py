@@ -20,7 +20,7 @@ import yaml
 from mcp.server.auth.routes import validate_issuer_url
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, field_validator, model_validator
 
-from sesamcp.credentials import VAR_FUNCTIONS, placeholders
+from sesamcp.credentials import VAR_FUNCTIONS, placeholders, take_path
 from sesamcp.signin import LoginField, PageTheme
 from sesamcp.signin.email import allowed_entry, check_from, parse_smtp
 from sesamcp.tools.urls import yaml_where
@@ -132,10 +132,18 @@ class HttpRequest(_Strict):
 
 
 class Step(_Strict):
-    """One request of an exchange, and what its JSON answer gives: variable -> dotted path."""
+    """One request of an exchange, and what its JSON answer gives: variable -> dotted path, where
+    `name[field="value"]` picks the one entry of a list whose field has that value."""
 
     request: HttpRequest
     take: dict[str, str]
+
+    @field_validator("take")
+    @classmethod
+    def _paths(cls, take):
+        for path in take.values():
+            take_path(path)
+        return take
 
 
 class Exchange(_Strict):

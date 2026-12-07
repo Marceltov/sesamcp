@@ -240,6 +240,39 @@ def test_an_exchange_names_its_key_after_the_client(pets, backend):
     assert made.startswith("Claude, 20") and made.endswith(")")
 
 
+def by_company(url: str, company: str) -> dict:
+    """`config`, whose exchange takes the key of one company from a list of them."""
+    c = config(url)
+    picked = f'data[company.id="{company}"].token'
+    c["login"]["exchange"]["steps"][1] = {
+        "request": {"url": f"{url}/api/companies", "headers": {"Authorization": "Bearer {session}"}},
+        "take": {"api_key": f"{picked}.token", "key_id": f"{picked}.id"},
+    }
+    return c
+
+
+def test_an_exchange_takes_the_entry_of_a_list_with_the_value(target, backend, tmp_path):
+    with running(target, by_company(backend.url, "c-anna"), backend, tmp_path) as s:
+        t = s.connect(email="ada", password="pw")
+        assert s.call(t.access, "listPets")["structuredContent"]
+        assert backend.requests[-1]["headers"]["x-api-key"] == "key-anna"
+        assert s.revoke(t).status_code == 200 and backend.to("/api/keys/8")[-1]["method"] == "DELETE"
+
+
+@pytest.mark.parametrize(
+    ("company", "says"),
+    [
+        ("c-none", "The login answer holds no 'data[company.id=\"c-none\"].token.token'."),
+        ("c-two", "The login answer holds more than one entry for 'data[company.id=\"c-two\"].token.token'."),
+    ],
+)
+def test_an_exchange_takes_no_entry_when_none_or_two_have_the_value(target, backend, tmp_path, company, says):
+    with running(target, by_company(backend.url, company), backend, tmp_path) as s:
+        browser, page, _, _ = s.open()
+        r = s.submit(browser, page, email="ada", password="pw")
+        assert isinstance(r, Page) and r.status == 401 and unescape(says) in unescape(r.text), r
+
+
 def test_a_minted_key_is_revoked_with_the_token_and_a_pasted_one_is_not(pets, backend):
     minted = pets.connect(email="ada", password="pw")
     assert pets.call(minted.access, "listPets")["structuredContent"]
@@ -1601,6 +1634,7 @@ BAD = {
     "unknown field": (changed(login__verify__fields=["nope"]), "which is no field of the form"),
     "no fields": (changed(fields=[]), "login form needs at least one field"),
     "unknown variable": (changed(upstream_headers={"X": "{nope}"}), "upstream_headers uses {nope}"),
+    "a take path written wrong": (changed(login__exchange__steps__1__take__api_key="result[id=7].key"), 'a list entry is picked with name[field="value"]'),
     "unknown in a step": (changed(login__exchange__steps__0__request__url="http://x/{api_key}"), "login.exchange.steps.0.request uses {api_key}"),
     "bad placeholder": (changed(upstream_headers={"X": "{api_key"}), "upstream_headers"),
     "unknown function": (changed(vars={"a": {"rot13": "{api_key}"}}), "vars.a"),

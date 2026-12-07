@@ -172,10 +172,31 @@ A fixed list: `name:hash` entries separated by spaces or newlines, the hashes ar
 
 | Key | Meaning |
 |---|---|
-| `steps` | One or more requests, in order. Each is `{request, take}`: `request` is `{method, url, headers, json}` with the form's fields, the variables of earlier steps, `{client_name}` (the connecting app), `{date}` and `{random}` as placeholders; in `json`, a value that renders empty is left out. `take` maps a variable to the dotted path of its value in the JSON answer, such as `data.0.token` |
+| `steps` | One or more requests, in order. Each is `{request, take}`: `request` is `{method, url, headers, json}` with the form's fields, the variables of earlier steps, `{client_name}` (the connecting app), `{date}` and `{random}` as placeholders; in `json`, a value that renders empty is left out. `take` maps a variable to the dotted path of its value in the JSON answer, such as `data.0.token`, or `data[company.id="42"].token` for one entry of a list ([below](#one-entry-of-a-list)) |
 | `error` | The dotted path of a refusal's code, looked up in `messages`; then the HTTP status is looked up there; otherwise the form shows the status |
 | `reason` | Dotted paths of the app's own words, shown when `messages` has none |
 | `fields`, `optional` | With `verify` as well: this way's part of the form, and which of them may stay empty |
+
+#### One entry of a list
+
+Some apps answer a login with a list: one entry per account, company or workspace of the person, each with a credential of its own. A part `name[field="value"]` of a `take` path picks the one entry of the list at `name` whose `field` (a dotted path inside the entry) is that text or whole number; the path goes on from that entry. The value is written in double quotes, holds none itself and is not empty; it is fixed by the config (`${COMPANY_ID}` from the environment), not by the form. A path written any other way stops the start.
+
+```yaml
+login:
+  exchange:
+    steps:
+      - request: {url: "${APP_URL}/api/login", json: {email: "{email}", password: "{password}", code: "{code}"}}
+        take:
+          token: data[company.id="${COMPANY_ID}"].token
+          user: data[company.id="${COMPANY_ID}"].user.email
+upstream_headers: {Authorization: "Bearer {token}"}
+```
+
+- **No entry matches, or more than one: the login is refused**, and the form says which (`The login answer holds no '…'`, `… more than one entry for '…'`). It never falls back to the first entry.
+- **Each variable is its own path**: the token and who signed in come from the same entry when their selectors are the same.
+- **A credential that ends** (a session token the person ends by logging out of the app) is used until the app refuses it; the next call then asks the person to sign in again, as with every other login.
+
+Invoice Ninja is one such app: `POST /api/v1/login` answers with one entry per company of the user, and a token reaches only its own company. A connector per company keeps that company's token. Example: [`docs/examples/invoiceninja.yaml`](https://github.com/Marceltov/sesamcp/blob/main/docs/examples/invoiceninja.yaml).
 
 ### A pasted key or a password
 

@@ -155,7 +155,10 @@ func (s *Service) step(ctx context.Context, step config.Step, vars map[string]st
 	}
 	data, _ := a.data()
 	for _, take := range step.Take {
-		v, found := config.Pick(data, take.Value)
+		v, found, many := config.Take(data, take.Value)
+		if many {
+			return &signin.Rejected{Msg: "The login answer holds more than one entry for " + pyRepr(take.Value) + "."}
+		}
 		text, ok := config.PyStr(v)
 		if !found || !ok || text == "" {
 			return &signin.Rejected{Msg: "The login answer holds no " + pyRepr(take.Value) + "."}

@@ -106,6 +106,84 @@ export function pick(data: unknown, path: string): unknown {
   return data;
 }
 
+/** A take path's selector matched more than one entry of the list. */
+export class Ambiguous extends Error {}
+
+// A part of a take path that picks one entry of a list: `data[company.id="x"]`, the name before it optional.
+const SELECTOR = /^([^[\]"]*)\[([^[\]"=]+)="([^"]+)"\]$/;
+
+/** The path split at the dots that stand outside a selector's brackets and quotes. */
+function pathParts(path: string): string[] {
+  const out: string[] = [];
+  let part = "";
+  let bracket = false;
+  let quote = false;
+  for (const c of path) {
+    if (c === "." && !bracket) {
+      out.push(part);
+      part = "";
+      continue;
+    }
+    if (bracket && c === '"') {
+      quote = !quote;
+    } else if (c === "[" && !quote) {
+      bracket = true;
+    } else if (c === "]" && !quote) {
+      bracket = false;
+    }
+    part += c;
+  }
+  out.push(part);
+  return out;
+}
+
+type TakePart = { name: string; select?: [field: string, value: string] };
+
+/** A take path's parts: each a name, and the field and value its selector picks a list entry by. Throws for a selector that isn't
+ * `name[field="value"]` with a value. */
+export function takePath(path: string): TakePart[] {
+  return pathParts(path).map(part => {
+    if (!/[[\]"]/.test(part)) {
+      return { name: part };
+    }
+    const m = SELECTOR.exec(part);
+    if (!m) {
+      throw new Error(`'${path}' is no path: a list entry is picked with name[field="value"]`);
+    }
+    return { name: m[1]!, select: [m[2]!, m[3]!] };
+  });
+}
+
+/** A value as a selector compares it: a text, or a whole number. */
+const text = (v: unknown): string | undefined => (typeof v === "string" ? v : typeof v === "number" && Number.isInteger(v) ? String(v) : undefined);
+
+/** The value at a take path: a dotted path as `pick` follows it, where `name[field="value"]` is the one entry of the list at `name` whose
+ * `field` (a dotted path in the entry) is that text or number. undefined when it isn't there or no entry matches; throws Ambiguous when
+ * more than one does. */
+export function take(data: unknown, path: string): unknown {
+  for (const { name, select } of takePath(path)) {
+    if (name || !select) {
+      data = pick(data, name);
+      if (data === undefined) {
+        return undefined;
+      }
+    }
+    if (!select) {
+      continue;
+    }
+    const [field, value] = select;
+    const found = (Array.isArray(data) ? data : []).filter(entry => text(pick(entry, field)) === value);
+    if (found.length > 1) {
+      throw new Ambiguous(path);
+    }
+    if (!found.length) {
+      return undefined;
+    }
+    data = found[0];
+  }
+  return data;
+}
+
 /** The config's `vars:` entries: each a function applied to a template. */
 export type VarDefs = Record<string, Record<string, string>>;
 

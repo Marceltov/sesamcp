@@ -196,6 +196,9 @@ class Backend:
             return h.send(200, {"data": {"session": "s-" + sent["email"]}})
         if p == "/api/keys" and r["headers"].get("authorization", "").startswith("Bearer s-"):
             return h.send(200, {"result": [{"id": 7, "key": "key-minted"}]})
+        if p == "/api/companies" and r["headers"].get("authorization", "").startswith("Bearer s-"):  # a key per company, as Invoice Ninja's login
+            entry = lambda company, n, key: {"company": {"id": company}, "token": {"id": n, "token": key}}  # noqa: E731
+            return h.send(200, {"data": [entry("c-ada", 7, "key-ada"), entry("c-anna", 8, "key-anna"), entry("c-two", 9, "key-ada"), entry("c-two", 10, "key-anna")]})
         if p == "/api/auth/reverse-proxy":  # Mealie's: a key for whoever the shared secret vouches for
             if r["headers"].get("x-proxy-secret") != "rp-secret" or not self.minting:
                 return h.send(401, {"detail": "no"})

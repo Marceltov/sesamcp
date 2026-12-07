@@ -6,7 +6,7 @@ import re
 import httpx
 import pytest
 from sesamcp.config import ConfigError, load_service_config
-from sesamcp.credentials import pick
+from sesamcp.credentials import Ambiguous, pick, take
 from sesamcp.login import build_hooks
 from sesamcp.signin import LoginClient, LoginRejected
 
@@ -162,6 +162,30 @@ def test_pick_follows_names_and_list_positions():
     for path in ("data.1", "data.x", "nope", "data.0.token.token.deeper", "data.-1"):
         with pytest.raises(KeyError):
             pick(data, path)
+
+
+def _entry(company, token):
+    return {"company": {"id": company}, "token": {"token": token}}
+
+
+def test_take_picks_the_one_entry_of_a_list_with_the_value():
+    entry = _entry
+    data = {"data": [entry("A", "ta"), entry("B.1", "tb"), entry(7, "t7")]}
+    assert take(data, 'data[company.id="B.1"].token.token') == "tb" and take(data, 'data[company.id="7"].token.token') == "t7"
+    assert take(data, "data.0.token.token") == "ta"
+    for path in ('data[company.id="C"].token', 'nope[company.id="A"]'):
+        with pytest.raises(KeyError) as e:
+            take(data, path)
+        assert not isinstance(e.value, Ambiguous)
+    data["data"].append(entry("A", "again"))
+    with pytest.raises(Ambiguous):
+        take(data, 'data[company.id="A"].token')
+
+
+@pytest.mark.parametrize("path", ["data[company.id=B]", 'data[x=""]', 'data["a"]', "a]b", 'data[a="b"]x'])
+def test_a_take_path_written_wrong_is_refused(tmp_path, path):
+    with pytest.raises(ConfigError, match=r'name\[field="value"\]'):
+        load(tmp_path, CONFIG.replace("take: {api_key: data.token, key_id: data.id}", f"take: {{api_key: '{path}', key_id: data.id}}"))
 
 
 async def test_an_account_is_kept_as_a_hash_of_this_deployment(tmp_path):
