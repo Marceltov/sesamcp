@@ -1,4 +1,4 @@
-// OAuth access tokens for the app's REST API (/api/v1, the OAuth server's second resource), in any Better Auth instance that has Sesamcp's
+// OAuth access tokens for the app's REST API (/api/v1, the OAuth server's second resource), in any Better Auth instance that has SesaMCP's
 // OAuth server in it. A token for /mcp, an API token and a session cookie are no such token.
 import { requestToResourceInput, verifyAccessTokenRequest } from "better-auth/oauth2";
 import type { AnyAuth } from "./connections.js";

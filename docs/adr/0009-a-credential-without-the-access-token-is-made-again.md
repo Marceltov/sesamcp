@@ -1,4 +1,4 @@
-# 9. A credential made without the access token is made again, by Sesamcp
+# 9. A credential made without the access token is made again, by SesaMCP
 
 Date: 2026-12-03. Status: accepted. Asked for by the owner, for Mealie; the shape chosen by the builder.
 
@@ -10,4 +10,4 @@ Mealie takes no access token of Authentik's, but makes a session token for a use
 - **And before it ends, when the answer says when.** `expires_in` in the answer (Mealie: 172800) puts the end into the login, and the call that finds it due makes it again first, as `login.app` renews with its refresh token (ADR 0007). A failure there is no refusal: the call goes on with the credential it has.
 - **Only what the provider vouched for.** A grant is marked renewable when the provider's sign-in made it; a login from the form beside it, whose user name nobody vouched for, is never renewed.
 
-The cost: whoever holds the shared secret and reaches the app can make a credential for any user, so the secret has to stay with Sesamcp; a call the app refuses for another reason than an ended credential costs one more request to the app; and a body is held in memory until the call's answer is known.
+The cost: whoever holds the shared secret and reaches the app can make a credential for any user, so the secret has to stay with SesaMCP; a call the app refuses for another reason than an ended credential costs one more request to the app; and a body is held in memory until the call's answer is known.

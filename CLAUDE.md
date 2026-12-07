@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Sesamcp: per-person sign-in (form, OIDC, link once) in front of an OpenAPI-described API (generated tools) or an existing MCP server (proxy); a library (`sesamcp.server.build_server`, the npm package) and a YAML-configured service (the `sesamcp` command; the image `ghcr.io/marceltov/sesamcp` is the Go service in `go/`, ADR 0011).
+SesaMCP: per-person sign-in (form, OIDC, link once) in front of an OpenAPI-described API (generated tools) or an existing MCP server (proxy); a library (`sesamcp.server.build_server`, the npm package) and a YAML-configured service (the `sesamcp` command; the image `ghcr.io/marceltov/sesamcp` is the Go service in `go/`, ADR 0011).
 
 ```bash
 cd python && uv sync && uv run --python 3.12 pytest -q   # unit tests (3.12 is the oldest supported; 3.14 hides a missing import in an annotation)
@@ -13,7 +13,7 @@ cd go && test -z "$(gofmt -l .)" && go vet ./... && go test ./...   # the Go ser
 docker build -t sesamcp:dev go   # the image
 ```
 
-- What Sesamcp stands for is `docs/values.md`: changes are judged against it, and a review names the point it touches ("this breaks V1").
+- What SesaMCP stands for is `docs/values.md`: changes are judged against it, and a review names the point it touches ("this breaks V1").
 - The roadmap is `docs/roadmap.yml`, rendered as a timeline by `docs_hooks/roadmap.py`; the pull request that finishes or changes a step updates it (`status: done`, a `date`, the PR link).
 - AGPL-3.0 plus a commercial licence: outside pull requests need the CLA (`CLA.md`, `.github/workflows/cla.yml`).
 - Never log form values, OIDC claims, tokens or keys.

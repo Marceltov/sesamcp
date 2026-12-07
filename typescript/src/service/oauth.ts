@@ -1,4 +1,4 @@
-// The OAuth server of the service: Sesamcp's (oauthPlugins) on a Better Auth instance of its own in auth.sqlite, with one login page in
+// The OAuth server of the service: SesaMCP's (oauthPlugins) on a Better Auth instance of its own in auth.sqlite, with one login page in
 // front. Nobody has an account here: every accepted login makes a Better Auth user that is only a random id, whose one connection holds
 // one grant (the person's credential for the app, sealed in store.ts). A session of that user answers the consent step here and is never
 // sent to the browser.

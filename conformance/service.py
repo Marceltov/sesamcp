@@ -43,7 +43,7 @@ class Page:
 
 @dataclass
 class Service(Server):
-    """A Sesamcp service started from a config file, with the fake app it stands in front of."""
+    """A SesaMCP service started from a config file, with the fake app it stands in front of."""
 
     backend: Backend = field(default=None)
     mode: str = "openapi"  # or "proxy": what the config's service is

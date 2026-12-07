@@ -7,7 +7,7 @@ import type { Auth, SignInSettings } from "./accounts.js";
 export type Person = { id: string; email: string };
 
 /**
- * The person behind a page request's session cookie; the dev user when there is none and the caller passes one. Sesamcp doesn't read the
+ * The person behind a page request's session cookie; the dev user when there is none and the caller passes one. SesaMCP doesn't read the
  * dev user here: a page that honours <PREFIX>_DEV_USER passes `signIn.devUser` (signInFromEnv refuses it under NODE_ENV=production). The
  * dev user is no Better Auth user: its id is `dev:<address>`, no row in auth.sqlite stands for it, so it can't make API tokens, add
  * passkeys or allow MCP clients; it is for looking at pages in development, not for trying the token or OAuth flows.

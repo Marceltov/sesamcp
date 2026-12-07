@@ -1,4 +1,4 @@
-# Sesamcp for Python
+# SesaMCP for Python
 
 Per-person sign-in for MCP servers: a library for servers of your own, and the service (the `sesamcp` command) that turns an API or an MCP server into one from a config file. The image `ghcr.io/marceltov/sesamcp` is the same service in Go.
 

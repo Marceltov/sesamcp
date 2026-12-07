@@ -2,7 +2,7 @@
 
 Date: 2026-11-29. Status: accepted.
 
-Sesamcp exists in Python (`python/`) and TypeScript (`typescript/`). What both promise over HTTP is `conformance/`: black-box tests that start an example server, and the service with many configs, in one language. A release needs both green. Where the two differ, the suite decides.
+SesaMCP exists in Python (`python/`) and TypeScript (`typescript/`). What both promise over HTTP is `conformance/`: black-box tests that start an example server, and the service with many configs, in one language. A release needs both green. Where the two differ, the suite decides.
 
 Found by the suite and changed in Python: redirect addresses that aren't https, this computer or an app's own scheme are refused at registration; a request to the MCP endpoint with another site's Origin is refused; the metadata names public clients.
 

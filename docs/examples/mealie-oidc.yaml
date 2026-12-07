@@ -1,12 +1,12 @@
 # Mealie, signed in through Authentik: everyone acts as themselves in Mealie, and nobody makes or pastes a token.
 # Mealie takes no Authentik access token, but it has a reverse-proxy login: GET /api/auth/reverse-proxy with the
 # person's user name in X-Forwarded-User and a shared secret in X-Mealie-Reverse-Proxy-Secret answers with a Mealie
-# session token ({"access_token", "token_type": "bearer", "expires_in": 172800}, 48 hours). Sesamcp asks for one after
+# session token ({"access_token", "token_type": "bearer", "expires_in": 172800}, 48 hours). SesaMCP asks for one after
 # the sign-in, and with `renew` asks again shortly before it ends, and when Mealie refuses it: the connector stays
 # connected for as long as its own sign-in lasts.
 #
-# The shared secret lets whoever holds it act as ANY Mealie user. It stays with Sesamcp and Mealie: in the vault or the
-# environment, never in this file, and Mealie's port must not be reachable from where Sesamcp is published.
+# The shared secret lets whoever holds it act as ANY Mealie user. It stays with SesaMCP and Mealie: in the vault or the
+# environment, never in this file, and Mealie's port must not be reachable from where SesaMCP is published.
 #
 # In Mealie: the reverse-proxy login switched on, with the same secret as MEALIE_REVERSE_PROXY_SECRET, and its signup
 # off, so only people Mealie already knows get in. Mealie finds the user by user name or by email; the email is what

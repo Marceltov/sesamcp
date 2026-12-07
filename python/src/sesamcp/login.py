@@ -14,7 +14,7 @@ And, beside it or alone:
   `link`, the provider says who it is and the person links their key through the form, once. With
   `credential.renew` (a request without the access token), the credential is made again when the app refuses it.
 - app: the app is its own authorization server. The person signs in on the app's own page (authorization code
-  with PKCE, signin/app.py), Sesamcp redeems the code at the app's token endpoint with its client secret, and
+  with PKCE, signin/app.py), SesaMCP redeems the code at the app's token endpoint with its client secret, and
   `take` names where the answer holds who it is and the credential every call carries. An answer without the
   credential refuses the login. A refresh token and `expires_in` in the answer keep the credential fresh.
 - email: the person types a code sent to their address (signin/email.py); the grant is {"email": address}, or with

@@ -178,7 +178,7 @@ items:
     status: done
     date: 2026-11-30
     icon: key-variant
-    title: v0.2.0, Sesamcp in Python and TypeScript
+    title: v0.2.0, SesaMCP in Python and TypeScript
     summary: The sign-in of mcp-login-oauth and the proxy of mcp-login-proxy in one product, with tools generated from an OpenAPI spec, in two languages held to one conformance suite.
     links:
       - {label: "PR #1", url: "https://github.com/Marceltov/sesamcp/pull/1"}

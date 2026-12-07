@@ -8,7 +8,7 @@ hide:
 
 # Real sign-in for every MCP server
 
-Sesamcp puts an MCP server in front of your API, or in front of an MCP server you already have, and makes everyone sign in as themselves: through your identity provider (Authentik, Keycloak, any OpenID Connect), or with their own API key or password where there is no single sign-on. Each tool call then reaches your API with that person's own credential. You don't build OAuth.
+SesaMCP puts an MCP server in front of your API, or in front of an MCP server you already have, and makes everyone sign in as themselves: through your identity provider (Authentik, Keycloak, any OpenID Connect), or with their own API key or password where there is no single sign-on. Each tool call then reaches your API with that person's own credential. You don't build OAuth.
 
 [Quick start](getting-started.md){ .md-button .md-button--primary } [See what runs on it](showcase.md){ .md-button }
 
@@ -17,7 +17,7 @@ Sesamcp puts an MCP server in front of your API, or in front of an MCP server yo
 ```mermaid
 sequenceDiagram
   participant C as MCP client (claude.ai)
-  participant S as Sesamcp
+  participant S as SesaMCP
   participant I as your identity provider
   participant A as your API
   C->>S: connect by URL
@@ -35,7 +35,7 @@ sequenceDiagram
   S->>A: the request, with that person's credential
 ```
 
-The client only ever holds Sesamcp's own token; the person's key, password or provider token never leaves your servers.
+The client only ever holds SesaMCP's own token; the person's key, password or provider token never leaves your servers.
 
 <div class="grid cards" markdown>
 

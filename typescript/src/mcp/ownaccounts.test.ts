@@ -1,4 +1,4 @@
-// An app with accounts of its own: a Better Auth instance that is not openAuth's, with Sesamcp's OAuth server in it (oauthPlugins), and the
+// An app with accounts of its own: a Better Auth instance that is not openAuth's, with SesaMCP's OAuth server in it (oauthPlugins), and the
 // app's own say on who a token's person is.
 import BetterSqlite3 from "better-sqlite3";
 import { betterAuth } from "better-auth";

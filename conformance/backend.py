@@ -1,4 +1,4 @@
-"""What a Sesamcp service stands in front of, faked: an API with its OpenAPI spec, an MCP server, an OpenID Connect provider, and the
+"""What a SesaMCP service stands in front of, faked: an API with its OpenAPI spec, an MCP server, an OpenID Connect provider, and the
 app's own sign-in (`/app/`, an authorization code with PKCE whose token answer holds an API key). It keeps
 every request it got, so a test can say what reached the app."""
 

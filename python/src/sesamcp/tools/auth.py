@@ -48,7 +48,7 @@ class GrantAuth(httpx2.Auth):
 
 
 class Reissuing(httpx2.AsyncBaseTransport):
-    """Under the client: a call the app refuses (401) for a login whose credential Sesamcp can make again
+    """Under the client: a call the app refuses (401) for a login whose credential SesaMCP can make again
     (login.oidc.credential.renew) is sent once more with the new one. Below the response hooks, so they see only
     the answer that counts: a second 401 still says to sign in again."""
 

@@ -242,7 +242,7 @@ test("eachResourceGetsItsOwnToken", async () => {
   expect(aud).toContain(`${h.base}/api/v1`);
   expect(aud).not.toContain(`${h.base}/mcp`);
 
-  // Better Auth's own API-key endpoints are closed to the outside: tokens are made only through Sesamcp's checks (sesamcp/tokens).
+  // Better Auth's own API-key endpoints are closed to the outside: tokens are made only through SesaMCP's checks (sesamcp/tokens).
   const cookie = cookieOf(await signIn(h, "ada@example.com"));
   expect((await fetch(`${h.base}/api/auth/api-key/create`, json(h, { name: "x" }, { cookie }))).status).toBe(404);
   expect((await fetch(`${h.base}/api/auth/api-key/list`, { headers: { cookie } })).status).toBe(404);

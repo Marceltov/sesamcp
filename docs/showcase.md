@@ -1,6 +1,6 @@
 # Showcase
 
-Every MCP server here runs on Sesamcp, every day, in one household's homelab. Each one is a different answer to the same question: how does a person prove who they are to *this* app, without anyone building OAuth?
+Every MCP server here runs on SesaMCP, every day, in one household's homelab. Each one is a different answer to the same question: how does a person prove who they are to *this* app, without anyone building OAuth?
 
 ## Built with the library
 
@@ -18,7 +18,7 @@ Servers whose tools come from the app's own OpenAPI spec, with a sign-in written
 
     Invoice Ninja, invoices and clients. Tools from the spec of the release the instance runs.
 
-    *Way in:* email, password and the 2FA code; Sesamcp mints the person an Invoice Ninja token named for the connector, and revokes it when the connector is removed.
+    *Way in:* email, password and the 2FA code; SesaMCP mints the person an Invoice Ninja token named for the connector, and revokes it when the connector is removed.
 
 -   **[karakeep-mcp](https://github.com/Marceltov/karakeep-mcp)**
 
@@ -36,7 +36,7 @@ Servers whose tools come from the app's own OpenAPI spec, with a sign-in written
 
 ## Run as the service
 
-Existing MCP servers that had only a static token, or no login at all, with Sesamcp in front from a config file.
+Existing MCP servers that had only a static token, or no login at all, with SesaMCP in front from a config file.
 
 | In front of | Way in | How the app gets the person |
 |---|---|---|
@@ -47,4 +47,4 @@ Existing MCP servers that had only a static token, or no login at all, with Sesa
 
 ## Yours here
 
-A server built on Sesamcp can be listed here: open an issue with its repository and how people sign in.
+A server built on SesaMCP can be listed here: open an issue with its repository and how people sign in.

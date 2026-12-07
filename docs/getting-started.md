@@ -1,6 +1,6 @@
 # Quick start
 
-Sesamcp runs as a container, configured by one YAML file. This puts it in front of an API that has an OpenAPI spec and per-person API keys.
+SesaMCP runs as a container, configured by one YAML file. This puts it in front of an API that has an OpenAPI spec and per-person API keys.
 
 ## 1. The config file
 
@@ -42,4 +42,4 @@ Put it behind your reverse proxy with HTTPS at `MCP_BASE_URL`.
 
 In claude.ai: *Settings → Connectors → Add custom connector*, the URL `https://pets-mcp.example.org/mcp`. Claude opens the sign-in page; the person pastes their own key, and from then on every tool call is theirs.
 
-Next: add [single sign-on](sign-in.md#single-sign-on), or put Sesamcp in front of an [MCP server you already have](service.md#proxy-mode).
+Next: add [single sign-on](sign-in.md#single-sign-on), or put SesaMCP in front of an [MCP server you already have](service.md#proxy-mode).

@@ -1,4 +1,4 @@
-# Sesamcp config: the Trilium example (docs/examples/trilium.yaml upstream).
+# SesaMCP config: the Trilium example (docs/examples/trilium.yaml upstream).
 service_name: Trilium Notes
 upstream: http://trilium:8080/mcp
 instructions: |

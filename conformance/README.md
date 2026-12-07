@@ -1,6 +1,6 @@
 # Conformance
 
-What Sesamcp promises over HTTP, whatever language serves it. The suite starts an example server (`targets/`) and only talks HTTP to it; both implementations pass the same tests, and a release needs both green.
+What SesaMCP promises over HTTP, whatever language serves it. The suite starts an example server (`targets/`) and only talks HTTP to it; both implementations pass the same tests, and a release needs both green.
 
 ```bash
 uv run pytest -q --target python

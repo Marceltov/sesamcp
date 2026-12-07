@@ -26,7 +26,7 @@ export type FreshAuth<F extends UserFields = any> = {
   signIn: SignInSettings;
   /** The last sign-in mail to each address. */
   mail: Map<string, SignInMail>;
-  /** What Sesamcp and Better Auth logged. */
+  /** What SesaMCP and Better Auth logged. */
   logs: string[];
 };
 

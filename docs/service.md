@@ -14,7 +14,7 @@ openapi:
     documents_list: Filter on the server; never page through every document.
 ```
 
-At start-up Sesamcp loads the spec (retrying while the app boots, up to `spec.wait` seconds), turns each selected operation into a tool, and serves them behind the sign-in. Each call carries `upstream_headers`, filled from the person's login, and nothing the client sent. A spec that can't be loaded starts an error server instead, whose `startup_error` tool says why, without credentials: whoever can reach the server may call it.
+At start-up SesaMCP loads the spec (retrying while the app boots, up to `spec.wait` seconds), turns each selected operation into a tool, and serves them behind the sign-in. Each call carries `upstream_headers`, filled from the person's login, and nothing the client sent. A spec that can't be loaded starts an error server instead, whose `startup_error` tool says why, without credentials: whoever can reach the server may call it.
 
 ## Proxy mode
 
@@ -22,12 +22,12 @@ At start-up Sesamcp loads the spec (retrying while the app boots, up to `spec.wa
 upstream: http://trilium:8080/mcp
 ```
 
-For an MCP server that already exists but takes only a static token, or no login at all. Sesamcp answers the OAuth side, then streams every request through, with the person's credential in `upstream_headers`; event streams and long calls stay open. `instructions` is added to the server's `initialize` answer. 
+For an MCP server that already exists but takes only a static token, or no login at all. SesaMCP answers the OAuth side, then streams every request through, with the person's credential in `upstream_headers`; event streams and long calls stay open. `instructions` is added to the server's `initialize` answer. 
 
 ```mermaid
 flowchart LR
-  C[MCP client] -- Sesamcp token --> S
-  subgraph S[Sesamcp]
+  C[MCP client] -- SesaMCP token --> S
+  subgraph S[SesaMCP]
     G[sign-in and gate] --> F[forward]
   end
   F -- the person's credential --> U[MCP server or API]

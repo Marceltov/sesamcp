@@ -1,5 +1,5 @@
 // Package config reads the service's configuration: a few environment variables, and one YAML file for everything else
-// (config.py). The file says what Sesamcp stands in front of, what the sign-in page asks, how a sign-in is checked, and what
+// (config.py). The file says what SesaMCP stands in front of, what the sign-in page asks, how a sign-in is checked, and what
 // is added to each request to the app. `${NAME}` in it is replaced from the environment when it's loaded, so secrets stay out
 // of the file. See docs/configuration.md.
 package config

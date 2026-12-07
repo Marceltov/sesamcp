@@ -69,7 +69,7 @@ export type BetterAuthUserFields<F extends UserFields> = {
   [K in keyof F]: Omit<F[K], "input"> & { type: F[K]["type"]; required: false; input: F[K] extends { input: true } ? true : false };
 };
 
-/** The user's own fields in Better Auth's schema and those of Sesamcp's plugins: an app's field may not take one of these names. */
+/** The user's own fields in Better Auth's schema and those of SesaMCP's plugins: an app's field may not take one of these names. */
 const TAKEN_USER_FIELDS = new Set(["id", "name", "email", "emailVerified", "image", "createdAt", "updatedAt"]);
 
 function betterAuthUserFields<F extends UserFields>(fields: F | undefined): BetterAuthUserFields<F> {
@@ -135,7 +135,7 @@ export function safeNext(next: unknown): string {
 const OAUTH_SIGN_IN = defineRequestState(() => false);
 
 /**
- * Why Sesamcp refused a sign-in, in place of Better Auth's "unable to create user": the sign-in page tells the person (and whoever sets
+ * Why SesaMCP refused a sign-in, in place of Better Auth's "unable to create user": the sign-in page tells the person (and whoever sets
  * up the provider) what is wrong. `email_not_verified` is the one that is hard to find otherwise: a provider that doesn't send
  * `email_verified: true` signs nobody in.
  */
@@ -244,7 +244,7 @@ function databaseHooks(s: SignInSettings, database: BetterSqlite3.Database) {
 /** What a request may reach before Better Auth answers it, and what the log learns of a provider's refusal. */
 function beforeHook(s: SignInSettings) {
   return createAuthMiddleware(async ctx => {
-    // API tokens are made, listed and revoked only through Sesamcp (sesamcp/tokens), with its checks of name, scope and lifetime:
+    // API tokens are made, listed and revoked only through SesaMCP (sesamcp/tokens), with its checks of name, scope and lifetime:
     // the plugin's own endpoints answer server-side calls only, never a request from outside.
     if (ctx.path.startsWith("/api-key/") && ctx.request) {
       throw new APIError("NOT_FOUND");

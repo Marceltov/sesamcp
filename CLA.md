@@ -1,8 +1,8 @@
 # Contributor License Agreement
 
-Adapted from the Apache Software Foundation's Individual Contributor License Agreement V2.2, with "the Foundation" replaced by "the Maintainer" (Marcel Bruckner, who owns and manages Sesamcp). The Apache text is the standard one; the changes are the party, the removed nonprofit clause, and how you accept it.
+Adapted from the Apache Software Foundation's Individual Contributor License Agreement V2.2, with "the Foundation" replaced by "the Maintainer" (Marcel Bruckner, who owns and manages SesaMCP). The Apache text is the standard one; the changes are the party, the removed nonprofit clause, and how you accept it.
 
-Sesamcp is licensed under the GNU Affero General Public License v3.0 and also sold under a commercial licence; so the Maintainer must be able to license every line, including under other terms later. This agreement is for your protection as a Contributor as well as the Maintainer's. It does not change your rights to use your own Contributions for any other purpose.
+SesaMCP is licensed under the GNU Affero General Public License v3.0 and also sold under a commercial licence; so the Maintainer must be able to license every line, including under other terms later. This agreement is for your protection as a Contributor as well as the Maintainer's. It does not change your rights to use your own Contributions for any other purpose.
 
 **How to accept:** comment `I have read the CLA and I agree to it.` on your first pull request. That comment, under your GitHub account, is your signature; nothing else is collected. Accepting once covers your present and future Contributions. A contributor who works for a company needs that company's permission first (section 4).
 
