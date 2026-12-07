@@ -2,7 +2,6 @@ package signin
 
 import (
 	"context"
-	"crypto"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-jose/go-jose/v4"
+	"golang.org/x/oauth2"
 )
 
 // Sign-in through an OpenID Connect provider (oidc.py), or at an app that is its own authorization server (app.py). The
@@ -69,15 +72,15 @@ func errName(err error) string {
 	return "HTTPError"
 }
 
-// OidcClient is discovery, the redirect, the code exchange and the ID token check for one provider.
+// OidcClient is discovery, the redirect, the code exchange and the ID token check for one provider: the redirect and the
+// exchange with golang.org/x/oauth2, the ID token and the user info with github.com/coreos/go-oidc.
 type OidcClient struct {
-	login *OidcLogin
-	http  *http.Client
-	mu    sync.Mutex
-	meta  map[string]any
-	keys  map[string]crypto.PublicKey
-	algs  map[string]string
-	order []string
+	login    *OidcLogin
+	http     *http.Client
+	mu       sync.Mutex
+	meta     map[string]any
+	provider *oidc.Provider
+	keys     map[string]jose.JSONWebKey // the provider's signing keys by kid, read again only for a kid not among them
 }
 
 // NewOidcClient makes the client of one provider.
@@ -146,8 +149,12 @@ func (c *OidcClient) metadata(ctx context.Context) (map[string]any, error) {
 			return nil, oidcErr("%s's discovery document has no %s.", c.login.Label, key)
 		}
 	}
+	info, _ := data["userinfo_endpoint"].(string)
+	provider := (&oidc.ProviderConfig{IssuerURL: data["issuer"].(string), AuthURL: data["authorization_endpoint"].(string),
+		TokenURL: data["token_endpoint"].(string), UserInfoURL: info, JWKSURL: data["jwks_uri"].(string)}).
+		NewProvider(oidc.ClientContext(context.Background(), c.http))
 	c.mu.Lock()
-	c.meta = data
+	c.meta, c.provider = data, provider
 	c.mu.Unlock()
 	return data, nil
 }
@@ -171,34 +178,24 @@ func withQuery(base, q string) string {
 	return base + "?" + q
 }
 
+// oauth is the provider as x/oauth2 sees it: a public client sends its id in the form, one with a secret in the header.
+func (c *OidcClient) oauth(meta map[string]any, redirect string) *oauth2.Config {
+	style := oauth2.AuthStyleInParams
+	if c.login.ClientSecret != "" {
+		style = oauth2.AuthStyleInHeader
+	}
+	return &oauth2.Config{ClientID: c.login.ClientID, ClientSecret: c.login.ClientSecret, RedirectURL: redirect, Scopes: c.login.Scopes,
+		Endpoint: oauth2.Endpoint{AuthURL: meta["authorization_endpoint"].(string), TokenURL: meta["token_endpoint"].(string),
+			AuthStyle: style}}
+}
+
 func (c *OidcClient) AuthorizeURL(ctx context.Context, state, nonce, challenge, redirect string) (string, error) {
 	meta, err := c.metadata(ctx)
 	if err != nil {
 		return "", err
 	}
-	q := query([2]string{"response_type", paramCode}, [2]string{paramClientID, c.login.ClientID}, [2]string{paramRedirectURI, redirect},
-		[2]string{"scope", strings.Join(c.login.Scopes, " ")}, [2]string{paramState, state}, [2]string{"nonce", nonce},
-		[2]string{"code_challenge", challenge}, [2]string{"code_challenge_method", pkceS256})
-	return withQuery(meta["authorization_endpoint"].(string), q), nil
-}
-
-func postForm(ctx context.Context, h *http.Client, u string, form [][2]string, user, password string) (*http.Response, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(query(form...)))
-	if err != nil {
-		return nil, nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	if user != "" {
-		req.SetBasicAuth(user, password)
-	}
-	r, err := h.Do(req)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer r.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
-	return r, body, err
+	return c.oauth(meta, redirect).AuthCodeURL(state, oidc.Nonce(nonce), oauth2.SetAuthURLParam("code_challenge", challenge),
+		oauth2.SetAuthURLParam("code_challenge_method", "S256")), nil
 }
 
 func decodeObject(body []byte) (map[string]any, bool) {
@@ -217,30 +214,27 @@ func (c *OidcClient) Exchange(ctx context.Context, code, verifier, redirect stri
 	if err != nil {
 		return nil, err
 	}
-	user, password := "", ""
-	if c.login.ClientSecret != "" {
-		user, password = c.login.ClientID, c.login.ClientSecret
-	}
-	r, body, err := postForm(ctx, c.http, meta["token_endpoint"].(string), [][2]string{{paramGrantType, grantAuthorizationCode},
-		{paramCode, code}, {paramRedirectURI, redirect}, {"code_verifier", verifier}, {paramClientID, c.login.ClientID}}, user, password)
-	if err != nil {
+	token, err := c.oauth(meta, redirect).Exchange(oidc.ClientContext(ctx, c.http), code, oauth2.VerifierOption(verifier))
+	var refused *oauth2.RetrieveError
+	switch {
+	case errors.As(err, &refused):
+		why := refused.ErrorCode
+		if why == "" {
+			why = fmt.Sprint(refused.Response.StatusCode)
+		}
+		return nil, oidcErr("%s refused the sign-in (%s).", c.login.Label, why)
+	case err != nil && strings.Contains(err.Error(), "server response missing access_token"):
+		return nil, oidcErr("%s sent no ID token.", c.login.Label)
+	case err != nil:
 		return nil, oidcErr("%s could not be reached (%s).", c.login.Label, errName(err))
 	}
-	answer, isObject := decodeObject(body)
-	if r.StatusCode >= 300 {
-		code := fmt.Sprint(r.StatusCode)
-		if isObject {
-			if e, ok := answer[paramError]; ok {
-				code = pyStr(e)
-			}
-		}
-		return nil, oidcErr("%s refused the sign-in (%s).", c.login.Label, code)
-	}
-	if !isObject {
+	id, ok := token.Extra("id_token").(string)
+	if !ok {
 		return nil, oidcErr("%s sent no ID token.", c.login.Label)
 	}
-	if _, ok := answer["id_token"].(string); !ok {
-		return nil, oidcErr("%s sent no ID token.", c.login.Label)
+	answer := map[string]any{"access_token": token.AccessToken, "token_type": token.TokenType, "id_token": id}
+	if token.RefreshToken != "" {
+		answer["refresh_token"] = token.RefreshToken
 	}
 	return answer, nil
 }
@@ -271,20 +265,23 @@ func (c *OidcClient) Claims(ctx context.Context, tokens map[string]any, nonce st
 	}
 	meta, _ := c.metadata(ctx)
 	access, ok := tokens["access_token"].(string)
-	endpoint, hasInfo := meta["userinfo_endpoint"].(string)
-	if !ok || !hasInfo {
+	if _, hasInfo := meta["userinfo_endpoint"].(string); !ok || access == "" || !hasInfo {
 		return claims, nil
 	}
-	v, _, err := getJSON(ctx, c.http, endpoint, http.Header{"Authorization": {"Bearer " + access}, "Accept": {"application/json"}})
+	info, err := c.provider.UserInfo(oidc.ClientContext(ctx, c.http), oauth2.StaticTokenSource(&oauth2.Token{AccessToken: access}))
 	if err != nil {
-		return nil, oidcErr("%s's user info could not be read (%s).", c.login.Label, kind(err))
+		return nil, oidcErr("%s's user info could not be read (%s).", c.login.Label, infoKind(err))
 	}
-	info, isObject := v.(map[string]any)
-	if !isObject || !sameJSON(info["sub"], claims["sub"]) {
+	var raw json.RawMessage
+	if info.Claims(&raw) != nil {
+		return nil, oidcErr("%s's user info could not be read (JSONDecodeError).", c.login.Label)
+	}
+	fields, isObject := decodeObject(raw)
+	if !isObject || !sameJSON(fields["sub"], claims["sub"]) {
 		return nil, oidcErr("%s's user info is for another account.", c.login.Label)
 	}
 	out := map[string]any{}
-	for k, v := range info {
+	for k, v := range fields {
 		out[k] = v
 	}
 	for k, v := range claims {
@@ -293,17 +290,18 @@ func (c *OidcClient) Claims(ctx context.Context, tokens map[string]any, nonce st
 	return out, nil
 }
 
+func infoKind(err error) string {
+	if strings.HasPrefix(err.Error(), "oidc: failed to decode") {
+		return "JSONDecodeError"
+	}
+	if _, isStatus := strings.CutPrefix(err.Error(), "4"); isStatus || strings.HasPrefix(err.Error(), "5") {
+		return "HTTPStatusError"
+	}
+	return errName(err)
+}
+
 func sameJSON(a, b any) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
 	return string(x) == string(y)
-}
-
-func number(v any) (float64, bool) {
-	n, ok := v.(json.Number)
-	if !ok {
-		return 0, false
-	}
-	f, err := n.Float64()
-	return f, err == nil
 }

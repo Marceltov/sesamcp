@@ -76,10 +76,7 @@ class GoTarget(PythonTarget):
 TARGETS = {"python": PythonTarget, "typescript": TypescriptTarget, "go": GoTarget}
 
 # What the Go service doesn't do (ADR 0011): a test marked with one of these is skipped for it, with the reason.
-NOT_IN_GO = {
-    "library": "only a library has it: API tokens, uploads and tools written in code (the Go service is no library)",
-    "openapi": "phase 2: OpenAPI mode is not in the Go service yet (ADR 0011)",
-}
+NOT_IN_GO = {"library": "only a library has it: API tokens, uploads and tools written in code (the Go service is no library)"}
 
 
 def pytest_configure(config):

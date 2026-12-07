@@ -27,3 +27,14 @@ func TestAnythingElseIsLeftAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyValidJSONRPCIsAnInitialize(t *testing.T) {
+	if !isInitialize([]byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)) {
+		t.Error("an initialize request was not recognized")
+	}
+	for _, body := range []string{`{"method":"initialize"}`, `[{"jsonrpc":"2.0","id":1,"method":"initialize"}]`, `{"jsonrpc":"2.0","method":"x"}`} {
+		if isInitialize([]byte(body)) {
+			t.Errorf("%s was taken for an initialize request", body)
+		}
+	}
+}

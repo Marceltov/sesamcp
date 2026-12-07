@@ -1,4 +1,4 @@
-# sesamcp, the Go service (ADR 0011): proxy mode, one static binary on an empty image.
+# sesamcp, the Go service (ADR 0011): proxy and OpenAPI mode, one static binary on an empty image.
 #
 # The binary is built on the build machine's platform for the target's (Go cross-compiles, no emulation), without cgo, and
 # shipped alone with the CA certificates, as a non-root user. No shell, so the health check is the binary's own.

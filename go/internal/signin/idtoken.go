@@ -3,230 +3,147 @@ package signin
 import (
 	"context"
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"math/big"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-jose/go-jose/v4"
 )
 
 // The ID token: the provider's keys, and the checks of its signature and claims.
 
-func (c *OidcClient) loadKeys(ctx context.Context) error {
-	meta, err := c.metadata(ctx)
-	if err != nil {
-		return err
-	}
-	v, _, err := getJSON(ctx, c.http, meta["jwks_uri"].(string), nil)
-	if err != nil {
-		return oidcErr("%s's signing keys could not be read (%s).", c.login.Label, kind(err))
-	}
-	keys, algs, order, err := parseJWKS(v)
-	if err != nil {
-		return oidcErr("%s's signing keys could not be read (PyJWKSetError).", c.login.Label)
-	}
-	c.mu.Lock()
-	c.keys, c.algs, c.order = keys, algs, order
-	c.mu.Unlock()
-	return nil
-}
+var algorithms = []string{"RS256", "ES256", "PS256"}
 
-func (c *OidcClient) key(ctx context.Context, kid *string) (crypto.PublicKey, error) {
-	find := func() (crypto.PublicKey, bool) {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if kid == nil {
-			k, ok := c.keys["\x00none"]
-			return k, ok
-		}
-		k, ok := c.keys[*kid]
-		return k, ok
-	}
-	if k, ok := find(); ok {
-		return k, nil
-	}
-	// once more for an unknown kid: the provider may have rotated its keys
-	if err := c.loadKeys(ctx); err != nil {
-		return nil, err
-	}
-	if k, ok := find(); ok {
-		return k, nil
-	}
+// key is the provider's key of that kid, as oidc.py's _key finds it: the keys are read again only for a kid not among them
+// (the provider may have rotated its keys), never because a signature failed with a known one.
+func (c *OidcClient) key(ctx context.Context, meta map[string]any, kid string, hasKid bool) (any, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if kid == nil && len(c.order) == 1 {
-		return c.keys[c.order[0]], nil
+	keys := c.keys
+	c.mu.Unlock()
+	if _, ok := keys[kid]; !ok || !hasKid {
+		v, _, err := getJSON(ctx, c.http, meta["jwks_uri"].(string), nil)
+		if err != nil {
+			return nil, oidcErr("%s's signing keys could not be read (%s).", c.login.Label, kind(err))
+		}
+		raw, _ := json.Marshal(v)
+		var set jose.JSONWebKeySet
+		if json.Unmarshal(raw, &set) != nil {
+			return nil, oidcErr("%s's signing keys could not be read (PyJWKSetError).", c.login.Label)
+		}
+		keys = map[string]jose.JSONWebKey{}
+		for _, k := range set.Keys {
+			keys[k.KeyID] = k
+		}
+		c.mu.Lock()
+		c.keys = keys
+		c.mu.Unlock()
+	}
+	if k, ok := keys[kid]; ok && hasKid {
+		return k.Key, nil
+	}
+	if !hasKid && len(keys) == 1 {
+		for _, k := range keys {
+			return k.Key, nil
+		}
 	}
 	return nil, oidcErr("%s signed the sign-in with an unknown key.", c.login.Label)
 }
 
-func b64(s string) ([]byte, error) {
-	return base64.RawURLEncoding.DecodeString(strings.TrimRight(s, "="))
-}
-
-// parseJWKS reads the keys a JWKS holds that can check RS256, PS256 or ES256; a key without kid is filed under "\x00none".
-func parseJWKS(v any) (map[string]crypto.PublicKey, map[string]string, []string, error) {
-	set, ok := v.(map[string]any)
-	if !ok {
-		return nil, nil, nil, errors.New("no set")
+// header is the ID token's JOSE header, unverified.
+func header(token string) (map[string]any, bool) {
+	part, _, found := strings.Cut(token, ".")
+	if !found {
+		return nil, false
 	}
-	list, ok := set["keys"].([]any)
-	if !ok {
-		return nil, nil, nil, errors.New("no keys")
-	}
-	keys, algs := map[string]crypto.PublicKey{}, map[string]string{}
-	var order []string
-	for _, x := range list {
-		k, ok := x.(map[string]any)
-		if !ok {
-			continue
-		}
-		if use, ok := k["use"].(string); ok && use != "sig" {
-			continue
-		}
-		pub := jwk(k)
-		if pub == nil {
-			continue
-		}
-		kid := "\x00none"
-		if s, ok := k["kid"].(string); ok {
-			kid = s
-		}
-		if _, seen := keys[kid]; !seen {
-			order = append(order, kid)
-		}
-		keys[kid] = pub
-		algs[kid], _ = k["alg"].(string)
-	}
-	if len(keys) == 0 {
-		return nil, nil, nil, errors.New("no usable keys")
-	}
-	return keys, algs, order, nil
-}
-
-// jwk is a JWK's public key: RSA, or EC on P-256; nil for any other, or one that can't be read.
-func jwk(k map[string]any) crypto.PublicKey {
-	switch k["kty"] {
-	case "RSA":
-		n, e1 := b64(str(k["n"]))
-		e, e2 := b64(str(k["e"]))
-		if e1 != nil || e2 != nil || len(n) == 0 || len(e) == 0 || len(e) > 4 {
-			return nil
-		}
-		return &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: int(new(big.Int).SetBytes(e).Int64())}
-	case "EC":
-		return ecKey(k)
-	}
-	return nil
-}
-
-func ecKey(k map[string]any) crypto.PublicKey {
-	if k["crv"] != "P-256" {
-		return nil
-	}
-	xb, e1 := b64(str(k["x"]))
-	yb, e2 := b64(str(k["y"]))
-	if e1 != nil || e2 != nil || len(xb) != 32 || len(yb) != 32 {
-		return nil
-	}
-	raw := append(append([]byte{4}, xb...), yb...)
-	ec, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), raw)
+	data, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(part, "="))
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	return ec
+	return decodeObject(data)
 }
 
-func str(v any) string {
-	s, _ := v.(string)
-	return s
-}
-
-// verify is the ID token's claims, after checking signature, issuer, audience, expiry and nonce.
+// verify checks the ID token with go-oidc (signature, issuer, audience, expiry), then what the Python service also asks of it:
+// every registered claim, an iat and nbf that aren't ahead, and the nonce of this sign-in.
 func (c *OidcClient) verify(ctx context.Context, token, nonce string) (map[string]any, error) {
 	meta, err := c.metadata(ctx)
 	if err != nil {
 		return nil, err
 	}
 	name := c.login.Label
-	failed := func(kind string) error {
-		return oidcErr("The sign-in at %s could not be verified (%s).", name, kind)
+	head, ok := header(token)
+	if !ok {
+		return nil, oidcErr("%s sent an unreadable ID token.", name)
 	}
-	parts, alg, kid, err := tokenHeader(token, name)
+	if alg, _ := head["alg"].(string); !slices.Contains(algorithms, alg) {
+		return nil, oidcErr("%s signed the sign-in with an unsupported algorithm.", name)
+	}
+	kid, hasKid := head["kid"].(string)
+	key, err := c.key(ctx, meta, kid, hasKid)
 	if err != nil {
 		return nil, err
 	}
-	key, err := c.key(ctx, kid)
+	verifier := oidc.NewVerifier(meta["issuer"].(string), &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{key}},
+		&oidc.Config{ClientID: c.login.ClientID, SupportedSigningAlgs: algorithms,
+			Now: func() time.Time { return time.Now().Add(-leeway * time.Second) }})
+	id, err := verifier.Verify(oidc.ClientContext(ctx, c.http), token)
 	if err != nil {
-		return nil, err
+		return nil, c.refused(err)
 	}
-	sig, err := b64(parts[2])
-	if err != nil {
-		return nil, failed("DecodeError")
+	var raw json.RawMessage
+	if id.Claims(&raw) != nil {
+		return nil, c.failed("DecodeError")
 	}
-	if !signed(key, alg, parts[0]+"."+parts[1], sig) {
-		return nil, failed("InvalidSignatureError")
+	claims, isObject := decodeObject(raw)
+	if !isObject {
+		return nil, c.failed("DecodeError")
 	}
-	rawClaims, err := b64(parts[1])
-	if err != nil {
-		return nil, failed("DecodeError")
-	}
-	var claims map[string]any
-	d := json.NewDecoder(strings.NewReader(string(rawClaims)))
-	d.UseNumber()
-	if d.Decode(&claims) != nil || claims == nil {
-		return nil, failed("DecodeError")
-	}
-	if kind := c.wrongClaim(claims, meta, nonce); kind != "" {
-		return nil, failed(kind)
+	if wrong := claimsWrong(claims, meta, nonce); wrong != "" {
+		return nil, c.failed(wrong)
 	}
 	return claims, nil
 }
 
-// tokenHeader is the ID token's three parts, and its header's alg and kid.
-func tokenHeader(token, name string) ([]string, string, *string, error) {
-	unreadable := oidcErr("%s sent an unreadable ID token.", name)
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return nil, "", nil, unreadable
-	}
-	rawHeader, err := b64(parts[0])
-	if err != nil {
-		return nil, "", nil, unreadable
-	}
-	var header map[string]any
-	if json.Unmarshal(rawHeader, &header) != nil || header == nil {
-		return nil, "", nil, unreadable
-	}
-	alg, _ := header["alg"].(string)
-	if alg != "RS256" && alg != "ES256" && alg != "PS256" {
-		return nil, "", nil, oidcErr("%s signed the sign-in with an unsupported algorithm.", name)
-	}
-	var kid *string
-	if s, ok := header["kid"].(string); ok {
-		kid = &s
-	}
-	return parts, alg, kid, nil
+// failed is the error of a sign-in whose ID token failed a check, named as PyJWT names it.
+func (c *OidcClient) failed(kind string) error {
+	return oidcErr("The sign-in at %s could not be verified (%s).", c.login.Label, kind)
 }
 
-// wrongClaim is what is wrong with the ID token's claims, as PyJWT names it; "" when nothing is.
-func (c *OidcClient) wrongClaim(claims, meta map[string]any, nonce string) string {
+// refused is the error of an ID token go-oidc refused.
+func (c *OidcClient) refused(err error) error {
+	var expired *oidc.TokenExpiredError
+	text := err.Error()
+	switch {
+	case errors.As(err, &expired):
+		return c.failed("ExpiredSignatureError")
+	case strings.Contains(text, "malformed jwt"):
+		return oidcErr("%s sent an unreadable ID token.", c.login.Label)
+	case strings.Contains(text, "unsupported algorithm") || strings.Contains(text, "signed with unexpected"):
+		return oidcErr("%s signed the sign-in with an unsupported algorithm.", c.login.Label)
+	case strings.Contains(text, "verify signature"):
+		return c.failed("InvalidSignatureError")
+	case strings.Contains(text, "audience"):
+		return c.failed("InvalidAudienceError")
+	case strings.Contains(text, "issued by a different provider"):
+		return c.failed("InvalidIssuerError")
+	}
+	return c.failed("DecodeError")
+}
+
+// claimsWrong is what is wrong with the verified claims beyond what go-oidc checks, or "": a missing registered claim, an iat
+// or nbf ahead, another issuer, or another nonce.
+func claimsWrong(claims, meta map[string]any, nonce string) string {
 	for _, need := range []string{"exp", "iat", "iss", "aud", "sub"} {
 		if _, ok := claims[need]; !ok {
 			return "MissingRequiredClaimError"
 		}
 	}
-	if kind := timesWrong(claims); kind != "" {
-		return kind
-	}
-	if !forAudience(claims["aud"], c.login.ClientID) {
-		return "InvalidAudienceError"
+	if wrong := timesWrong(claims); wrong != "" {
+		return wrong
 	}
 	if iss, _ := claims["iss"].(string); iss != meta["issuer"] {
 		return "InvalidIssuerError"
@@ -238,35 +155,9 @@ func (c *OidcClient) wrongClaim(claims, meta map[string]any, nonce string) strin
 	return ""
 }
 
-// signed is whether sig is key's signature of the signing input, with alg.
-func signed(key any, alg, input string, sig []byte) bool {
-	digest := sha256.Sum256([]byte(input))
-	switch k := key.(type) {
-	case *rsa.PublicKey:
-		switch alg {
-		case "RS256":
-			return rsa.VerifyPKCS1v15(k, crypto.SHA256, digest[:], sig) == nil
-		case "PS256":
-			return rsa.VerifyPSS(k, crypto.SHA256, digest[:], sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthAuto}) == nil
-		}
-	case *ecdsa.PublicKey:
-		if alg == "ES256" && len(sig) == 64 {
-			return ecdsa.Verify(k, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
-		}
-	}
-	return false
-}
-
-// timesWrong is what is wrong with the token's exp, iat and nbf, as PyJWT names it; "" if nothing.
+// timesWrong is what is wrong with iat and nbf, or "": they must be numbers and not ahead.
 func timesWrong(claims map[string]any) string {
 	now := float64(time.Now().Unix())
-	exp, ok := number(claims["exp"])
-	if !ok {
-		return "DecodeError"
-	}
-	if exp <= now-leeway {
-		return "ExpiredSignatureError"
-	}
 	iat, ok := number(claims["iat"])
 	if !ok {
 		return "InvalidIssuedAtError"
@@ -274,29 +165,25 @@ func timesWrong(claims map[string]any) string {
 	if iat > now+leeway {
 		return "ImmatureSignatureError"
 	}
-	if nbf, present := claims["nbf"]; present {
-		n, ok := number(nbf)
-		if !ok {
-			return "DecodeError"
-		}
-		if n > now+leeway {
-			return "ImmatureSignatureError"
-		}
+	nbf, present := claims["nbf"]
+	if !present {
+		return ""
+	}
+	n, ok := number(nbf)
+	if !ok {
+		return "DecodeError"
+	}
+	if n > now+leeway {
+		return "ImmatureSignatureError"
 	}
 	return ""
 }
 
-// forAudience is whether aud, a text or a list, names the client.
-func forAudience(aud any, clientID string) bool {
-	switch aud := aud.(type) {
-	case string:
-		return aud == clientID
-	case []any:
-		for _, a := range aud {
-			if a == clientID {
-				return true
-			}
-		}
+func number(v any) (float64, bool) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
 	}
-	return false
+	f, err := n.Float64()
+	return f, err == nil
 }

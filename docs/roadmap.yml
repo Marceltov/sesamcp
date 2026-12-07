@@ -21,6 +21,16 @@ items:
       - {label: "#37", url: "https://github.com/Marceltov/sesamcp/pull/37"}
     details: |
       Passes `conformance/` as a third target in proxy mode; tests of what only a library has, and of OpenAPI mode (phase 2), are skipped for it with their reason. Measured: an image of 9 MB, 8 MB of memory idle and 18 MB while serving 50 clients at once. Its store is its own: switching from the Python image means signing in once again.
+  - id: go-service-phase-2
+    status: now
+    when: Now
+    icon: language-go
+    title: The service in Go, phase 2 - OpenAPI mode
+    summary: "OpenAPI mode in the Go service (ADR 0011), at parity with Python, on the MCP Go SDK and established libraries for the critical parts of OAuth."
+    links:
+      - {label: "#38", url: "https://github.com/Marceltov/sesamcp/pull/38"}
+    details: |
+      Tools from the spec, toolsets, overlays, guides and hints, headers, files and uploads, discovery and redaction. Passes all of `conformance/` but the tests of what only a library has; on Karakeep's, Paperless-ngx's and InvoiceNinja's specs its 572 tools are Python's. Measured: an image of 12 MB; idle 13 MB (proxy, a small spec) and 29 MB (InvoiceNinja's 380 tools); serving 50 clients at once 22 MB, 25 MB and 48 MB (36 MB with `GOMEMLIMIT=28MiB`).
   - id: credential-renew
     status: now
     when: Now

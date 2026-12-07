@@ -39,7 +39,7 @@ func (d *decoder) service(v any) *Service {
 	if v, p, ok := o.optional("favicon"); ok && v != nil {
 		s.Favicon = d.httpURL(v, p)
 	}
-	shown := d.toolHints(o)
+	shown := d.toolHints(s, o)
 	if v, p, ok := o.required("login"); ok {
 		if l := d.login(v, p); l != nil {
 			s.Login = *l
@@ -59,12 +59,13 @@ func (d *decoder) service(v any) *Service {
 	return s
 }
 
-// toolHints is whether the config sets icons or permission_hint: what only OpenAPI mode's tools show.
-func (d *decoder) toolHints(o *obj) bool {
-	icons := d.icons(o)
+// toolHints is the icons and the permission_hint, and whether the config sets either: what only OpenAPI mode's tools show.
+func (d *decoder) toolHints(s *Service, o *obj) bool {
+	var icons bool
+	s.Icons, icons = d.icons(o)
 	hint := false
 	if v, p, ok := o.optional("permission_hint"); ok && v != nil {
-		_, hint = d.str(v, p)
+		s.PermissionHint, hint = d.str(v, p)
 	}
 	return icons || hint
 }
@@ -98,21 +99,24 @@ func (d *decoder) formFields(o *obj) []FormField {
 	return out
 }
 
-// icons checks the icons, and is whether there are any.
-func (d *decoder) icons(o *obj) bool {
+// icons is the icons, and whether the config lists any.
+func (d *decoder) icons(o *obj) ([]Icon, bool) {
+	var out []Icon
 	v, p, ok := o.optional("icons")
 	if !ok {
-		return false
+		return out, false
 	}
 	l, good := v.([]any)
 	if !good {
 		d.fail(p, "Input should be a valid list")
-		return false
+		return out, false
 	}
 	for i, x := range l {
-		d.icon(x, at(p, strconv.Itoa(i)))
+		if icon := d.icon(x, at(p, strconv.Itoa(i))); icon != nil {
+			out = append(out, *icon)
+		}
 	}
-	return len(l) > 0
+	return out, len(l) > 0
 }
 
 // vars is the variables the config defines, each from one function.
@@ -141,19 +145,31 @@ func (d *decoder) vars(o *obj) []Var {
 	return out
 }
 
-func (d *decoder) icon(v any, path []string) {
+func (d *decoder) icon(v any, path []string) *Icon {
 	o := d.object(v, path)
 	if o == nil {
-		return
+		return nil
 	}
+	icon := &Icon{}
 	if v, p, ok := o.required("src"); ok {
-		d.httpURL(v, p)
+		icon.Src = d.httpURL(v, p)
 	}
-	o.optStr("mime_type", "")
+	icon.MimeType, _ = o.optStr("mime_type", "")
 	if v, p, ok := o.optional("sizes"); ok && v != nil {
-		d.strList(v, p)
+		icon.Sizes, _ = d.strList(v, p)
 	}
-	o.done()
+	if !o.done() {
+		return nil
+	}
+	return icon
+}
+
+// file is a file the config names, relative to it.
+func (d *decoder) file(name string) string {
+	if name == "" || filepath.IsAbs(name) {
+		return name
+	}
+	return filepath.Join(d.base, name)
 }
 
 func (d *decoder) formField(v any, path []string) *FormField {
