@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -37,5 +38,13 @@ func TestSubstituteTakesTheEnvironment(t *testing.T) {
 	got, err := substitute("a: ${NAME:-${OTHER:-x}} ${SET}", map[string]string{"SET": "y"})
 	if err != nil || got != "a: x y" {
 		t.Fatalf("%q %v", got, err)
+	}
+}
+
+func TestAMissingValueIsNamedInTheError(t *testing.T) {
+	_, err := Render("Bearer {token}", map[string]string{})
+	var missing MissingError
+	if !errors.As(err, &missing) || missing.Name != "token" || err.Error() != "no value for {token}" {
+		t.Fatalf("%#v", err)
 	}
 }

@@ -13,13 +13,13 @@ func noEcho(tty *os.File) func() {
 	fd := int(tty.Fd())
 	old, err := unix.IoctlGetTermios(fd, getTermios)
 	if err != nil {
-		return func() {}
+		return leaveEcho(tty) // no terminal
 	}
 	quiet := *old
 	quiet.Lflag &^= unix.ECHO
 	quiet.Lflag |= unix.ICANON | unix.ISIG
 	if unix.IoctlSetTermios(fd, setTermios, &quiet) != nil {
-		return func() {}
+		return leaveEcho(tty)
 	}
 	return func() { _ = unix.IoctlSetTermios(fd, setTermios, old) }
 }

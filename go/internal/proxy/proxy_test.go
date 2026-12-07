@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -60,5 +61,15 @@ func TestAnAnswerInAnEncodingNotAskedForPassesAsItCame(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if string(body) != compressed || resp.Header.Get("Content-Encoding") != "br" {
 		t.Fatalf("got %q with Content-Encoding %q", body, resp.Header.Get("Content-Encoding"))
+	}
+}
+
+func TestAGrantWhoseHeadersCanNotBeMadeIsNotForwarded(t *testing.T) {
+	f := &Forwarder{Upstream: "http://127.0.0.1:1/mcp", HeadersFor: func(signin.Grant) ([][2]string, error) {
+		return nil, errors.New("no value for {token}")
+	}}
+	_, err := f.send(httptest.NewRequest(http.MethodPost, "/mcp", nil), nil, signin.Grant{}, false)
+	if err == nil || err.Error() != "the grant's headers could not be made" {
+		t.Fatalf("%v", err)
 	}
 }
