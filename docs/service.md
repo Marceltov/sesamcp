@@ -70,7 +70,7 @@ A request to the server behind a proxy-mode service may have 64 MiB.
 
 Up to 0.5, the image was the Python service; from 0.6.0 it is the Go one. The config file, the environment, the port, the `/data` volume and the user (UID 10001) stay, so a deployment moves by changing the tag. What changes:
 
-- **Everyone signs in once again.** The Go service keeps its own store in `SESAMCP_DATA/go` and does not read the Python one's, so every client has to connect again, once. The Python service's files next to it in `SESAMCP_DATA` are no longer used and can be deleted once the move is done; keeping them lets you go back to an older tag with its logins.
+- **Every client connects again, once.** The Go service keeps its own store in `SESAMCP_DATA/go` and does not read the Python one's, so it knows none of the clients registered before. A client that registers itself (Claude.ai's connectors, Claude Code) only needs a *Reconnect*: the old client ID is refused and it registers again. Nothing has to be removed and added. The Python service's files next to it in `SESAMCP_DATA` are no longer used and can be deleted once the move is done; keeping them lets you go back to an older tag with its logins.
 - **No shell, no Python, no curl in the image.** A `healthcheck` of your own in the compose file that runs `python -c …` or `curl` fails: leave it out (the image's own `HEALTHCHECK` is `sesamcp healthcheck`) or use `["CMD", "sesamcp", "healthcheck"]`.
 - **`LOG_LEVEL`** takes `DEBUG`, `INFO`, `WARNING` (or `WARN`) and `ERROR`.
 - **Patterns in `openapi.headers` `match`** are Go's (RE2): no lookarounds or backreferences. `sesamcp check` names a config that used them.
