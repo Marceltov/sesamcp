@@ -7,7 +7,7 @@ import { freshDir } from "./signin/testing.js";
 
 type Run = { code: number | undefined; out: string; err: string };
 
-async function run(args: string[], typed: string[] = []): Promise<Run> {
+async function run(args: string[], typed: string[] = [], piped = false): Promise<Run> {
   vi.resetModules();
   const argv = process.argv;
   process.argv = ["node", "cli.js", ...args];
@@ -15,6 +15,14 @@ async function run(args: string[], typed: string[] = []): Promise<Run> {
   const realStdin = Object.getOwnPropertyDescriptor(process, "stdin")!;
   Object.defineProperty(process, "stdin", { configurable: true, get: () => stdin });
   const lines = [...typed];
+  if (piped) {
+    stdin.write(
+      lines
+        .splice(0)
+        .map(line => `${line}\n`)
+        .join(""),
+    );
+  }
   const typeNext = () => {
     const line = lines.shift();
     if (line !== undefined) {
@@ -55,6 +63,23 @@ test("hash refuses an empty password without asking again", async () => {
   expect(r.out).toBe("");
   expect(r.err).toContain("sesamcp: the password is empty");
   expect(r.err).not.toContain("Again: ");
+});
+
+test.each([
+  ["typed at each prompt", false],
+  ["piped in at once", true],
+])("hash prints the argon2id hash of a password %s", async (_how, piped) => {
+  const r = await run(["hash"], ["correct horse", "correct horse"], piped);
+  expect(r.code).toBe(0);
+  expect(r.out).toMatch(/^\$argon2id\$\S+\n$/);
+  expect(r.err).toContain("Again: ");
+});
+
+test("hash refuses two different passwords", async () => {
+  const r = await run(["hash"], ["correct horse", "battery staple"]);
+  expect(r.code).toBe(1);
+  expect(r.out).toBe("");
+  expect(r.err).toContain("sesamcp: the passwords differ");
 });
 
 const TOKEN_ARGS = ["--prefix", "MYAPP", "--token-prefix", "app_", "--email", " Ada@Example.org ", "--name", "site build", "--scope", "read"];
