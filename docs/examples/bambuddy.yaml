@@ -3,7 +3,7 @@
 # No shared service key and no provider in between.
 #
 # NOT YET USABLE: Bambuddy 1.3.2's /connect/token answers only with the user ({user: {username, groups, permissions},
-# issued_at}) and no credential for the API, and Sesamcp refuses a login without one. This file is for once Bambuddy
+# issued_at}) and no credential for the API, and SesaMCP refuses a login without one. This file is for once Bambuddy
 # returns one (https://github.com/maziggy/bambuddy/issues/3293); `access_token` below is the field it is expected in.
 #
 # In Bambuddy: Settings, Connected apps, a new app with the callback URL <MCP_BASE_URL>/login/callback; its client id
@@ -19,7 +19,7 @@ login:
   app:
     name: Bambuddy
     authorize_url: ${BAMBUDDY_PUBLIC_URL}/connect/authorize   # the browser goes here
-    token: {url: "${BAMBUDDY_URL}/api/v1/connect/token", style: json}   # Sesamcp asks here, with the client secret
+    token: {url: "${BAMBUDDY_URL}/api/v1/connect/token", style: json}   # SesaMCP asks here, with the client secret
     client_id: ${BAMBUDDY_CLIENT_ID}
     client_secret: ${BAMBUDDY_CLIENT_SECRET}
     take: {user: user.username, token: access_token}   # who it is, and the credential every call carries

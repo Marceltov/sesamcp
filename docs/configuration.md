@@ -37,7 +37,7 @@ A missing or invalid setting stops the container at startup with a message namin
 | `static_tokens` | off | A variable name: a raw `Authorization` header (with or without `Bearer`) is accepted as that variable and passed on; the server judges it. Not allowed with `users` |
 | `vars` | none | Derived variables: `{name: {base64: "<template>"}}` |
 | `upstream_headers` | none | Headers added to each request to the app, e.g. `{Authorization: "Basic {basic}"}`. The client's own `Authorization` is never forwarded. With two ways in, they may use only what both give |
-| `health` | none | A URL `/health` checks; without it `/health` only says Sesamcp runs |
+| `health` | none | A URL `/health` checks; without it `/health` only says SesaMCP runs |
 
 Text fields are trimmed before they're used; password fields are passed exactly as typed.
 
@@ -131,7 +131,7 @@ A field of one of these names is taken out wherever it stands in a JSON answer (
 
 **Into the app:** an operation whose `multipart/form-data` body has exactly one binary field becomes a tool that takes `filename` with `content_base64`, or `url`. A binary field is `format: binary` (OpenAPI 3.0), or `contentMediaType` without a `contentEncoding` (3.1, as FastAPI writes it); with an encoding such as `base64` the field is text the client sends itself. The same holds for an array of such fields. A form field the spec allows only one value for (`const`, or an `enum` of one) is sent by itself.
 
-`url` is downloaded by Sesamcp, over https, from `fetch_hosts` only. The host's address is checked and the connection goes to that address; redirects are refused, and the person's credential is never sent there.
+`url` is downloaded by SesaMCP, over https, from `fetch_hosts` only. The host's address is checked and the connection goes to that address; redirects are refused, and the person's credential is never sent there.
 
 For a file too big to pass through a model, `create_upload` gives out a URL that takes the file once, for 15 minutes and without any other credential:
 
@@ -185,7 +185,7 @@ A fixed list: `name:hash` entries separated by spaces or newlines, the hashes ar
 
 ### `login.oidc`
 
-People sign in at an OpenID Connect provider (Authentik, Keycloak, …): the login page shows the consent card and a button, "Continue with <name>"; with a form check as well, the form folds under it ([both on one page](sign-in.md#both-on-one-page)). mcp-login-oauth does the round trip and checks the ID token; Sesamcp then lets in whoever is allowed. Example: [`docs/examples/authentik.yaml`](https://github.com/Marceltov/sesamcp/blob/main/docs/examples/authentik.yaml).
+People sign in at an OpenID Connect provider (Authentik, Keycloak, …): the login page shows the consent card and a button, "Continue with <name>"; with a form check as well, the form folds under it ([both on one page](sign-in.md#both-on-one-page)). mcp-login-oauth does the round trip and checks the ID token; SesaMCP then lets in whoever is allowed. Example: [`docs/examples/authentik.yaml`](https://github.com/Marceltov/sesamcp/blob/main/docs/examples/authentik.yaml).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -203,47 +203,47 @@ Register `<MCP_BASE_URL>/login/callback` as the redirect URI at the provider. Th
 
 #### `login.oidc.credential`
 
-For an upstream that takes a credential of its own on every request and makes one only for its provider's access token. OpenCloud is one: everyone signs in through Authentik, and `POST /auth-app/tokens` creates an app token for the person whose access token it carries. With `credential`, Sesamcp sends that one request right after the sign-in, keeps the credential from the answer in the login, and forwards it from then on; the access token is used for this request only and never stored. Nobody makes or pastes a token. Example: [`docs/examples/opencloud-oidc.yaml`](https://github.com/Marceltov/sesamcp/blob/main/docs/examples/opencloud-oidc.yaml).
+For an upstream that takes a credential of its own on every request and makes one only for its provider's access token. OpenCloud is one: everyone signs in through Authentik, and `POST /auth-app/tokens` creates an app token for the person whose access token it carries. With `credential`, SesaMCP sends that one request right after the sign-in, keeps the credential from the answer in the login, and forwards it from then on; the access token is used for this request only and never stored. Nobody makes or pastes a token. Example: [`docs/examples/opencloud-oidc.yaml`](https://github.com/Marceltov/sesamcp/blob/main/docs/examples/opencloud-oidc.yaml).
 
 | Key | Default | Meaning |
 |---|---|---|
 | `request` | required | `{method, url, headers, json}` as in `login.exchange`; it may use `{access_token}` (the provider's) and `{user}` |
 | `token` | required | The JSON field of the answer that holds the credential |
 | `variable` | `token` | The variable it becomes, for `vars` and `upstream_headers` |
-| `renew` | `false` | `true`: Sesamcp makes the credential again by itself ([below](#renew)). Only for a request without `{access_token}` |
+| `renew` | `false` | `true`: SesaMCP makes the credential again by itself ([below](#renew)). Only for a request without `{access_token}` |
 
 A refused answer or one without the field shows on the login page, and the person is not let in. Without `renew`, a credential with an expiry (OpenCloud's `expiry=2160h`) ends that login when it runs out: the upstream then refuses it, and the client has to sign in again. Pick the expiry with that in mind. The provider's client also needs the scopes the upstream wants in the access token (OpenCloud with roles from Authentik: `roles`).
 
 ##### `renew`
 
-Some apps make a credential for a user name and a secret they share with Sesamcp, without the provider's access token. Mealie is one: `GET /api/auth/reverse-proxy` with `X-Forwarded-User` and `X-Mealie-Reverse-Proxy-Secret` answers with a session token that lasts 48 hours. Such a request can be sent again at any time, and with `renew: true` Sesamcp does:
+Some apps make a credential for a user name and a secret they share with SesaMCP, without the provider's access token. Mealie is one: `GET /api/auth/reverse-proxy` with `X-Forwarded-User` and `X-Mealie-Reverse-Proxy-Secret` answers with a session token that lasts 48 hours. Such a request can be sent again at any time, and with `renew: true` SesaMCP does:
 
 - **When the app refuses it.** A call the app answers with 401 makes the credential again for that login (the same request, with the `{user}` the provider signed in), keeps the new one, and sends the call once more. If the request is refused, or the call is refused again, it fails as without `renew`: the person has to sign in again. Calls refused at once make it once. This holds for tool calls, the upload route and, in proxy mode, every request to the MCP server.
 - **Before it ends.** When the answer holds `expires_in` (seconds, as Mealie's does), the call that finds the credential within 30 seconds of its end makes it again first. If that fails, the call goes on with the one it has.
 
 The request may use `{user}`, environment values and literals; one with `{access_token}` is refused at load, because the provider's access token is used once at the sign-in and never kept. Only a login the provider signed in is renewed. The connection itself still ends when its client is revoked, or when its refresh token runs out unused (30 days).
 
-**What it means for security:** whoever holds the shared secret and can reach the app can make a credential for *any* user, without signing in anywhere. Keep the secret with Sesamcp (in the environment or the vault, `${...}` in the config, never in the file), and keep the app's own port out of reach from where Sesamcp is published. Example: [`docs/examples/mealie-oidc.yaml`](https://github.com/Marceltov/sesamcp/blob/main/docs/examples/mealie-oidc.yaml). [ADR 0009](https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0009-a-credential-without-the-access-token-is-made-again.md) has the reasons.
+**What it means for security:** whoever holds the shared secret and can reach the app can make a credential for *any* user, without signing in anywhere. Keep the secret with SesaMCP (in the environment or the vault, `${...}` in the config, never in the file), and keep the app's own port out of reach from where SesaMCP is published. Example: [`docs/examples/mealie-oidc.yaml`](https://github.com/Marceltov/sesamcp/blob/main/docs/examples/mealie-oidc.yaml). [ADR 0009](https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0009-a-credential-without-the-access-token-is-made-again.md) has the reasons.
 
 In Authentik: *Applications → Providers → Create → OAuth2/OpenID Provider*, then an application for it. Checked against Authentik 2026.8:
 
 - client type **confidential**, the redirect URI above (strict), a signing key;
 - the scope mappings **openid, profile and email** (`groups` comes with `profile`); without them the token carries no scopes and the userinfo endpoint answers 403;
 - grant types including **authorization_code**: a provider made through the API or a blueprint starts with none, and Authentik then refuses the login as "otherwise malformed";
-- profile claims don't have to be in the ID token: Sesamcp reads `preferred_username` and `groups` from the userinfo endpoint.
+- profile claims don't have to be in the ID token: SesaMCP reads `preferred_username` and `groups` from the userinfo endpoint.
 
 A policy binding on the application can limit who may sign in there as well.
 
 ### `login.app`
 
-People sign in on the app's **own** login page, when the app is its own OAuth authorization server ([at the app itself](sign-in.md#at-the-app-itself)). The page shows *Continue with <name>*; the browser goes to the app with an authorization code request (PKCE S256 and `state`), the person signs in there however the app allows, and Sesamcp redeems the code at the app's token endpoint with its client secret. The JSON answer says who it is and holds a credential, which every call to the app then carries, in proxy and OpenAPI mode. Example: [`docs/examples/bambuddy.yaml`](https://github.com/Marceltov/sesamcp/blob/main/docs/examples/bambuddy.yaml).
+People sign in on the app's **own** login page, when the app is its own OAuth authorization server ([at the app itself](sign-in.md#at-the-app-itself)). The page shows *Continue with <name>*; the browser goes to the app with an authorization code request (PKCE S256 and `state`), the person signs in there however the app allows, and SesaMCP redeems the code at the app's token endpoint with its client secret. The JSON answer says who it is and holds a credential, which every call to the app then carries, in proxy and OpenAPI mode. Example: [`docs/examples/bambuddy.yaml`](https://github.com/Marceltov/sesamcp/blob/main/docs/examples/bambuddy.yaml).
 
 ```yaml
 login:
   app:
     name: Bambuddy
     authorize_url: https://bambuddy.example/connect/authorize   # where the browser goes
-    token: {url: "http://bambuddy:8000/api/v1/connect/token", style: json}   # where Sesamcp asks
+    token: {url: "http://bambuddy:8000/api/v1/connect/token", style: json}   # where SesaMCP asks
     client_id: ${APP_CLIENT_ID}
     client_secret: ${APP_CLIENT_SECRET}
     take: {user: user.username, token: access_token}

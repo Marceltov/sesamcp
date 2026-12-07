@@ -33,7 +33,7 @@ export async function clientNameFor(headers: Headers, clientId: string, auth: Au
 export type RefusedSignIn = { provider: string | null; code: string };
 
 /**
- * What the sign-in page shows of a refused sign-in: Better Auth sends the provider's OAuth error (or Sesamcp's own, such as an address not
+ * What the sign-in page shows of a refused sign-in: Better Auth sends the provider's OAuth error (or SesaMCP's own, such as an address not
  * on the list) back to it as `?error=`, with the `provider` the page put in its errorCallbackURL. The query is anyone's to write, so only a
  * known provider and an OAuth-shaped code get through, and `error_description` is never shown. The log line was written when the refusal
  * arrived (accounts.ts), so this writes none.

@@ -1,5 +1,5 @@
 // What an app's MCP tool is: its name, description, input and output schemas, and a handler that acts for whoever the token names. Every
-// result carries `guidance: string[]`, what to do now, built from what the call did (conventions: MCP first); Sesamcp adds it to the output
+// result carries `guidance: string[]`, what to do now, built from what the call did (conventions: MCP first); SesaMCP adds it to the output
 // schema, the compiler refuses a handler whose result leaves it out, and a result that reaches run() without it anyway throws instead of
 // going out.
 import type { ContentBlock, ToolAnnotations } from "@modelcontextprotocol/server";
@@ -49,7 +49,7 @@ const hasGuidance = (r: Record<string, unknown>) => Array.isArray(r.guidance) &&
 
 /**
  * Defines a tool. Its input schema is a `z.object` (MCP's inputSchema is an object's), and its output schema must not declare `guidance`
- * itself: Sesamcp adds it.
+ * itself: SesaMCP adds it.
  */
 export function defineTool<In extends z.ZodObject, S extends z.ZodRawShape>(t: {
   name: string;
@@ -64,7 +64,7 @@ export function defineTool<In extends z.ZodObject, S extends z.ZodRawShape>(t: {
     throw new Error(`${t.name}: the input schema must be a z.object`);
   }
   if ("guidance" in t.output.shape) {
-    throw new Error(`${t.name}: the output schema declares guidance; Sesamcp adds it`);
+    throw new Error(`${t.name}: the output schema declares guidance; SesaMCP adds it`);
   }
   return {
     name: t.name,

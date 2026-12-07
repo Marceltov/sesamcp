@@ -1,19 +1,19 @@
 # Licensing
 
-Sesamcp is open source under the **[GNU Affero General Public License v3.0](https://github.com/Marceltov/sesamcp/blob/main/LICENSE)**, and also sold under a **commercial licence**.
+SesaMCP is open source under the **[GNU Affero General Public License v3.0](https://github.com/Marceltov/sesamcp/blob/main/LICENSE)**, and also sold under a **commercial licence**.
 
 ## When the AGPL is enough
 
-Use it, change it, run it for your own people, for free. The one condition that matters: if you change Sesamcp and let others use it over a network, you offer them your changed source, under the same licence. A server of your own that uses Sesamcp as a library counts as a work based on it, so its source is covered too.
+Use it, change it, run it for your own people, for free. The one condition that matters: if you change SesaMCP and let others use it over a network, you offer them your changed source, under the same licence. A server of your own that uses SesaMCP as a library counts as a work based on it, so its source is covered too.
 
 That is fine for a homelab, a company's internal servers and open-source projects.
 
 ## When you need the commercial licence
 
-- You ship a product or a hosted service built on Sesamcp and don't want to publish its source.
+- You ship a product or a hosted service built on SesaMCP and don't want to publish its source.
 - Your company doesn't allow AGPL code.
 
-The commercial licence lets you use, change and ship Sesamcp in closed products, with no duty to share your code. It is sold per product, with invoices and VAT handled by the shop.
+The commercial licence lets you use, change and ship SesaMCP in closed products, with no duty to share your code. It is sold per product, with invoices and VAT handled by the shop.
 
 Pricing and the shop link follow when the product's own domain is live; until then, ask through an [issue](https://github.com/Marceltov/sesamcp/issues) or the contact on the maintainer's GitHub profile.
 

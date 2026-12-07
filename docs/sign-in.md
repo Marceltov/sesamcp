@@ -4,7 +4,7 @@ Every MCP client that connects gets the same thing: an OAuth 2.1 authorization s
 
 ## A form
 
-The person types what your app checks: an API key, a user name and password, a 2FA code. Sesamcp checks it one of four ways (`login` in the [configuration](configuration.md#the-config-file)):
+The person types what your app checks: an API key, a user name and password, a 2FA code. SesaMCP checks it one of four ways (`login` in the [configuration](configuration.md#the-config-file)):
 
 | Check | What happens | Fits |
 |---|---|---|
@@ -17,13 +17,13 @@ Nothing typed into the form is logged; the login keeps only what the calls to th
 
 ## Single sign-on
 
-With `login.oidc`, the page shows *Continue with Authentik* (or your provider's name). Sesamcp does the authorization-code round trip with PKCE, checks the ID token, and lets in whoever is in `allowed_users` or one of `allowed_groups`. An account at the provider alone is never enough.
+With `login.oidc`, the page shows *Continue with Authentik* (or your provider's name). SesaMCP does the authorization-code round trip with PKCE, checks the ID token, and lets in whoever is in `allowed_users` or one of `allowed_groups`. An account at the provider alone is never enough.
 
 What the person then gets at the app depends on the app:
 
 - **It trusts the provider's user** (OpenBB behind Authentik): `{user}` is passed on, for example as a header.
 - **It makes a credential from the provider's token** (OpenCloud's app tokens): `credential` sends one request with the access token right after the sign-in and keeps the answer. Nobody pastes anything.
-- **It makes a credential for a user name and a shared secret** (Mealie's reverse-proxy login): the same `credential`, without the access token, and with `renew` Sesamcp makes it again before it ends and whenever the app refuses it, so nobody has to reconnect. Whoever holds that secret can act as anyone in the app: it stays with Sesamcp.
+- **It makes a credential for a user name and a shared secret** (Mealie's reverse-proxy login): the same `credential`, without the access token, and with `renew` SesaMCP makes it again before it ends and whenever the app refuses it, so nobody has to reconnect. Whoever holds that secret can act as anyone in the app: it stays with SesaMCP.
 - **It knows nothing about the provider**: then single sign-on can't give the app a credential. The person's own key on the [form](#a-form) is the direct way ([V1](values.md#v1-the-persons-own-credential-the-highest-way-first), step 2); with *link once*, below, the provider decides who gets in and the key is pasted once.
 
 ## At the app itself
@@ -33,7 +33,7 @@ With `login.app`, the page shows *Continue with Bambuddy* (or your app's name), 
 ```mermaid
 sequenceDiagram
   participant B as Browser
-  participant S as Sesamcp
+  participant S as SesaMCP
   participant A as The app
   B->>S: Continue with Bambuddy
   S->>B: to the app's page (code, PKCE, state)
@@ -45,9 +45,9 @@ sequenceDiagram
   S->>B: back to the MCP client
 ```
 
-Sesamcp keeps the credential from the answer and sends it with every call, so the app sees the person, with their own rights and history. **An answer without a credential refuses the login**: an app that only says who signed in cannot be called as that person. Who may get in is still the config's to say (`allowed_users`, `allowed_groups`). When the app hands out a refresh token, the credential is renewed before it ends; when the app refuses that, or a credential without a known end, the client has to sign in again.
+SesaMCP keeps the credential from the answer and sends it with every call, so the app sees the person, with their own rights and history. **An answer without a credential refuses the login**: an app that only says who signed in cannot be called as that person. Who may get in is still the config's to say (`allowed_users`, `allowed_groups`). When the app hands out a refresh token, the credential is renewed before it ends; when the app refuses that, or a credential without a known end, the client has to sign in again.
 
-The round trip is the one single sign-on takes: one `state` per sign-in, used once, in a cookie of the browser that started it; the PKCE verifier never leaves Sesamcp.
+The round trip is the one single sign-on takes: one `state` per sign-in, used once, in a cookie of the browser that started it; the PKCE verifier never leaves SesaMCP.
 
 ## A code by email
 

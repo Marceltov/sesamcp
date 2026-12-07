@@ -1,4 +1,4 @@
-# Sesamcp config for OpenBB's MCP server (docs/examples/openbb.yaml upstream).
+# SesaMCP config for OpenBB's MCP server (docs/examples/openbb.yaml upstream).
 # OpenBB has no login of its own; people sign in through authentik (below).
 service_name: OpenBB
 upstream: http://mcp:8001/mcp

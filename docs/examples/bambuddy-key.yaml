@@ -1,5 +1,5 @@
 # Bambuddy (a FastAPI app with an OpenAPI 3.1 spec of some 670 operations), signed in with the person's OWN Bambuddy
-# API key on Sesamcp's form, and every call made with that key. Discovery keeps the tool list short: the client sees
+# API key on SesaMCP's form, and every call made with that key. Discovery keeps the tool list short: the client sees
 # search_tools, call_read, call_write and call_destructive (and create_upload); stopping a print is also a tool of its
 # own, so the client can ask before it alone. Redaction lets the printer list through without the printer's serial
 # number and address.

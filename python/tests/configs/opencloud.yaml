@@ -1,4 +1,4 @@
-# Sesamcp config for opencloud-mcp (docs/examples/opencloud-oidc.yaml upstream).
+# SesaMCP config for opencloud-mcp (docs/examples/opencloud-oidc.yaml upstream).
 # Sign-in at authentik; the access token of that sign-in creates an OpenCloud app
 # token (POST /auth-app/tokens), which goes to opencloud-mcp as Basic. ADR-0237.
 service_name: OpenCloud

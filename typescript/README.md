@@ -1,4 +1,4 @@
-# Sesamcp for TypeScript
+# SesaMCP for TypeScript
 
 Per-person sign-in for MCP servers of your own, on [Better Auth](https://www.better-auth.com/): sign-in by mail, passkey or provider, the OAuth server MCP clients need, API tokens for scripts, and tools whose results say what to do next. Framework-free: every part takes a `Request` and gives a `Response`.
 

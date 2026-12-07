@@ -4,7 +4,7 @@ Date: 2026-12-06. Status: accepted. Phase 3, the takeover, done on 2026-12-07 (h
 
 ## Intent
 
-Sesamcp's service (the `sesamcp` command with one YAML file, shipped as the image `ghcr.io/marceltov/sesamcp`) is what people deploy without writing code. Today it is the Python implementation: about 85 MB of memory per running instance (measured 2026-12-06 on a homelab stack in proxy mode), in front of upstreams that are often smaller than that. The maintainer runs it in front of about nine services; anyone else who deploys it pays the same.
+SesaMCP's service (the `sesamcp` command with one YAML file, shipped as the image `ghcr.io/marceltov/sesamcp`) is what people deploy without writing code. Today it is the Python implementation: about 85 MB of memory per running instance (measured 2026-12-06 on a homelab stack in proxy mode), in front of upstreams that are often smaller than that. The maintainer runs it in front of about nine services; anyone else who deploys it pays the same.
 
 The goal: **the service with the smallest footprint we can reach**, so it can be dropped in front of an MCP server or an API at almost no cost. It is rewritten in Go, as a third implementation of the same contract (ADR 0001), and replaces the Python image once it passes that contract.
 
@@ -17,7 +17,7 @@ The goal: **the service with the smallest footprint we can reach**, so it can be
 
 ## Non-goals
 
-- A Go **library**. The library stays per language (Python's `build_server`, the TypeScript package); servers that embed Sesamcp keep their language.
+- A Go **library**. The library stays per language (Python's `build_server`, the TypeScript package); servers that embed SesaMCP keep their language.
 - Changing the Python or TypeScript implementations, beyond what the suite needs to start a third target.
 - New features. Anything new lands as it does today, and then in Go too (see Constraints).
 - Reading the Python service's stored logins (see Store).
@@ -42,8 +42,8 @@ These would make it a failure even if it works:
 
 1. **A full replacement, judged by the existing suite (chosen).** One Go binary, standard library first, both modes, the same config; third target of `conformance/`; takes over the image name. Smallest footprint for every deployment, one service image, and a precise definition of done.
 2. **A small proxy-only Go image next to the Python one.** Less work, but two service images with different features, and the OpenAPI deployments stay at Python's footprint. Against the goal.
-3. **Go on an OAuth framework (e.g. fosite).** Faster to standard OAuth, but a bigger binary, and its own token model would have to be bent to Sesamcp's rules (a token stands on its connection, ADR 0004; revoked is gone). Two models of the same rules. Measured in phase 2 (fosite v0.49.0): an empty program that imports `fosite`, `handler/oauth2` and `handler/pkce` is 15.1 MB stripped and 248 packages (through `ory/x`: gRPC, OpenTelemetry, protobuf, `gobuffalo/pop`, logrus), which alone breaks the image target. Nor does it cover what Sesamcp's server is made of: no dynamic client registration and no metadata documents (Hydra's part, not fosite's), no `resource` binding (RFC 8707), and an authorize request that has to wait through the person's sign-in would have to be serialized and re-parsed by hand.
-4. **Established libraries for the critical parts (chosen with 1, phase 2).** Where a part is security-critical and a small, maintained library covers it as Sesamcp needs it, the library: the MCP Go SDK for the MCP server, its `auth` package for the bearer check and `oauthex` for the resource metadata, `golang.org/x/oauth2` and `coreos/go-oidc` for signing in at an OpenID Connect provider (ID token signature, issuer, audience, expiry, keys). The authorization server stays written here (3).
+3. **Go on an OAuth framework (e.g. fosite).** Faster to standard OAuth, but a bigger binary, and its own token model would have to be bent to SesaMCP's rules (a token stands on its connection, ADR 0004; revoked is gone). Two models of the same rules. Measured in phase 2 (fosite v0.49.0): an empty program that imports `fosite`, `handler/oauth2` and `handler/pkce` is 15.1 MB stripped and 248 packages (through `ory/x`: gRPC, OpenTelemetry, protobuf, `gobuffalo/pop`, logrus), which alone breaks the image target. Nor does it cover what SesaMCP's server is made of: no dynamic client registration and no metadata documents (Hydra's part, not fosite's), no `resource` binding (RFC 8707), and an authorize request that has to wait through the person's sign-in would have to be serialized and re-parsed by hand.
+4. **Established libraries for the critical parts (chosen with 1, phase 2).** Where a part is security-critical and a small, maintained library covers it as SesaMCP needs it, the library: the MCP Go SDK for the MCP server, its `auth` package for the bearer check and `oauthex` for the resource metadata, `golang.org/x/oauth2` and `coreos/go-oidc` for signing in at an OpenID Connect provider (ID token signature, issuer, audience, expiry, keys). The authorization server stays written here (3).
 
 ## Decided
 

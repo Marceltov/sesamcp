@@ -29,7 +29,7 @@ Decided during this phase ([ADR 0011](../adr/0011-the-service-in-go.md), approac
 
 | Module | Why |
 |---|---|
-| `github.com/modelcontextprotocol/go-sdk` | the MCP server of OpenAPI mode (tools, JSON-RPC, Streamable HTTP, stateless, the protocol versions), the bearer check (`auth.RequireBearerToken`, with Sesamcp's store lookup as its verifier), the protected-resource document (`oauthex`), and the JSON-RPC and types the proxy reads `initialize` with |
+| `github.com/modelcontextprotocol/go-sdk` | the MCP server of OpenAPI mode (tools, JSON-RPC, Streamable HTTP, stateless, the protocol versions), the bearer check (`auth.RequireBearerToken`, with SesaMCP's store lookup as its verifier), the protected-resource document (`oauthex`), and the JSON-RPC and types the proxy reads `initialize` with |
 | `golang.org/x/oauth2` | the token request of an OpenID Connect sign-in (code, PKCE verifier, client authentication); also a dependency of the SDK |
 | `github.com/coreos/go-oidc/v3` | the provider's discovery document, its keys, and the ID token's signature, issuer, audience and expiry; the userinfo request |
 | `go.yaml.in/yaml/v3` | the configuration file and YAML specs and overlays (phase 1) |
@@ -37,7 +37,7 @@ Decided during this phase ([ADR 0011](../adr/0011-the-service-in-go.md), approac
 | `golang.org/x/sys` | turning echo off for `sesamcp login`'s password prompt (phase 1) |
 | indirect | `go-jose/v4` (go-oidc's JOSE), `google/jsonschema-go`, `segmentio/encoding` and `segmentio/asm`, `yosida95/uritemplate/v3`, `x/sync`, `x/time` (the SDK's) |
 
-Not taken: `github.com/ory/fosite` for the authorization server. An empty program importing `fosite`, `handler/oauth2` and `handler/pkce` (v0.49.0) is 15.1 MB stripped and 248 packages (through `ory/x`: gRPC, OpenTelemetry, protobuf, `gobuffalo/pop`, logrus), against a 20 MB image for all of Sesamcp. And it doesn't have what Sesamcp's server is made of: dynamic client registration and the metadata documents (Hydra's, not fosite's), RFC 8707's `resource` binding, an authorize request that waits through the person's sign-in (it would have to be serialized and parsed again by hand); a reused refresh token revokes the whole family unless the storage adapter fakes deletion, and its error descriptions differ from Python's, which the suite pins. The authorization server stays the hand-written one of phase 1.
+Not taken: `github.com/ory/fosite` for the authorization server. An empty program importing `fosite`, `handler/oauth2` and `handler/pkce` (v0.49.0) is 15.1 MB stripped and 248 packages (through `ory/x`: gRPC, OpenTelemetry, protobuf, `gobuffalo/pop`, logrus), against a 20 MB image for all of SesaMCP. And it doesn't have what SesaMCP's server is made of: dynamic client registration and the metadata documents (Hydra's, not fosite's), RFC 8707's `resource` binding, an authorize request that waits through the person's sign-in (it would have to be serialized and parsed again by hand); a reused refresh token revokes the whole family unless the storage adapter fakes deletion, and its error descriptions differ from Python's, which the suite pins. The authorization server stays the hand-written one of phase 1.
 
 **Proxy mode** stays a byte forwarder (option c): `conformance/test_service.py` and the Python contract pin it as one (a method it doesn't know, the raw body, the query, the upstream's session id, its stream chunks and its own 401 body pass as they are); a transparent proxy must not drop what it doesn't re-implement. Where it reads or changes MCP, the SDK: `jsonrpc.DecodeMessage` recognizes an `initialize` request and its answer, `mcp.InitializeResult` reads that answer, and only `instructions` is changed in the message as it came.
 
@@ -55,7 +55,7 @@ Not taken: `github.com/ory/fosite` for the authorization server. An empty progra
 | OpenAPI, the suite's spec | 12.8 MB | 24.7 MB | |
 | OpenAPI, InvoiceNinja's spec (380 tools, `tools/list` 561 kB) | 28.8 MB | 47.9 MB; 35.7 MB with `GOMEMLIMIT=28MiB` | |
 
-InvoiceNinja's spec misses both targets. Every operation once kept its own copy of the spec's schemas (380 MB of heap); they share one now, and the heap after startup is 13 MB, which the runtime gives back right away (`debug.FreeOSMemory`). What is left is the spec, its schemas, and every tool's input schema twice (Sesamcp's and the SDK's resolved one for validation), with the room Go's collector leaves. A `GOMEMLIMIT` set in the deployment keeps the serving peak below 40 MB at the cost of more collections; the image doesn't set one.
+InvoiceNinja's spec misses both targets. Every operation once kept its own copy of the spec's schemas (380 MB of heap); they share one now, and the heap after startup is 13 MB, which the runtime gives back right away (`debug.FreeOSMemory`). What is left is the spec, its schemas, and every tool's input schema twice (SesaMCP's and the SDK's resolved one for validation), with the room Go's collector leaves. A `GOMEMLIMIT` set in the deployment keeps the serving peak below 40 MB at the cost of more collections; the image doesn't set one.
 
 ## Differences from Python
 

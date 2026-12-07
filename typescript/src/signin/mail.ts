@@ -1,5 +1,5 @@
 // Sign-in mail: a code, and a link to sign in with when there may be one (accounts.ts decides: never during an MCP or script sign-in),
-// through the app's <PREFIX>_SMTP_URL. The words are the app's (`texts`, one set per language it speaks); Sesamcp holds no copy of its own,
+// through the app's <PREFIX>_SMTP_URL. The words are the app's (`texts`, one set per language it speaks); SesaMCP holds no copy of its own,
 // and the language is the one the request that asked for the code prefers: its Accept-Language, or the app's own pick (openAuth's
 // `languageOf`, for an app with a language switch). Logs neither the address nor the code nor the
 // link (conventions: stacks/nextjs, logs). Tests pass a Mailer of their own instead of SMTP.
@@ -17,7 +17,7 @@ export type MailTexts = {
 export type SignInMail = { to: string; code: string; link: string | undefined; language: string };
 
 /**
- * Sends one sign-in mail. `verify`, when there, checks that mail can go out without sending any (for SMTP: connect and log in). Sesamcp
+ * Sends one sign-in mail. `verify`, when there, checks that mail can go out without sending any (for SMTP: connect and log in). SesaMCP
  * calls it when an address that may not sign in asks for a code, so that answer follows the mail server's state, not the last listed
  * address's send: without it, the first ask after an outage or a recovery would tell a stranger who is on the list.
  */

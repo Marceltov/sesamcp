@@ -1,6 +1,6 @@
 // The person's connections: the MCP clients they allowed, one Better Auth OAuth consent each. /mcp
 // asks `connected` at every call, so revoking a connection stops its access tokens at the next call instead of when they expire.
-/** Any Better Auth instance with Sesamcp's OAuth server in it (oauthPlugins): openAuth's, or an app's own. */
+/** Any Better Auth instance with SesaMCP's OAuth server in it (oauthPlugins): openAuth's, or an app's own. */
 export type AnyAuth = { $context: Promise<any>; handler: (req: Request) => Promise<Response>; api: any };
 
 /** One client the person allowed: `id` is the consent's, what revokeConnection takes. */

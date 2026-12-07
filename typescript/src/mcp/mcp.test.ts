@@ -215,7 +215,7 @@ test("outputSchemaHasGuidance", async () => {
     expect(t.outputSchema.properties.next, t.name).toBeUndefined();
   }
   expect(tools.find(t => t.name === "whoami")!.annotations).toMatchObject({ readOnlyHint: true });
-  // Sesamcp adds guidance; a tool that declares it itself is a mistake caught when it is defined.
+  // SesaMCP adds guidance; a tool that declares it itself is a mistake caught when it is defined.
   expect(() =>
     defineTool({
       name: "twice",

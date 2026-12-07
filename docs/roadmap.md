@@ -3,9 +3,9 @@ hide:
   - toc
 ---
 
-# Where Sesamcp is going
+# Where SesaMCP is going
 
-Sesamcp grew out of mcp-login-oauth and mcp-login-proxy, the sign-in and the proxy that four MCP servers each carried a copy of. It is becoming the one way any app, with a spec or an MCP server of its own, gets a real sign-in in which every person calls as themselves. This page says what is planned and why, inside the [values](values.md), and what has shipped. Planned steps carry no dates, only now, next or later; shipped steps carry the day they shipped; a dropped step leaves the timeline, with the reason in its issue.
+SesaMCP grew out of mcp-login-oauth and mcp-login-proxy, the sign-in and the proxy that four MCP servers each carried a copy of. It is becoming the one way any app, with a spec or an MCP server of its own, gets a real sign-in in which every person calls as themselves. This page says what is planned and why, inside the [values](values.md), and what has shipped. Planned steps carry no dates, only now, next or later; shipped steps carry the day they shipped; a dropped step leaves the timeline, with the reason in its issue.
 
 ## The idea behind all of it
 

@@ -1,6 +1,6 @@
 // The OAuth server MCP clients sign in through, as Better Auth plugins: for openAuth (sesamcp/signin), and for an app that has accounts of
 // its own in a Better Auth instance of its own (open sign-up, account numbers, whatever they are). Either way /mcp, the tokens and the
-// connections are Sesamcp's.
+// connections are SesaMCP's.
 import { cimd } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { mcp, type McpOptions } from "@better-auth/mcp";
