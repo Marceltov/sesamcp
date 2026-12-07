@@ -3,16 +3,17 @@ import ssl
 import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from sesamcp.signin import LoginRejected, OidcLogin
+from sesamcp.signin.oidc import OidcClient
 
 from tests.signin.conftest import BASE, REDIRECT, authorize, register
 from tests.signin.fake_oidc import CLIENT_ID, CLIENT_SECRET, ISSUER, FakeProvider
-from sesamcp.signin import LoginField, LoginRejected, OidcLogin
-from sesamcp.signin.oidc import OidcClient
 
 LOGIN = OidcLogin(issuer=ISSUER, client_id=CLIENT_ID, client_secret=CLIENT_SECRET, name="Authentik")
 
 
 async def allow_trading(claims):
+    """The provider sign-in's check: only the trading group may in."""
     if "trading" not in claims.get("groups", []):
         raise LoginRejected(f"{claims.get('preferred_username')} may not use Test.")
     return {"user": claims["preferred_username"]}
@@ -20,15 +21,18 @@ async def allow_trading(claims):
 
 @pytest.fixture
 def idp():
+    """The fake provider."""
     return FakeProvider()
 
 
 @pytest.fixture
 def oidc_client(app_factory, idp, monkeypatch):
+    """A sign-in app whose provider sign-in goes to the fake provider."""
     real_init = OidcClient.__init__
 
     def init(self, login, transport=None):
         real_init(self, login, transport=httpx.MockTransport(idp.handler))
+
     monkeypatch.setattr(OidcClient, "__init__", init)
     with app_factory(fields=[], oidc=LOGIN, check_login=allow_trading) as c:
         yield c
@@ -49,6 +53,7 @@ def to_provider(http, idp) -> tuple[str, str, httpx.URL]:
 
 
 def back(http, url, **params):
+    """Come back from the provider to the callback with the sign-in's state and these parameters."""
     query = {"code": "the-code", "state": url.params["state"], **params}
     return http.get("/login/callback", params=query, follow_redirects=False)
 
@@ -61,8 +66,9 @@ def test_full_sign_in_through_the_provider(oidc_client, idp):
     r = back(oidc_client, url)
     assert r.status_code == 302 and r.headers["location"].startswith(REDIRECT)
     code = httpx.URL(r.headers["location"]).params["code"]
-    tokens = oidc_client.post("/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT,
-                                              "client_id": client_id, "code_verifier": verifier}).json()
+    tokens = oidc_client.post(
+        "/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": client_id, "code_verifier": verifier}
+    ).json()
     assert tokens["access_token"].startswith("tst_")
     sent = idp.seen_token_requests[0]
     assert sent["form"]["code_verifier"] and sent["auth"].startswith("Basic ")
@@ -93,8 +99,7 @@ def test_provider_error_is_a_dead_end(oidc_client, idp):
     assert r.status_code == 400 and "access_denied" in r.text and "not completed" in r.text
 
 
-@pytest.mark.parametrize("override", [{"aud": "someone-else"}, {"iss": "https://evil.example/"},
-                                      {"exp": 1000}, {"nonce": "replayed"}])
+@pytest.mark.parametrize("override", [{"aud": "someone-else"}, {"iss": "https://evil.example/"}, {"exp": 1000}, {"nonce": "replayed"}])
 def test_untrusted_id_token_is_refused(oidc_client, idp, override):
     idp.overrides = override
     _, _, url = to_provider(oidc_client, idp)
@@ -126,6 +131,7 @@ async def test_unknown_kid_refetches_jwks(idp):
 
 def test_client_verifies_tls_with_truststore_unless_switched_off():
     import truststore
+
     on = OidcClient(LOGIN)
     assert isinstance(on.http._transport._pool._ssl_context, truststore.SSLContext)
     off = OidcClient(OidcLogin(issuer=ISSUER, client_id=CLIENT_ID, verify_tls=False))
@@ -151,9 +157,9 @@ def test_profile_claims_from_userinfo(app_factory, idp, monkeypatch):
     async def remember(claims):
         seen.append(claims)
         return {"user": claims["preferred_username"]}
+
     real_init = OidcClient.__init__
-    monkeypatch.setattr(OidcClient, "__init__",
-                        lambda self, login, transport=None: real_init(self, login, transport=httpx.MockTransport(idp.handler)))
+    monkeypatch.setattr(OidcClient, "__init__", lambda self, login, transport=None: real_init(self, login, transport=httpx.MockTransport(idp.handler)))
     idp.claims_in_userinfo_only = ("preferred_username", "groups")
     with app_factory(fields=[], oidc=LOGIN, check_login=remember) as c:
         _, _, url = to_provider(c, idp)
@@ -170,11 +176,10 @@ def test_access_token_is_passed_on_when_asked_for(app_factory, idp, monkeypatch)
     async def remember(claims):
         seen.append(claims)
         return {"user": claims["preferred_username"]}
+
     real_init = OidcClient.__init__
-    monkeypatch.setattr(OidcClient, "__init__",
-                        lambda self, login, transport=None: real_init(self, login, transport=httpx.MockTransport(idp.handler)))
-    login = OidcLogin(issuer=ISSUER, client_id=CLIENT_ID, client_secret=CLIENT_SECRET, name="Authentik",
-                      pass_access_token=True)
+    monkeypatch.setattr(OidcClient, "__init__", lambda self, login, transport=None: real_init(self, login, transport=httpx.MockTransport(idp.handler)))
+    login = OidcLogin(issuer=ISSUER, client_id=CLIENT_ID, client_secret=CLIENT_SECRET, name="Authentik", pass_access_token=True)
     with app_factory(fields=[], oidc=login, check_login=remember) as c:
         _, _, url = to_provider(c, idp)
         assert back(c, url).status_code == 302

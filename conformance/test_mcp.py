@@ -7,6 +7,7 @@ import pytest
 
 @pytest.fixture(scope="module")
 def ada(server):
+    """Ada, signed in with a client of her own."""
     return server.tokens()
 
 

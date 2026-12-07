@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 
+Architecture: sesamcp
+Project: sesamcp
+Exported at: 2026-12-06T22:16:52.665163266Z
+ -->
+<conqat-architecture xmlns="http://conqat.cs.tum.edu/ns/architecture" policy="deny" file-based="true" structure-only="false" finding-creation="violations_orphans" scope-include=".*\.(py|ts|mjs)" scope-exclude="">
+  <component name="Docs hooks" dim="200,80" pos="1960,20">
+    <code-mapping type="INCLUDE" regex="docs_hooks/.*" />
+    <comment>MkDocs hooks that render the documentation site.</comment>
+  </component>
+  <component name="Python" dim="920,640" pos="20,20">
+    <comment>The Python implementation: library (sesamcp.server.build_server) and YAML-configured service. Go is not modelled: Teamscale's Go profiles have no architecture analysis.</comment>
+    <component name="Python service" dim="240,80" pos="40,60">
+      <code-mapping type="INCLUDE" regex="python/src/sesamcp/(cli|app|config|credentials|login)\.py" />
+      <comment>The YAML-configured service: CLI, configuration, credentials, the login hooks and the app that wires it all.</comment>
+    </component>
+    <component name="Python server" dim="240,80" pos="40,180">
+      <code-mapping type="INCLUDE" regex="python/src/sesamcp/server\.py" />
+      <comment>build_server: the MCP server with sign-in, generated tools and uploads, for the service and for apps.</comment>
+    </component>
+    <component name="Python proxy" dim="240,80" pos="340,180">
+      <code-mapping type="INCLUDE" regex="python/src/sesamcp/proxy/.*" />
+      <comment>Proxy mode: forwards to an existing MCP server.</comment>
+    </component>
+    <component name="Python tools" dim="240,80" pos="40,300">
+      <code-mapping type="INCLUDE" regex="python/src/sesamcp/tools/.*" />
+      <comment>Tools generated from an OpenAPI description.</comment>
+    </component>
+    <component name="Python uploads" dim="240,80" pos="40,420">
+      <code-mapping type="INCLUDE" regex="python/src/sesamcp/uploads\.py" />
+      <comment>create_upload: files that reach a tool without passing through the model.</comment>
+    </component>
+    <component name="Python sign-in" dim="240,80" pos="340,420">
+      <code-mapping type="INCLUDE" regex="python/src/sesamcp/signin/.*" />
+      <comment>The sign-in: form, OIDC, email code, link once; the OAuth provider in front of /mcp.</comment>
+    </component>
+    <component name="Python base" dim="240,80" pos="190,540">
+      <code-mapping type="INCLUDE" regex="python/src/sesamcp/(__init__|access|toolkit)\.py" />
+      <comment>What everything builds on: the package, the connections and API tokens (access), hand-written tools (toolkit).</comment>
+    </component>
+    <component name="Python testing kit" dim="240,80" pos="660,60">
+      <code-mapping type="INCLUDE" regex="python/src/sesamcp/testing\.py" />
+      <comment>sesamcp.testing: helpers an app's tests use to drive its ASGI app.</comment>
+    </component>
+  </component>
+  <component name="Tests" dim="1880,160" pos="20,700">
+    <comment>Test code: may use the product code, never the other way round.</comment>
+    <component name="Python tests" dim="240,80" pos="40,740">
+      <code-mapping type="INCLUDE" regex="python/tests/.*" />
+      <comment>Unit tests of the Python implementation.</comment>
+    </component>
+    <component name="Conformance" dim="240,80" pos="700,740">
+      <code-mapping type="INCLUDE" regex="conformance/.*" />
+      <comment>Black-box tests run against either implementation.</comment>
+    </component>
+    <component name="TypeScript tests" dim="240,80" pos="1300,740">
+      <code-mapping type="INCLUDE" regex="typescript/.*\.test\.ts" />
+      <code-mapping type="INCLUDE" regex="typescript/src/signin/testing\.ts" />
+      <code-mapping type="INCLUDE" regex="typescript/src/testing/setup\.ts" />
+      <code-mapping type="INCLUDE" regex="typescript/vitest\.config\.ts" />
+      <comment>Unit tests of the TypeScript implementation, their shared sign-in harness and the Vitest setup.</comment>
+    </component>
+  </component>
+  <component name="TypeScript" dim="920,640" pos="980,20">
+    <comment>The TypeScript implementation: the npm package's exports (signin, tokens, mcp, uploads, testing, service, cli).</comment>
+    <component name="TypeScript CLI" dim="240,80" pos="1000,60">
+      <code-mapping type="INCLUDE" regex="typescript/src/cli\.ts" />
+      <comment>The sesamcp command.</comment>
+    </component>
+    <component name="TypeScript service" dim="240,80" pos="1000,180">
+      <code-mapping type="INCLUDE" regex="typescript/src/service/.*" />
+      <code-mapping type="INCLUDE" regex="typescript/src/version\.ts" />
+      <code-mapping type="EXCLUDE" regex=".*\.test\.ts" />
+      <comment>The YAML-configured service, with its own sign-in, generated tools and proxy.</comment>
+    </component>
+    <component name="TypeScript tokens" dim="240,80" pos="1300,180">
+      <code-mapping type="INCLUDE" regex="typescript/src/tokens/.*" />
+      <code-mapping type="EXCLUDE" regex=".*\.test\.ts" />
+      <comment>API tokens for scripts.</comment>
+    </component>
+    <component name="TypeScript uploads" dim="240,80" pos="1000,300">
+      <code-mapping type="INCLUDE" regex="typescript/src/uploads/.*" />
+      <code-mapping type="EXCLUDE" regex=".*\.test\.ts" />
+      <comment>create_upload for tools.</comment>
+    </component>
+    <component name="TypeScript MCP" dim="240,80" pos="1300,300">
+      <code-mapping type="INCLUDE" regex="typescript/src/mcp/(index|route|tools|api)\.ts" />
+      <comment>The /mcp route, tool definitions and the API caller.</comment>
+    </component>
+    <component name="TypeScript sign-in" dim="240,80" pos="1300,420">
+      <code-mapping type="INCLUDE" regex="typescript/src/signin/.*" />
+      <code-mapping type="EXCLUDE" regex=".*\.test\.ts" />
+      <code-mapping type="EXCLUDE" regex="typescript/src/signin/testing\.ts" />
+      <comment>Accounts on Better Auth: sign-in methods, mail, who may sign in.</comment>
+    </component>
+    <component name="TypeScript OAuth server" dim="240,80" pos="1300,540">
+      <code-mapping type="INCLUDE" regex="typescript/src/mcp/(oauth|connections)\.ts" />
+      <comment>The OAuth server MCP clients sign in through, as Better Auth plugins, and the connections it hands out; used by openAuth and by apps with accounts of their own.</comment>
+    </component>
+    <component name="TypeScript testing kit" dim="220,80" pos="1660,60">
+      <code-mapping type="INCLUDE" regex="typescript/src/testing/(index|peers)\.ts" />
+      <comment>sesamcp/testing: helpers an app's tests use.</comment>
+    </component>
+    <component name="TypeScript tooling" dim="220,80" pos="1660,540">
+      <code-mapping type="INCLUDE" regex="typescript/eslint\.config\.mjs" />
+      <comment>Lint configuration.</comment>
+    </component>
+  </component>
+  <allow source="Conformance" target="Python" />
+  <allow source="Python server" target="Python sign-in" />
+  <allow source="Python server" target="Python tools" />
+  <allow source="Python server" target="Python uploads" />
+  <allow source="Python service" target="Python proxy" />
+  <allow source="Python service" target="Python server" />
+  <allow source="Python service" target="Python sign-in" />
+  <allow source="Python service" target="Python tools" />
+  <allow source="Python sign-in" target="Python base" />
+  <allow source="Python tests" target="Python" />
+  <allow source="Python tools" target="Python uploads" />
+  <allow source="Python uploads" target="Python base" />
+  <allow source="TypeScript CLI" target="TypeScript service" />
+  <allow source="TypeScript CLI" target="TypeScript sign-in" />
+  <allow source="TypeScript CLI" target="TypeScript tokens" />
+  <allow source="TypeScript MCP" target="TypeScript OAuth server" />
+  <allow source="TypeScript MCP" target="TypeScript sign-in" />
+  <allow source="TypeScript service" target="TypeScript OAuth server" />
+  <allow source="TypeScript service" target="TypeScript uploads" />
+  <allow source="TypeScript sign-in" target="TypeScript OAuth server" />
+  <allow source="TypeScript testing kit" target="TypeScript MCP" />
+  <allow source="TypeScript testing kit" target="TypeScript sign-in" />
+  <allow source="TypeScript tests" target="TypeScript" />
+  <allow source="TypeScript tokens" target="TypeScript MCP" />
+  <allow source="TypeScript tokens" target="TypeScript OAuth server" />
+  <allow source="TypeScript tokens" target="TypeScript sign-in" />
+  <allow source="TypeScript uploads" target="TypeScript MCP" />
+</conqat-architecture>

@@ -3,12 +3,12 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 from fastmcp.exceptions import ToolError
-
 from sesamcp.tools.describe import tool_annotations, tool_description
 from sesamcp.tools.refusal import refusal_hook
 
 
 def route(method, path, params=()):
+    """A route with this method, path and parameters."""
     return SimpleNamespace(method=method, path=path, parameters=[SimpleNamespace(name=p) for p in params])
 
 
@@ -36,6 +36,7 @@ def test_guide_replaces_spec_text():
 
 
 def response(status, path="/api/pets", body=None):
+    """An answer of the app to a GET of `path`."""
     request = httpx2.Request("GET", f"http://app{path}")
     return httpx2.Response(status, json=body or {"message": "nope"}, request=request)
 
@@ -61,14 +62,13 @@ def test_every_delete_gets_hint_and_note_whatever_its_name():
 
 def test_a_delete_listed_as_not_destructive_gets_neither():
     assert not tool_annotations("DELETE", "deleteTagLink", not_destructive={"deleteTagLink"}).destructive_hint
-    assert "cannot be undone" not in tool_description(route("delete", "/x/{id}"), "deleteTagLink", "", {},
-                                                      not_destructive={"deleteTagLink"})
+    assert "cannot be undone" not in tool_description(route("delete", "/x/{id}"), "deleteTagLink", "", {}, not_destructive={"deleteTagLink"})
 
 
 def test_describer_uses_one_list_for_hint_and_note():
-    from types import SimpleNamespace as NS
     from fastmcp.server.providers.openapi import OpenAPITool
     from sesamcp.tools.describe import describer
+
     for names, expected in (((), True), (("detachTags",), False)):
         tool = OpenAPITool.model_construct(name="detachTags", description="Detach.")
         describer(not_destructive=names)(route("delete", "/b/{id}/tags"), tool)
@@ -81,12 +81,18 @@ async def test_403_names_where_to_widen():
         await refusal_hook("Pets", "/api", permission_hint="Settings, API keys")(response(403))
 
 
-@pytest.mark.parametrize("guide,expected", [
-    ("Delete it for good.", "Delete it for good.\n\nDeletes permanently; this cannot be undone."),
-    ("Delete it. Cannot be undone.", "Delete it. Cannot be undone.")])
+@pytest.mark.parametrize(
+    "guide,expected",
+    [
+        ("Delete it for good.", "Delete it for good.\n\nDeletes permanently; this cannot be undone."),
+        ("Delete it. Cannot be undone.", "Delete it. Cannot be undone."),
+    ],
+)
 def test_a_guide_for_a_delete_gets_the_note_once(guide, expected):
     from types import SimpleNamespace
+
     from sesamcp.tools.describe import tool_description
+
     route = SimpleNamespace(method="DELETE", path="/pets/{id}", parameters=[])
     assert tool_description(route, "deletePet", "", {"deletePet": guide}).endswith(expected)
     kept = tool_description(route, "deletePet", "", {"deletePet": "Unlink it."}, not_destructive=("deletePet",))

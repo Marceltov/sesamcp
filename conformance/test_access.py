@@ -7,15 +7,18 @@ pytestmark = pytest.mark.library
 
 
 def whoami(server, token: str) -> httpx.Response:
+    """Ask the example's REST route who this token acts as."""
     return httpx.get(f"{server.base}/api/v1/whoami", headers={"authorization": f"Bearer {token}"})
 
 
 @pytest.fixture
 def ada(server):
+    """Ada, signed in with a client of her own."""
     return server.tokens()
 
 
 def make(server, t, **kw):
+    """Create an API token through the MCP tool; the tool must not refuse."""
     r = server.call(t.access, "create_api_token", **{"name": "script", "scope": "read", **kw})
     assert not r.get("isError"), r
     return r["structuredContent"]
@@ -58,7 +61,10 @@ def test_an_api_token_outside_the_rules_is_refused(server, ada, kw):
 
 def test_how_long_an_api_token_lives(server, ada):
     from datetime import datetime
-    days = lambda made: round((datetime.fromisoformat(made["expires_at"]) - datetime.fromisoformat(made["created_at"])).total_seconds() / 86400)
+
+    def days(made):
+        return round((datetime.fromisoformat(made["expires_at"]) - datetime.fromisoformat(made["created_at"])).total_seconds() / 86400)
+
     assert days(make(server, ada)) == 90 and days(make(server, ada, expires_in_days=7)) == 7
     assert make(server, ada, expires_in_days=None)["expires_at"] is None
 
@@ -74,6 +80,7 @@ def test_only_its_person_revokes_an_api_token(server, ada):
 
 
 def connections(server, t):
+    """The person's connections, as list_connections shows them."""
     return server.call(t.access, "list_connections")["structuredContent"]["connections"]
 
 
@@ -108,6 +115,7 @@ def test_a_code_not_yet_traded_dies_with_its_connection(server, ada):
 
 def test_connecting_again_revives_no_old_token(server, ada):
     import time
+
     old = server.tokens()
     mine = next(c for c in connections(server, ada) if c["client_id"] == old.client_id)
     server.call(ada.access, "revoke_connection", id=mine["id"])

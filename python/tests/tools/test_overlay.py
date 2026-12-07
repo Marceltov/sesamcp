@@ -3,26 +3,32 @@
 import copy
 
 import pytest
-
 from sesamcp.tools.overlay import OverlayError, apply_overlay
 
-SPEC = {"openapi": "3.0.0", "info": {"title": "t", "version": "2"}, "paths": {
-    "/pets/{id}": {"post": {"operationId": "updatePet", "parameters": [{"name": "fields", "in": "query"},
-                                                                         {"name": "id", "in": "query"}]}}},
-    "components": {"schemas": {"Pet": {"type": "object", "required": ["name"], "properties": {"name": {}}},
-                               "Dog": {"type": "object", "required": ["x"]}, "Bare": {"type": "object"}}}}
+SPEC = {
+    "openapi": "3.0.0",
+    "info": {"title": "t", "version": "2"},
+    "paths": {"/pets/{id}": {"post": {"operationId": "updatePet", "parameters": [{"name": "fields", "in": "query"}, {"name": "id", "in": "query"}]}}},
+    "components": {
+        "schemas": {
+            "Pet": {"type": "object", "required": ["name"], "properties": {"name": {}}},
+            "Dog": {"type": "object", "required": ["x"]},
+            "Bare": {"type": "object"},
+        }
+    },
+}
 
 
 def overlay(*actions):
+    """An Overlay 1.0 document with these actions."""
     return {"overlay": "1.0.0", "info": {"title": "o", "version": "1"}, "actions": list(actions)}
 
 
 def test_update_merges_objects_and_leaves_the_input_alone():
     before = copy.deepcopy(SPEC)
-    out = apply_overlay(SPEC, overlay({"target": "$.components.schemas.Pet.properties",
-                                       "update": {"design_id": {"type": "string"}}}))
+    out = apply_overlay(SPEC, overlay({"target": "$.components.schemas.Pet.properties", "update": {"design_id": {"type": "string"}}}))
     assert out["components"]["schemas"]["Pet"]["properties"] == {"name": {}, "design_id": {"type": "string"}}
-    assert SPEC == before
+    assert before == SPEC
 
 
 def test_update_appends_to_a_list():
@@ -33,14 +39,16 @@ def test_update_appends_to_a_list():
 def test_a_filter_finds_a_parameter_by_name():
     target = "$.paths['/pets/{id}'].post.parameters[?(@.name=='fields')]"
     out = apply_overlay(SPEC, overlay({"target": target, "update": {"explode": False}}))
-    assert out["paths"]["/pets/{id}"]["post"]["parameters"] == [{"name": "fields", "in": "query", "explode": False},
-                                                                {"name": "id", "in": "query"}]
+    assert out["paths"]["/pets/{id}"]["post"]["parameters"] == [{"name": "fields", "in": "query", "explode": False}, {"name": "id", "in": "query"}]
 
 
 def test_remove_with_wildcard_and_from_a_list():
-    out = apply_overlay(SPEC, overlay({"target": "$.components.schemas.*.required", "remove": True},
-                                      {"target": "$.paths['/pets/{id}'].post.parameters[?(@.name=='id')]",
-                                       "remove": True}))
+    out = apply_overlay(
+        SPEC,
+        overlay(
+            {"target": "$.components.schemas.*.required", "remove": True}, {"target": "$.paths['/pets/{id}'].post.parameters[?(@.name=='id')]", "remove": True}
+        ),
+    )
     assert not any("required" in s for s in out["components"]["schemas"].values())
     assert [p["name"] for p in out["paths"]["/pets/{id}"]["post"]["parameters"]] == ["fields"]
 
@@ -51,8 +59,9 @@ def test_remove_every_item_of_a_list():
 
 
 def test_actions_run_in_order():
-    out = apply_overlay(SPEC, overlay({"target": "$.info", "update": {"x": {"a": 1}}},
-                                      {"target": "$.info.x", "update": {"b": 2}}, {"target": "$.info.x.a", "remove": True}))
+    out = apply_overlay(
+        SPEC, overlay({"target": "$.info", "update": {"x": {"a": 1}}}, {"target": "$.info.x", "update": {"b": 2}}, {"target": "$.info.x.a", "remove": True})
+    )
     assert out["info"]["x"] == {"b": 2}
 
 
@@ -68,8 +77,7 @@ def test_a_target_that_matches_nothing_is_logged_not_fatal(caplog):
     assert "/gone" in caplog.text
 
 
-@pytest.mark.parametrize("bad", [{"target": "$[", "remove": True}, {"target": "$.info", "update": "text"},
-                                 {"target": "$.info"}, {"update": {}}])
+@pytest.mark.parametrize("bad", [{"target": "$[", "remove": True}, {"target": "$.info", "update": "text"}, {"target": "$.info"}, {"update": {}}])
 def test_an_action_that_cannot_work_is_an_error_naming_it(bad):
     with pytest.raises(OverlayError, match="action 1"):
         apply_overlay(SPEC, overlay(bad))
