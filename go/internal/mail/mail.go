@@ -246,42 +246,11 @@ func wrap(kind string, err error) error {
 
 // Send sends a mail, never unencrypted unless the URL said tls=off.
 func Send(s Smtp, sender, to string, message []byte) error {
-	addr := net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
-	config := &tls.Config{ServerName: s.Host, MinVersion: tls.VersionTLS12}
-	var conn net.Conn
-	var err error
-	dialer := &net.Dialer{Timeout: sendTimout}
-	if s.TLS == "implicit" {
-		conn, err = tls.DialWithDialer(dialer, "tcp", addr, config)
-	} else {
-		conn, err = dialer.Dial("tcp", addr)
-	}
+	c, err := open(s)
 	if err != nil {
-		return wrap("connection failed", err)
-	}
-	_ = conn.SetDeadline(time.Now().Add(4 * sendTimout))
-	c, err := smtp.NewClient(conn, s.Host)
-	if err != nil {
-		conn.Close()
-		return wrap("greeting refused", err)
+		return err
 	}
 	defer c.Close()
-	if err := c.Hello("localhost"); err != nil {
-		return wrap("EHLO refused", err)
-	}
-	if s.TLS == "starttls" {
-		if ok, _ := c.Extension("STARTTLS"); !ok {
-			return &Error{Kind: "STARTTLS not offered"}
-		}
-		if err := c.StartTLS(config); err != nil {
-			return wrap("STARTTLS failed", err)
-		}
-	}
-	if s.User != nil {
-		if err := c.Auth(smtp.PlainAuth("", *s.User, s.Password, s.Host)); err != nil {
-			return wrap("login refused", err)
-		}
-	}
 	if err := c.Mail(addrOf(sender)); err != nil {
 		return wrap("sender refused", err)
 	}
@@ -299,4 +268,53 @@ func Send(s Smtp, sender, to string, message []byte) error {
 		return wrap("message refused", err)
 	}
 	return c.Quit()
+}
+
+// open is a connection to the mail server, encrypted unless the URL said tls=off, and signed in if it names a user.
+func open(s Smtp) (*smtp.Client, error) {
+	addr := net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
+	config := &tls.Config{ServerName: s.Host, MinVersion: tls.VersionTLS12}
+	var conn net.Conn
+	var err error
+	dialer := &net.Dialer{Timeout: sendTimout}
+	if s.TLS == "implicit" {
+		conn, err = tls.DialWithDialer(dialer, "tcp", addr, config)
+	} else {
+		conn, err = dialer.Dial("tcp", addr)
+	}
+	if err != nil {
+		return nil, wrap("connection failed", err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(4 * sendTimout))
+	c, err := smtp.NewClient(conn, s.Host)
+	if err != nil {
+		conn.Close()
+		return nil, wrap("greeting refused", err)
+	}
+	if err := greet(c, s, config); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// greet says hello, starts TLS where the URL asks for it, and signs in.
+func greet(c *smtp.Client, s Smtp, config *tls.Config) error {
+	if err := c.Hello("localhost"); err != nil {
+		return wrap("EHLO refused", err)
+	}
+	if s.TLS == "starttls" {
+		if ok, _ := c.Extension("STARTTLS"); !ok {
+			return &Error{Kind: "STARTTLS not offered"}
+		}
+		if err := c.StartTLS(config); err != nil {
+			return wrap("STARTTLS failed", err)
+		}
+	}
+	if s.User != nil {
+		if err := c.Auth(smtp.PlainAuth("", *s.User, s.Password, s.Host)); err != nil {
+			return wrap("login refused", err)
+		}
+	}
+	return nil
 }

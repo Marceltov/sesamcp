@@ -2,6 +2,5 @@
 
 package main
 
-import "os"
-
-func noEcho(*os.File) func() { return func() {} }
+// noEcho can't turn the terminal's echo off here: the password shows as it is typed.
+var noEcho = leaveEcho

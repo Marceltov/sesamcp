@@ -16,12 +16,13 @@ import yaml
 
 ROOT = Path(__file__).parent.parent.parent
 DATA = Path(os.environ["DATA_DIR"])
-PEOPLE = ("ada@example.com", "anna@example.com")
+PEOPLE = "ada@example.com", "anna@example.com"
 
 GUIDANCE = {"type": "array", "items": {"type": "string"}}
 
 
 def tool(name: str, description: str, inputs: dict, output: dict, read_only: bool = False) -> dict:
+    """One of the example's tools as tools/list describes it, with the guidance every result carries."""
     properties = {k: {"type": v} for k, v in output.items()}
     return {
         "name": name,
@@ -40,20 +41,24 @@ TOOLS = [
 
 
 def text(value) -> dict:
+    """A text content block: a string as it is, anything else as JSON."""
     return {"type": "text", "text": value if isinstance(value, str) else json.dumps(value)}
 
 
 def ok(result: dict) -> dict:
+    """A tool's result, as text and as structured content."""
     return {"content": [text(result)], "structuredContent": result, "isError": False}
 
 
 def refused(message: str, guidance: list | None = None) -> dict:
+    """A tool's error, with the guidance when there is some, as Python's toolkit answers."""
     if guidance is None:
         return {"content": [text(message)], "isError": True}
     return {"content": [text(message), text({"guidance": guidance})], "structuredContent": {"error": message, "guidance": guidance}, "isError": True}
 
 
 def call(name: str, arguments: dict, headers) -> dict:
+    """Runs the tool name for the person and actor the service's headers name."""
     if name == "whoami":
         return ok({"actor": headers["x-actor"], "person": headers["x-person"], "guidance": ["Tell the person who they are."]})
     if name == "echo":
@@ -69,10 +74,14 @@ def call(name: str, arguments: dict, headers) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
+    """The stand-in: the example's MCP server on /mcp and the app's sign-in on /login."""
+
     def log_message(self, *_):
+        """Keeps the test's output quiet."""
         pass
 
     def send(self, status: int, body: dict | None):
+        """Answers with status and body as JSON, or with no body."""
         raw = json.dumps(body).encode() if body is not None else b""
         self.send_response(status)
         if body is not None:
@@ -82,6 +91,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_POST(self):
+        """The app's sign-in, or one JSON-RPC message to the MCP server."""
         sent = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
         if self.path == "/login":  # the app's own sign-in, which the exchange step asks
             if sent.get("email") not in PEOPLE or sent.get("password") != "pw":
@@ -108,10 +118,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, {"jsonrpc": "2.0", "id": ident, "result": result})
 
     def do_GET(self):
+        """No event stream: the MCP server answers every request in its response."""
         self.send(405, None)
 
 
 def main():
+    """Starts the stand-in, writes the service's config in front of it, and runs the service until the suite stops it."""
     app = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=app.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{app.server_port}"

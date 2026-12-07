@@ -17,7 +17,7 @@ def run(*command, cwd=None) -> list:
     return json.loads(subprocess.run(command, check=True, capture_output=True, text=True, timeout=120, cwd=cwd).stdout)
 
 
-PYTHON_RUN = ("uv", "run", "--project", str(ROOT / "python"), "--python", "3.12", "python", "-c", PYTHON)
+PYTHON_RUN = "uv", "run", "--project", str(ROOT / "python"), "--python", "3.12", "python", "-c", PYTHON
 
 
 def test_go_shows_the_same_pages_as_python(request):

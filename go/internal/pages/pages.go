@@ -108,7 +108,8 @@ func sortedNames() string {
 
 // Check is PageTheme's own check.
 func (t *Theme) Check() error {
-	for _, scheme := range [][]KV{t.Light, t.Dark} {
+	schemes := [][]KV{t.Light, t.Dark}
+	for _, scheme := range schemes {
 		for _, kv := range scheme {
 			if !ThemeVariables[kv.Key] {
 				return fmt.Errorf("PageTheme: unknown variable %s; known: %s", PyRepr(kv.Key), sortedNames())
@@ -277,6 +278,21 @@ func page(serviceName, eyebrow, inner string, status int, theme *Theme) *Page {
 
 func input(f Field, first bool) string {
 	fid := Escape("f-" + f.Name)
+	label := Escape(f.Label)
+	if f.Icon != "" {
+		label = Icon(f.Icon) + label
+	}
+	link := ""
+	if f.LinkURL != "" || f.LinkText != "" {
+		link = `<a href="` + Escape(f.LinkURL) + `" target="_blank" rel="noopener noreferrer">` + Escape(f.LinkText) +
+			Icon("arrow-up-right") + "</a>"
+	}
+	return `<div class="field"><div class="head"><label for="` + fid + `">` + label + "</label>" + link + "</div>" +
+		about(f, fid) + "<input " + strings.Join(inputAttrs(f, fid, first), " ") + "></div>"
+}
+
+// inputAttrs is the attributes of a field's input; it is described by the hint, the path and the bullets it has.
+func inputAttrs(f Field, fid string, first bool) []string {
 	attrs := []string{`id="` + fid + `"`, `name="` + Escape(f.Name) + `"`, `type="` + f.Type + `"`}
 	if f.Required {
 		attrs = append(attrs, "required")
@@ -303,36 +319,31 @@ func input(f Field, first bool) string {
 	if first {
 		attrs = append(attrs, "autofocus")
 	}
-	label := Escape(f.Label)
-	if f.Icon != "" {
-		label = Icon(f.Icon) + label
-	}
-	link := ""
-	if f.LinkURL != "" || f.LinkText != "" {
-		link = `<a href="` + Escape(f.LinkURL) + `" target="_blank" rel="noopener noreferrer">` + Escape(f.LinkText) +
-			Icon("arrow-up-right") + "</a>"
-	}
-	about := ""
+	return attrs
+}
+
+// about is what the page says about a field: its hint, the path to where its value is found, and the bullets.
+func about(f Field, fid string) string {
+	out := ""
 	if f.Hint != "" {
-		about = `<p class="hint" id="` + fid + `-hint">` + Escape(f.Hint) + "</p>"
+		out = `<p class="hint" id="` + fid + `-hint">` + Escape(f.Hint) + "</p>"
 	}
 	if len(f.Path) > 0 {
 		steps := make([]string, len(f.Path))
 		for i, s := range f.Path {
 			steps[i] = "<span>" + Escape(s) + "</span>"
 		}
-		about += `<p class="path" id="` + fid + `-path">` + Icon("mouse-pointer-click") + strings.Join(steps, Icon("chevron-right")) + "</p>"
+		out += `<p class="path" id="` + fid + `-path">` + Icon("mouse-pointer-click") + strings.Join(steps, Icon("chevron-right")) + "</p>"
 	}
 	if f.HasBullets {
 		items := ""
 		for _, i := range f.Bullets {
 			items += "<li>" + Escape(i) + "</li>"
 		}
-		about += `<div class="bullets" id="` + fid + `-bullets"><p>` + Icon("shield-check") + Escape(f.BulletsLabel) + "</p>" +
+		out += `<div class="bullets" id="` + fid + `-bullets"><p>` + Icon("shield-check") + Escape(f.BulletsLabel) + "</p>" +
 			"<ul>" + items + "</ul></div>"
 	}
-	return `<div class="field"><div class="head"><label for="` + fid + `">` + label + "</label>" + link + "</div>" +
-		about + "<input " + strings.Join(attrs, " ") + "></div>"
+	return out
 }
 
 // fieldEmail is the email field: its name, its input type and its autocomplete token.

@@ -106,7 +106,9 @@ func New(c *config.Config, dataDir string, env map[string]string, log *slog.Logg
 	if s.Login.FormKind() == "upstream" {
 		sign.Client = upstream
 	}
-	opts := signinOptions(c, st, sign.Hooks(), log)
+	opts := signin.Options{BaseURL: c.BaseURL, Store: st, ServiceName: s.ServiceName, TokenPrefix: login.TokenPrefix,
+		Hooks: sign.Hooks(), Theme: s.Theme, ProxyHops: c.ProxyHops}
+	signinWays(&opts, s, log)
 	provider := signin.New(opts)
 	mux := http.NewServeMux()
 	var mcpHandler func(http.ResponseWriter, *http.Request, *signin.Access)
@@ -114,48 +116,33 @@ func New(c *config.Config, dataDir string, env map[string]string, log *slog.Logg
 		server.Bind(sign.HeadersFor, provider)
 		mcpHandler = toolsHandler(server, env)
 		uploadRoutes(mux, server, provider)
+		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { okText(w) })
 	} else {
-		forwarder := &proxy.Forwarder{Client: upstream, Upstream: s.Upstream, HeadersFor: sign.HeadersFor,
-			Instructions: s.Instructions, Log: log}
-		if provider.CanReissue() {
-			forwarder.Reissue = provider.Reissue
-		}
-		mcpHandler = forwarder.Serve
+		mcpHandler = forwarder(s, upstream, sign, provider, log).Serve
+		mux.HandleFunc("/health", healthCheck(s.Health, upstream))
 	}
 	provider.Routes(mux)
 	base := strings.TrimRight(provider.Issuer(), "/")
-	resource := base + MCPPath
 	metadataURL := base + "/.well-known/oauth-protected-resource" + MCPPath
-	mux.HandleFunc("/.well-known/oauth-protected-resource"+MCPPath, signin.CORS(func(w http.ResponseWriter, r *http.Request) {
-		metadata := &oauthex.ProtectedResourceMetadata{Resource: resource, AuthorizationServers: []string{provider.Issuer()},
-			ScopesSupported: []string{}, BearerMethodsSupported: []string{"header"}}
-		signin.WriteJSON(w, 200, metadata,
-			"Cache-Control", "public, max-age=3600")
-	}, "GET, OPTIONS"))
-	if server != nil {
-		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { okText(w) })
-	} else {
-		mux.HandleFunc("/health", healthCheck(s.Health, upstream))
-	}
-	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
-		// Clients that take a connector's icon from its domain's favicon get the upstream app's.
-		if s.Favicon == "" {
-			signin.Empty(w, 404)
-			return
-		}
-		signin.Redirect(w, s.Favicon, 302)
-	})
+	mux.HandleFunc("/.well-known/oauth-protected-resource"+MCPPath, protectedResource(base+MCPPath, provider.Issuer()))
+	mux.HandleFunc("/favicon.ico", favicon(s.Favicon))
 	mux.Handle(MCPPath, gate(provider, metadataURL, mcpHandler))
 	origin := strings.ToLower(urls.Origin(c.BaseURL))
 	handler := front(mux, origin)
 	return &Service{Handler: handler, Store: st, Provider: provider}, nil
 }
 
-// signinOptions is the sign-in of a config: its form, OIDC or app login, and its email login.
-func signinOptions(c *config.Config, st *store.Store, hooks signin.Hooks, log *slog.Logger) signin.Options {
-	s := c.Service
-	opts := signin.Options{BaseURL: c.BaseURL, Store: st, ServiceName: s.ServiceName, TokenPrefix: login.TokenPrefix,
-		Hooks: hooks, Theme: s.Theme, ProxyHops: c.ProxyHops}
+// forwarder is proxy mode's MCP server: the upstream's, with the person's credential added.
+func forwarder(s *config.Service, upstream *http.Client, sign *login.Service, provider *signin.Provider, log *slog.Logger) *proxy.Forwarder {
+	f := &proxy.Forwarder{Client: upstream, Upstream: s.Upstream, HeadersFor: sign.HeadersFor, Instructions: s.Instructions, Log: log}
+	if provider.CanReissue() {
+		f.Reissue = provider.Reissue
+	}
+	return f
+}
+
+// signinWays is the ways in the config has besides the form: its fields, the provider or the app, and the code by email.
+func signinWays(opts *signin.Options, s *config.Service, log *slog.Logger) {
 	for _, f := range s.Fields {
 		opts.Fields = append(opts.Fields, f.Field)
 	}
@@ -179,7 +166,6 @@ func signinOptions(c *config.Config, st *store.Store, hooks signin.Hooks, log *s
 		}
 		opts.Email = &signin.EmailLogin{Allowed: allowed, Link: e.Link, Post: m.post}
 	}
-	return opts
 }
 
 // uploadRoutes are OpenAPI mode's upload endpoints: the upload tool's (POST, with a bearer token if there is one) and the
@@ -198,6 +184,26 @@ func uploadRoutes(mux *http.ServeMux, server *tools.Server, provider *signin.Pro
 	})
 	if up := server.Files(); up != nil {
 		mux.HandleFunc(uploads.Path+"/", up.Receive)
+	}
+}
+
+// protectedResource answers the protected resource metadata of /mcp (RFC 9728).
+func protectedResource(resource, issuer string) http.HandlerFunc {
+	return signin.CORS(func(w http.ResponseWriter, r *http.Request) {
+		metadata := &oauthex.ProtectedResourceMetadata{Resource: resource, AuthorizationServers: []string{issuer},
+			ScopesSupported: []string{}, BearerMethodsSupported: []string{"header"}}
+		signin.WriteJSON(w, 200, metadata, "Cache-Control", "public, max-age=3600")
+	}, "GET, OPTIONS")
+}
+
+// favicon sends clients that take a connector's icon from its domain's favicon to the upstream app's.
+func favicon(to string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if to == "" {
+			signin.Empty(w, 404)
+			return
+		}
+		signin.Redirect(w, to, 302)
 	}
 }
 

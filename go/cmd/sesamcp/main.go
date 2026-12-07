@@ -72,8 +72,14 @@ func hash() int {
 	return 0
 }
 
+// leaveEcho leaves the terminal's echo as it is, and gives back what does nothing.
+func leaveEcho(*os.File) func() { return func() {} }
+
+// ttyPath is the terminal a password is read from.
+var ttyPath = "/dev/tty"
+
 func readPassword(prompt string) (string, error) {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	tty, err := os.OpenFile(ttyPath, os.O_RDWR, 0)
 	if err != nil {
 		// no terminal: the password comes on stdin, as getpass falls back to
 		fmt.Fprint(os.Stderr, prompt)

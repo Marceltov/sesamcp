@@ -293,15 +293,7 @@ func (p *Provider) renewed(ctx context.Context, token string) Grant {
 		return grant // another call renewed it meanwhile
 	}
 	if p.Hooks.Remint != nil {
-		next, err := p.Hooks.Remint(ctx, grant)
-		if err != nil {
-			if r, ok := err.(*Rejected); ok {
-				p.log.Warn("the credential could not be made again: " + r.Msg)
-			} else {
-				p.log.Error("making the credential again failed: " + errKind(err))
-			}
-			next = nil
-		}
+		next := p.reminted(ctx, grant)
 		if next == nil {
 			return grant // used as it is: the app decides, and a refusal makes it again
 		}
@@ -310,28 +302,9 @@ func (p *Provider) renewed(ctx context.Context, token string) Grant {
 		}
 		return next
 	}
-	var next Grant
-	app, isApp := p.Remote.(*AppClient)
-	if p.Hooks.Renew != nil && isApp && grant[refreshMarker] != "" {
-		answer, err := app.Refresh(ctx, grant[refreshMarker])
-		if err == nil {
-			next, err = p.Hooks.Renew(ctx, grant, answer)
-		}
-		if err != nil {
-			switch e := err.(type) {
-			case *OidcError:
-				p.log.Warn("the app's credential could not be renewed: " + e.Msg)
-				if !e.Refused {
-					return nil
-				}
-			case *Rejected:
-				p.log.Warn("the app's refresh answer is no use: " + e.Msg)
-			default:
-				p.log.Error("renewing the app's credential failed: " + errKind(err))
-				return nil
-			}
-			next = nil
-		}
+	next, keep := p.appRenewed(ctx, grant)
+	if !keep {
+		return nil
 	}
 	if next == nil {
 		p.drop(token, data.Refresh)
@@ -341,6 +314,47 @@ func (p *Provider) renewed(ctx context.Context, token string) Grant {
 		return nil
 	}
 	return next
+}
+
+// reminted is the grant with its credential made again (credential.renew); nil when it couldn't be.
+func (p *Provider) reminted(ctx context.Context, grant Grant) Grant {
+	next, err := p.Hooks.Remint(ctx, grant)
+	if err == nil {
+		return next
+	}
+	if r, ok := err.(*Rejected); ok {
+		p.log.Warn("the credential could not be made again: " + r.Msg)
+	} else {
+		p.log.Error("making the credential again failed: " + errKind(err))
+	}
+	return nil
+}
+
+// appRenewed is the grant with the app's credential renewed with its refresh token (login.app); nil when the app refused
+// it or there is nothing to renew it with. keep is false when the app could not be asked: the pair stays as it is.
+func (p *Provider) appRenewed(ctx context.Context, grant Grant) (Grant, bool) {
+	app, isApp := p.Remote.(*AppClient)
+	if p.Hooks.Renew == nil || !isApp || grant[refreshMarker] == "" {
+		return nil, true
+	}
+	answer, err := app.Refresh(ctx, grant[refreshMarker])
+	var next Grant
+	if err == nil {
+		next, err = p.Hooks.Renew(ctx, grant, answer)
+	}
+	if err == nil {
+		return next, true
+	}
+	switch e := err.(type) {
+	case *OidcError:
+		p.log.Warn("the app's credential could not be renewed: " + e.Msg)
+		return nil, e.Refused
+	case *Rejected:
+		p.log.Warn("the app's refresh answer is no use: " + e.Msg)
+		return nil, true
+	}
+	p.log.Error("renewing the app's credential failed: " + errKind(err))
+	return nil, false
 }
 
 // Reissue is the grant of an access token with its credential made again, after the app refused the one in refused
