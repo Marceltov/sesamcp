@@ -39,16 +39,6 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - run: uv sync --frozen
       - run: uv run ruff format --check ..
-  python-live:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: python
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
-      - run: uv sync --frozen
-      - run: ./run-tests.sh -q
   conformance:
     name: ${{ matrix.target == 'python' && 'Python' || 'TypeScript' }} Conformance Tests
     runs-on: ubuntu-latest

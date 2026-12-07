@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/marceltov/sesamcp/go/internal/login"
+	"github.com/marceltov/sesamcp/go/internal/service"
 )
 
 // typed makes text what is typed on stdin, without a terminal, and gives back what was printed on stdout and on stderr.
@@ -139,6 +140,73 @@ func serving(t *testing.T, status int) {
 		t.Fatal(err)
 	}
 	t.Setenv("MCP_PORT", port)
+}
+
+func TestVersionPrintsTheVersionTheBinaryWasBuiltWith(t *testing.T) {
+	printed := typed(t, "")
+	before := service.Version
+	service.Version = "1.2.3"
+	t.Cleanup(func() { service.Version = before })
+	if code := version(); code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	if out, _ := printed(); out != "1.2.3\n" {
+		t.Fatalf("printed %q", out)
+	}
+}
+
+func TestVersionAndDashDashVersionAreCommands(t *testing.T) {
+	for _, arg := range []string{"version", "--version"} {
+		printed := typed(t, "")
+		if code, ran := command([]string{arg}); !ran || code != 0 {
+			t.Fatalf("%s: ran %v, exit code %d", arg, ran, code)
+		}
+		if out, _ := printed(); strings.TrimSpace(out) != service.Version {
+			t.Fatalf("%s printed %q", arg, out)
+		}
+	}
+}
+
+func TestHashIsACommand(t *testing.T) {
+	typed(t, "pw\npw\n")
+	if code, ran := command([]string{"hash"}); !ran || code != 0 {
+		t.Fatalf("ran %v, exit code %d", ran, code)
+	}
+}
+
+func TestCheckWithoutAFileSaysHowToUseIt(t *testing.T) {
+	printed := typed(t, "")
+	if code, ran := command([]string{"check"}); !ran || code != 2 {
+		t.Fatalf("ran %v, exit code %d", ran, code)
+	}
+	if _, errs := printed(); !strings.Contains(errs, "usage: sesamcp check <config.yaml>") {
+		t.Fatalf("printed %q", errs)
+	}
+}
+
+func TestCheckIsACommand(t *testing.T) {
+	typed(t, "")
+	if code, ran := command([]string{"check", filepath.Join(t.TempDir(), "missing.yaml")}); !ran || code != 1 {
+		t.Fatalf("ran %v, exit code %d", ran, code)
+	}
+}
+
+func TestHealthcheckIsACommand(t *testing.T) {
+	typed(t, "")
+	t.Setenv("MCP_PORT", "1")
+	if code, ran := command([]string{"healthcheck"}); !ran || code != 1 {
+		t.Fatalf("ran %v, exit code %d", ran, code)
+	}
+}
+
+func TestNoCommandMeansTheService(t *testing.T) {
+	cases := [][]string{nil, []string{"serve"}, []string{"version", "x"}}
+	for _, args := range cases {
+		_, ran := command(args)
+		if ran {
+			t.Fatalf("%q ran a command", args)
+		}
+	}
 }
 
 func TestHealthcheckPassesWhenTheServiceIsHealthy(t *testing.T) {

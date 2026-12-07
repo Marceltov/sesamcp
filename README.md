@@ -4,7 +4,7 @@
 
 - **Both ways on one page:** single sign-on first, the key or password form folded under it.
 - **Link once:** an account at your provider is tied to the app's own key, asked for one time.
-- **A library and a service:** `sesamcp.server.build_server` for a server of your own in Python, or the image `ghcr.io/marceltov/sesamcp` with one YAML file.
+- **A library and a service:** `sesamcp.server.build_server` for a server of your own in Python, or the image `ghcr.io/marceltov/sesamcp`, the service in Go, with one YAML file.
 
 Docs: [quick start](https://sesamcp.marceltov.de/getting-started/), [sign-in](https://sesamcp.marceltov.de/sign-in/), [configuration](https://sesamcp.marceltov.de/configuration/), [showcase](https://sesamcp.marceltov.de/showcase/).
 

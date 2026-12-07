@@ -14,12 +14,12 @@ Differences that stay:
 | A used refresh token | dead at once | answers with the same successor for 30 seconds (Better Auth's default for MCP), so a client whose answer got lost isn't signed out; dead afterwards |
 | An access token | opaque, looked up at every call, an hour | a signed JWT, ten minutes, checked against the person's consent at every call |
 | API of an OAuth client (`/api/v1` as a second resource) | no: API tokens only | yes |
-| The service (`sesamcp` with a config file) | the image that ships | the same config, from the npm package; no image |
+| The service (`sesamcp` with a config file) | the same config, from the PyPI package; the image until the Go service took it over (ADR 0011) | the same config, from the npm package; no image |
 | The service's OAuth issuer | `MCP_BASE_URL`, which may have a path | `<MCP_BASE_URL>/api/auth`; the URL has no path |
 | A tool's `title` | FastMCP's rendering of its name | none |
 | A service's store | encrypted files in `SESAMCP_DATA` | `auth.sqlite` in `SESAMCP_DATA`, what it holds sealed |
 
-The Go service (ADR 0011, `go/`: proxy and OpenAPI mode) is a third implementation of the service, not of the library. Where Python and TypeScript differ above, it behaves as Python does, except:
+The Go service (ADR 0011, `go/`: proxy and OpenAPI mode) is a third implementation of the service, not of the library, and since 2026-12-07 the image `ghcr.io/marceltov/sesamcp`. Where Python and TypeScript differ above, it behaves as Python does, except:
 
 | | Python service | Go service |
 |---|---|---|

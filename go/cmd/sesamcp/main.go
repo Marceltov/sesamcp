@@ -1,5 +1,5 @@
-// The sesamcp command (cli.py): serve the config file's service, `sesamcp check <file>`, `sesamcp hash`, and
-// `sesamcp healthcheck`, the image's HEALTHCHECK (a scratch image has no shell or curl).
+// The sesamcp command (cli.py): serve the config file's service, `sesamcp check <file>`, `sesamcp hash`, `sesamcp version`,
+// and `sesamcp healthcheck`, the image's HEALTHCHECK (a scratch image has no shell or curl).
 package main
 
 import (
@@ -115,6 +115,12 @@ func readLine(f *os.File) (string, error) {
 	return strings.TrimRight(line, "\r\n"), nil
 }
 
+// version prints the version the binary was built with (APP_VERSION in the image), "dev" outside a release.
+func version() int {
+	fmt.Println(service.Version)
+	return 0
+}
+
 // healthcheck asks the running service's /health on this machine.
 func healthcheck() int {
 	port := strings.TrimSpace(os.Getenv("MCP_PORT"))
@@ -213,19 +219,28 @@ func serve() int {
 	return 0
 }
 
-func main() {
-	args := os.Args[1:]
+// command runs the subcommand the arguments name, and says whether they named one; with none the service runs.
+func command(args []string) (code int, ran bool) {
 	switch {
 	case len(args) == 1 && args[0] == "hash":
-		os.Exit(hash())
+		return hash(), true
 	case len(args) >= 1 && args[0] == "check":
 		if len(args) != 2 {
 			fmt.Fprintln(os.Stderr, "usage: sesamcp check <config.yaml>")
-			os.Exit(2)
+			return 2, true
 		}
-		os.Exit(check(args[1]))
+		return check(args[1]), true
 	case len(args) == 1 && args[0] == "healthcheck":
-		os.Exit(healthcheck())
+		return healthcheck(), true
+	case len(args) == 1 && (args[0] == "version" || args[0] == "--version"):
+		return version(), true
+	}
+	return 0, false
+}
+
+func main() {
+	if code, ran := command(os.Args[1:]); ran {
+		os.Exit(code)
 	}
 	os.Exit(serve())
 }
