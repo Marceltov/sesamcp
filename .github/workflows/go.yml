@@ -20,8 +20,8 @@ jobs:
       run:
         working-directory: go
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
@@ -37,8 +37,8 @@ jobs:
       run:
         working-directory: go
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
@@ -48,7 +48,7 @@ jobs:
       # The profile names files by import path (github.com/marceltov/sesamcp/go/...); Teamscale knows them by their path in
       # the repository (go/...).
       - run: sed -i 's#^github.com/marceltov/sesamcp/go/#go/#' coverage.out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: go-unit-coverage
           path: go/coverage.out
@@ -58,15 +58,15 @@ jobs:
     name: Go Conformance Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
       # Built with coverage: every run of the binary writes its counters into GOCOVERDIR when it exits.
       - run: go build -cover -o dist/sesamcp ./cmd/sesamcp
         working-directory: go
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
       # The suite compares Go's pages with Python's and hashes a password with Python's sesamcp.
       - run: uv sync --frozen
         working-directory: python
@@ -81,7 +81,7 @@ jobs:
           go tool covdata textfmt -i="$RUNNER_TEMP/gocover" -o conformance-coverage.out
           sed -i 's#^github.com/marceltov/sesamcp/go/#go/#' conformance-coverage.out
         working-directory: go
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: go-conformance-coverage
           path: go/conformance-coverage.out
@@ -101,13 +101,13 @@ jobs:
     steps:
       - id: download-unit
         continue-on-error: true
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: go-unit-coverage
           path: go
       - id: download-conformance
         continue-on-error: true
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: go-conformance-coverage
           path: go
