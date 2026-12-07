@@ -12,3 +12,12 @@ export const yamlWhere = (e: unknown): string => {
   const at = (e as { linePos?: { line: number; col: number }[] }).linePos?.[0];
   return at ? `: line ${at.line}, column ${at.col}` : "";
 };
+
+/** The text without the slashes at its end; a loop, not a regular expression, so a long run of slashes stays linear. */
+export const withoutTrailingSlashes = (text: string): string => {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "/") {
+    end--;
+  }
+  return text.slice(0, end);
+};

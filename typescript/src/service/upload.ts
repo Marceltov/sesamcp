@@ -7,6 +7,7 @@ import { download } from "./download.js";
 import type { Operation } from "./operation.js";
 import { build, formText, mediaType, type Args, type Outgoing } from "./request.js";
 import type { Node } from "./spec.js";
+import { withoutTrailingSlashes } from "./urls.js";
 
 const INPUTS: Record<string, Node> = {
   filename: { type: "string", description: "The file's name, with its extension." },
@@ -227,7 +228,7 @@ export async function uploadRoute(
     return no(400, `unknown form fields ${JSON.stringify(bad)}`);
   }
   try {
-    return await forwarded(buildUpload(op, form, o.api_url.replace(/\/+$/, ""), { ...args, ...fields }, files), app, send);
+    return await forwarded(buildUpload(op, form, withoutTrailingSlashes(o.api_url), { ...args, ...fields }, files), app, send);
   } catch (e) {
     if (e instanceof ToolError) {
       return no(403, e.message);

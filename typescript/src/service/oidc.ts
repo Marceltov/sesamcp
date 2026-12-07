@@ -6,6 +6,7 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Oidc } from "./config.js";
 import { isObject } from "./credentials.js";
+import { withoutTrailingSlashes } from "./urls.js";
 
 /** The provider refused, or its answer could not be trusted. The message is safe to show. */
 export class OidcError extends Error {}
@@ -70,7 +71,7 @@ export class OidcClient {
 
   private async metadata(): Promise<Metadata> {
     if (!this.meta) {
-      const data = await this.json(`${this.login.issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`, " could not be reached");
+      const data = await this.json(`${withoutTrailingSlashes(this.login.issuer)}/.well-known/openid-configuration`, " could not be reached");
       for (const key of ["issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"]) {
         if (typeof data[key] !== "string") {
           throw new OidcError(`${this.login.name}'s discovery document has no ${key}.`);

@@ -7,6 +7,7 @@ import type { IncomingMessage } from "node:http";
 import { BlockList, isIP, isIPv6 } from "node:net";
 import { Readable } from "node:stream";
 import { filenameOf, readUpTo, ToolError } from "./answer.js";
+import { withoutTrailingSlashes } from "./urls.js";
 
 const list = (ranges: string[]): BlockList => {
   const b = new BlockList();
@@ -99,7 +100,7 @@ export async function download(raw: string, hosts: string[], limit: number, priv
 }
 
 function lastPart(path: string): string {
-  const last = path.replace(/\/+$/, "").split("/").at(-1)!;
+  const last = withoutTrailingSlashes(path).split("/").at(-1)!;
   try {
     return decodeURIComponent(last);
   } catch {

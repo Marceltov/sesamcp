@@ -14,6 +14,7 @@ import { redactAnswer } from "./redact.js";
 import { buildUpload, fileOf, formOf, uploadRoute, uploadTool, type Upload, type UploadFile } from "./upload.js";
 import { CREATE_UPLOAD, plainName, uploadGuidance, uploadOwner, type Taken, type Uploads } from "../uploads/index.js";
 import { VERSION } from "../version.js";
+import { withoutTrailingSlashes } from "./urls.js";
 
 const CURSOR_NOTE = "Paginated: pass the result's `nextCursor` as `cursor` for the next page; null means there is no more.";
 const DELETE_NOTE = "Deletes permanently; this cannot be undone.";
@@ -206,8 +207,8 @@ class ServedTools {
     private readonly g: Generation,
   ) {
     this.o = s.openapi!;
-    this.base = this.o.api_url.replace(/\/+$/, "");
-    this.app = { service: s.service_name, prefix: new URL(this.base).pathname.replace(/\/+$/, ""), hint: s.permission_hint, limit: this.o.max_file_bytes };
+    this.base = withoutTrailingSlashes(this.o.api_url);
+    this.app = { service: s.service_name, prefix: withoutTrailingSlashes(new URL(this.base).pathname), hint: s.permission_hint, limit: this.o.max_file_bytes };
     this.info = { name: this.o.name ?? `${s.service_name} MCP`, version: VERSION, ...(s.icons.length ? { icons: icons(s) } : {}) };
     this.options = { capabilities: { tools: {} }, ...(s.instructions ? { instructions: s.instructions } : {}) };
     this.listed = [...g.tools.values()].filter(g.own);

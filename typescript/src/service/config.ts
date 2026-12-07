@@ -6,7 +6,7 @@ import { dirname, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { has, isObject, placeholders, VAR_FUNCTIONS, type Json } from "./credentials.js";
-import { yamlWhere } from "./urls.js";
+import { withoutTrailingSlashes, yamlWhere } from "./urls.js";
 import { allowedEntry, goodFrom, parseSmtp } from "./email.js";
 import { OPEN_API } from "./openapi.js";
 import { THEME } from "./theme.js";
@@ -520,7 +520,7 @@ const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
  */
 export function loadConfig(env: Env): Config {
   const why = "the service's public URL, which is also the OAuth issuer, e.g. https://mcp.example.com";
-  const baseUrl = required(env, "MCP_BASE_URL", why).replace(/\/+$/, "");
+  const baseUrl = withoutTrailingSlashes(required(env, "MCP_BASE_URL", why));
   const u = URL.canParse(baseUrl) ? new URL(baseUrl) : null;
   const safe = u && (u.protocol === "https:" || (u.protocol === "http:" && LOOPBACK.includes(u.hostname)));
   // Better Auth, the pages and the metadata are served at the root of the address.
