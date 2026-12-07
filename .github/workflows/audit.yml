@@ -1,6 +1,6 @@
 name: audit
 
-# Known vulnerabilities in what is shipped: both packages' dependencies and the published image. Daily, because an advisory appears
+# Known vulnerabilities in what is shipped: both packages' dependencies and the published image (the Go service). Daily, because an advisory appears
 # without a commit. A red run means: upgrade the dependency, or release again so the image is rebuilt on a fixed base.
 on:
   schedule:
@@ -38,7 +38,8 @@ jobs:
       - run: uv export -q --locked --no-dev --no-emit-project --no-hashes -o "$RUNNER_TEMP/requirements.txt"
       - run: uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip
 
-  # The image people run, Debian's packages included. Only findings that have a fix: the others can't be acted on.
+  # The image people run, the Go service: the modules in its binary and the CA certificates. Only findings that have a fix: the
+  # others can't be acted on.
   image:
     runs-on: ubuntu-latest
     steps:

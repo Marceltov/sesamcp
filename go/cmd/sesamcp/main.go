@@ -1,5 +1,5 @@
-// The sesamcp command (cli.py): serve the config file's service, `sesamcp check <file>`, `sesamcp hash`, and
-// `sesamcp healthcheck`, the image's HEALTHCHECK (a scratch image has no shell or curl).
+// The sesamcp command (cli.py): serve the config file's service, `sesamcp check <file>`, `sesamcp hash`, `sesamcp version`,
+// and `sesamcp healthcheck`, the image's HEALTHCHECK (a scratch image has no shell or curl).
 package main
 
 import (
@@ -115,6 +115,12 @@ func readLine(f *os.File) (string, error) {
 	return strings.TrimRight(line, "\r\n"), nil
 }
 
+// version prints the version the binary was built with (APP_VERSION in the image), "dev" outside a release.
+func version() int {
+	fmt.Println(service.Version)
+	return 0
+}
+
 // healthcheck asks the running service's /health on this machine.
 func healthcheck() int {
 	port := strings.TrimSpace(os.Getenv("MCP_PORT"))
@@ -226,6 +232,8 @@ func main() {
 		os.Exit(check(args[1]))
 	case len(args) == 1 && args[0] == "healthcheck":
 		os.Exit(healthcheck())
+	case len(args) == 1 && (args[0] == "version" || args[0] == "--version"):
+		os.Exit(version())
 	}
 	os.Exit(serve())
 }

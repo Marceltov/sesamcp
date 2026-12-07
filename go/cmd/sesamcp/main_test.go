@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/marceltov/sesamcp/go/internal/login"
+	"github.com/marceltov/sesamcp/go/internal/service"
 )
 
 // typed makes text what is typed on stdin, without a terminal, and gives back what was printed on stdout and on stderr.
@@ -139,6 +140,19 @@ func serving(t *testing.T, status int) {
 		t.Fatal(err)
 	}
 	t.Setenv("MCP_PORT", port)
+}
+
+func TestVersionPrintsTheVersionTheBinaryWasBuiltWith(t *testing.T) {
+	printed := typed(t, "")
+	before := service.Version
+	service.Version = "1.2.3"
+	t.Cleanup(func() { service.Version = before })
+	if code := version(); code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	if out, _ := printed(); out != "1.2.3\n" {
+		t.Fatalf("printed %q", out)
+	}
 }
 
 func TestHealthcheckPassesWhenTheServiceIsHealthy(t *testing.T) {

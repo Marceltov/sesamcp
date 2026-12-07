@@ -58,23 +58,6 @@ updates:
       minor-and-patch:
         update-types: [minor, patch]
 
-  - package-ecosystem: docker
-    directory: /python
-    schedule:
-      interval: weekly
-      day: monday
-      time: "05:00"
-      timezone: Europe/Berlin
-    cooldown:
-      default-days: 14
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: Dependencies
-    ignore:
-      # The Python minor moves with the tests' (CLAUDE.md), by hand.
-      - dependency-name: python
-        update-types: [version-update:semver-major, version-update:semver-minor]
-
   - package-ecosystem: gomod
     directory: /go
     schedule:

@@ -1,12 +1,12 @@
 name: publish
 
-# Build the image and push it to GHCR as ghcr.io/<owner>/sesamcp (built-in GITHUB_TOKEN).
+# Build the image, the Go service (go/, ADR 0011), and push it to GHCR as ghcr.io/<owner>/sesamcp (built-in GITHUB_TOKEN).
 #
-#   push to main -> :main            (a testable image; latest is NOT moved)
-#                   :go              (the Go service, ADR 0011, when its own checks are green; no version of its own)
-#   v* tag push  -> :1.2.3/:1.2/:1 + :latest, and a GitHub release
+#   push to main -> :main            (a testable image; latest is NOT moved), once the Go checks are green
+#   v* tag push  -> :1.2.3/:1.2/:1 + :latest, and a GitHub release, once every check is green (Go, Python, TypeScript)
 #
-# A v* tag must equal python/pyproject.toml's version.
+# A v* tag must equal python/pyproject.toml's version. The Python and npm packages are the libraries (and Python's `sesamcp`
+# command): they go to PyPI and npm from the same tag, not into an image.
 
 on:
   push:
@@ -22,8 +22,13 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
+  go:
+    uses: ./.github/workflows/go.yml
+
   publish:
-    needs: ci
+    needs: [ci, go]
+    # On main the image waits for the Go checks only: Python's and TypeScript's are the libraries'. A release waits for all.
+    if: ${{ !cancelled() && needs.go.result == 'success' && (needs.ci.result == 'success' || !startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -59,10 +64,10 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
+          labels: |
+            org.opencontainers.image.licenses=AGPL-3.0-only
 
-      # arm64 too: small servers (a Raspberry Pi) run it.
-      - uses: docker/setup-qemu-action@v4
-
+      # arm64 too: small servers (a Raspberry Pi) run it. Go cross-compiles in the Dockerfile, so it needs no emulation.
       - uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
@@ -76,14 +81,15 @@ jobs:
         id: build
         uses: docker/build-push-action@v7
         with:
-          context: python
+          context: go
           platforms: linux/amd64,linux/arm64
           push: true
+          # What `sesamcp version` prints and the MCP server reports: the release's version, or the branch's name.
           build-args: APP_VERSION=${{ steps.meta.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=go
+          cache-to: type=gha,mode=max,scope=go
           # Attached to the image in the registry (SECURITY.md says how to read them).
           sbom: true
           provenance: mode=max
@@ -100,6 +106,7 @@ jobs:
           echo "SBOM_VERSION=$version" >> "$GITHUB_ENV"
           # npm names the root after its folder
           npm sbom --package-lock-only --omit dev --sbom-format cyclonedx | sed 's|"typescript@|"sesamcp@|; s|pkg:npm/typescript@|pkg:npm/sesamcp@|; s|"name": "typescript"|"name": "sesamcp"|' > "$RUNNER_TEMP/sbom/sesamcp-$version-npm.cdx.json"
+      # The Go service's image: its binary's modules (Go keeps them in the binary) and the CA certificates.
       - name: SBOM of the image
         uses: anchore/sbom-action@v0
         with:
@@ -114,46 +121,6 @@ jobs:
           name: sbom
           path: ${{ runner.temp }}/sbom/
           if-no-files-found: error
-
-  # The Go service: its checks gate only its own image, so Python's and TypeScript's work lands as before (ADR 0011).
-  go:
-    if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/go.yml
-
-  publish-go:
-    needs: go
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v7
-      - name: Set lowercase image name
-        run: echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
-      # Go cross-compiles in the Dockerfile, so arm64 needs no emulation.
-      - uses: docker/setup-buildx-action@v4
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push
-        uses: docker/build-push-action@v7
-        with:
-          context: go
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ghcr.io/${{ env.IMAGE_NAME }}:go
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.licenses=AGPL-3.0-only
-          cache-from: type=gha,scope=go
-          cache-to: type=gha,mode=max,scope=go
-          sbom: true
-          provenance: mode=max
 
   release:
     needs: publish
@@ -177,7 +144,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          notes="Image: \`ghcr.io/marceltov/sesamcp:${TAG#v}\`. Setup: see the README."
+          notes="Image: \`ghcr.io/marceltov/sesamcp:${TAG#v}\`, the Go service. Setup: see the README.
+
+          From an image before 0.6.0 (the Python service): the same config and environment work, but everyone signs in once again. See https://sesamcp.marceltov.de/service/#upgrading-from-the-python-image."
           gh release view "$TAG" >/dev/null 2>&1 && gh release edit "$TAG" --title "$TAG" --notes "$notes" \
             || gh release create "$TAG" --title "$TAG" --notes "$notes" --verify-tag
           gh release upload "$TAG" typescript/sesamcp-*.tgz sbom/*.cdx.json --clobber
