@@ -58,37 +58,9 @@ func (s *Server) Upload(w http.ResponseWriter, r *http.Request, a *signin.Access
 		refuse(w, 400, fmt.Sprintf("query: unknown %s, missing %s", pyList(wrong), pyList(missing)))
 		return
 	}
-	limit := s.o.Service.OpenAPI.MaxUploadBytes
-	tooLarge := fmt.Sprintf("over this server's limit of %d bytes", limit)
-	if n, err := strconv.ParseInt(r.Header.Get("Content-Length"), 10, 64); err == nil && n > limit {
-		refuse(w, 413, tooLarge)
+	files, ok := s.uploadForm(w, r, g, args)
+	if !ok {
 		return
-	}
-	files, fields, tooBig := multipartForm(r.Header.Get("Content-Type"), http.MaxBytesReader(w, r.Body, limit))
-	if tooBig {
-		refuse(w, 413, tooLarge)
-		return
-	}
-	if len(files) == 0 || (len(files) > 1 && !g.form.Many) {
-		why := "send the file as multipart/form-data"
-		if len(files) == 0 {
-			why += ": no file found"
-		}
-		refuse(w, 400, why)
-		return
-	}
-	var bad []string
-	for _, k := range fields.Names() {
-		if p := g.op.Places[k]; p == nil || p.In != openapi.InBody {
-			bad = append(bad, k)
-		}
-	}
-	if len(bad) > 0 {
-		refuse(w, 400, "unknown form fields "+pyList(bad))
-		return
-	}
-	for _, k := range fields.Names() {
-		args.Set(k, fields.Values[k])
 	}
 	out, err := openapi.BuildUpload(g.op, g.form, s.base, args, files)
 	if err == nil {
@@ -101,6 +73,43 @@ func (s *Server) Upload(w http.ResponseWriter, r *http.Request, a *signin.Access
 		}
 	}
 	uploadFailed(w, err)
+}
+
+// uploadForm is the files of an upload's form, its fields added to the arguments; or it answers why the form won't do.
+func (s *Server) uploadForm(w http.ResponseWriter, r *http.Request, g *generated, args *jsonv.Object) ([]openapi.File, bool) {
+	limit := s.o.Service.OpenAPI.MaxUploadBytes
+	tooLarge := fmt.Sprintf("over this server's limit of %d bytes", limit)
+	if n, err := strconv.ParseInt(r.Header.Get("Content-Length"), 10, 64); err == nil && n > limit {
+		refuse(w, 413, tooLarge)
+		return nil, false
+	}
+	files, fields, tooBig := multipartForm(r.Header.Get("Content-Type"), http.MaxBytesReader(w, r.Body, limit))
+	if tooBig {
+		refuse(w, 413, tooLarge)
+		return nil, false
+	}
+	if len(files) == 0 || (len(files) > 1 && !g.form.Many) {
+		why := "send the file as multipart/form-data"
+		if len(files) == 0 {
+			why += ": no file found"
+		}
+		refuse(w, 400, why)
+		return nil, false
+	}
+	var bad []string
+	for _, k := range fields.Names() {
+		if p := g.op.Places[k]; p == nil || p.In != openapi.InBody {
+			bad = append(bad, k)
+		}
+	}
+	if len(bad) > 0 {
+		refuse(w, 400, "unknown form fields "+pyList(bad))
+		return nil, false
+	}
+	for _, k := range fields.Names() {
+		args.Set(k, fields.Values[k])
+	}
+	return files, true
 }
 
 // queryArgs is an upload's arguments from the query, the first of each name; wrong are the names that are no argument

@@ -111,11 +111,7 @@ func (r *Redaction) Redacted(v any) any {
 				continue
 			}
 			if m, ok := r.Mask[k]; ok {
-				if x == nil {
-					out.Set(k, nil)
-				} else if s, ok := x.(string); ok {
-					out.Set(k, Masked(s, m[0], m[1]))
-				}
+				r.masked(out, k, x, m)
 				continue
 			}
 			out.Set(k, r.Redacted(x))
@@ -123,6 +119,15 @@ func (r *Redaction) Redacted(v any) any {
 		return out
 	}
 	return v
+}
+
+// masked sets a masked field: null stays null, a string is masked, anything else is left out.
+func (r *Redaction) masked(out *jsonv.Object, k string, x any, m [2]int) {
+	if x == nil {
+		out.Set(k, nil)
+	} else if s, ok := x.(string); ok {
+		out.Set(k, Masked(s, m[0], m[1]))
+	}
 }
 
 // Read is an answer of the app as the response hooks leave it.
@@ -176,16 +181,25 @@ func ReadAnswer(resp *http.Response, limit int, redact *Redaction, inRoute bool)
 	r.File = false
 	r.Body = data
 	if redact.Some() && IsText(mime) {
-		if v, err := jsonv.DecodeBytes(data); err == nil {
-			switch v.(type) {
-			case *jsonv.Object, []any:
-				if clean := redact.Redacted(v); !jsonv.Equal(clean, v) {
-					r.Body = jsonv.Marshal(clean)
-				}
-			}
-		}
+		r.Body = redactedBody(data, redact)
 	}
 	return r, nil
+}
+
+// redactedBody is a JSON object's or list's body with the fields redacted; any other body, or one with nothing to redact,
+// stays as it is.
+func redactedBody(data []byte, redact *Redaction) []byte {
+	v, err := jsonv.DecodeBytes(data)
+	if err != nil {
+		return data
+	}
+	switch v.(type) {
+	case *jsonv.Object, []any:
+		if clean := redact.Redacted(v); !jsonv.Equal(clean, v) {
+			return jsonv.Marshal(clean)
+		}
+	}
+	return data
 }
 
 func isDigits(s string) bool {
@@ -341,6 +355,34 @@ func quotePath(s string) string {
 	return b.String()
 }
 
+// bounded is an error answer's body, cut after errorBodyLimit characters.
+func bounded(s string) string {
+	if utf8.RuneCountInString(s) <= errorBodyLimit {
+		return s
+	}
+	return string([]rune(s)[:errorBodyLimit]) + "… (truncated)"
+}
+
+// errorText is the text of an error answer: its status, where a redirect goes, and its body unless that is a page.
+func (r *Read) errorText() string {
+	msg := fmt.Sprintf("HTTP error %d: %s", r.Status, r.Reason)
+	if loc := r.Header.Get("Location"); loc != "" && r.Status >= 300 && r.Status < 400 {
+		msg += " - Location: " + loc
+	}
+	body := pyText(r.Body)
+	isHTML := r.Mime == "text/html" || r.Mime == "application/xhtml+xml"
+	if body == "" || isHTML {
+		return msg
+	}
+	if v, err := jsonv.Decode(r.Body); err == nil {
+		return msg + " - " + bounded(string(jsonv.Dumps(v, jsonv.Style{Spaced: true})))
+	}
+	if lead := strings.ToLower(strings.TrimLeft(body, " \t\r\n\f\v")); !strings.HasPrefix(lead, "<!doctype html") && !strings.HasPrefix(lead, "<html") {
+		return msg + " - " + bounded(body)
+	}
+	return msg
+}
+
 // ToResult is the app's answer as FastMCP makes a tool's result of it: an error answer is an HTTPError.
 func ToResult(r *Read, tool string) (*Result, error) {
 	if r.File {
@@ -359,28 +401,7 @@ func ToResult(r *Read, tool string) (*Result, error) {
 		return &Result{Content: []Content{{Type: "resource", Data: data, MimeType: r.Mime, URI: "file:///" + quotePath(name)}}}, nil
 	}
 	if !r.success() {
-		msg := fmt.Sprintf("HTTP error %d: %s", r.Status, r.Reason)
-		if r.Status >= 300 && r.Status < 400 {
-			if loc := r.Header.Get("Location"); loc != "" {
-				msg += " - Location: " + loc
-			}
-		}
-		body := pyText(r.Body)
-		isHTML := r.Mime == "text/html" || r.Mime == "application/xhtml+xml"
-		if body != "" && !isHTML {
-			bounded := func(s string) string {
-				if utf8.RuneCountInString(s) <= errorBodyLimit {
-					return s
-				}
-				return string([]rune(s)[:errorBodyLimit]) + "… (truncated)"
-			}
-			if v, err := jsonv.Decode(r.Body); err == nil {
-				msg += " - " + bounded(string(jsonv.Dumps(v, jsonv.Style{Spaced: true})))
-			} else if lead := strings.ToLower(strings.TrimLeft(body, " \t\r\n\f\v")); !strings.HasPrefix(lead, "<!doctype html") && !strings.HasPrefix(lead, "<html") {
-				msg += " - " + bounded(body)
-			}
-		}
-		return nil, &HTTPError{r.Status, msg}
+		return nil, &HTTPError{r.Status, r.errorText()}
 	}
 	v, err := jsonv.Decode(r.Body)
 	if err != nil {

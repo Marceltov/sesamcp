@@ -46,11 +46,12 @@ func TestAFileIsSentOnceAndTakenByItsOwnerOnly(t *testing.T) {
 
 func TestWhatIsRefused(t *testing.T) {
 	u, _ := Open(t.TempDir(), "https://sesam.example", 100)
-	for _, c := range []struct {
+	cases := []struct {
 		name string
 		size int64
 		says string
-	}{{"", -1, "filename"}, {"a", 0, "size"}, {"a", 101, "limit of 100 bytes"}} {
+	}{{"", -1, "filename"}, {"a", 0, "size"}, {"a", 101, "limit of 100 bytes"}}
+	for _, c := range cases {
 		if _, err := u.Create("ada", c.name, c.size); err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%+v: %v", c, err)
 		}

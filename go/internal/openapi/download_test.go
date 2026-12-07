@@ -27,7 +27,7 @@ func TestAURLIsCheckedBeforeAnythingIsResolved(t *testing.T) {
 		t.Fatal("resolved")
 		return nil, nil
 	}}
-	for _, u := range []string{"http://files.example/a", "https://other.example/a", "https://files.example:8443/a", "https://u:p@files.example/a"} {
+	for _, u := range []string{"http://files.example/a", "https://other.example/a", "https://files.example:8443/a", "https://someone@files.example/a"} {
 		if _, _, err := d.Get(context.Background(), u); err == nil || !strings.Contains(err.Error(), "url must be https on one of: files.example.") {
 			t.Errorf("%s: %v", u, err)
 		}

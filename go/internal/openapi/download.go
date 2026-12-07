@@ -82,35 +82,11 @@ func (d *Downloader) resolve(ctx context.Context, host string) ([]string, error)
 
 // Get is the file at the URL: its name and its bytes.
 func (d *Downloader) Get(ctx context.Context, raw string) (string, []byte, error) {
-	u, err := url.Parse(raw)
-	host := ""
-	if err == nil {
-		host = strings.ToLower(u.Hostname())
-	}
-	if err != nil || u.Scheme != "https" || (u.Port() != "" && u.Port() != "443") || u.User != nil || !slices.Contains(d.Hosts, host) {
-		hosts := slices.Clone(d.Hosts)
-		slices.Sort(hosts)
-		return "", nil, &ToolError{"url must be https on one of: " + strings.Join(hosts, ", ") + "."}
-	}
-	addresses, err := d.resolve(ctx, host)
+	u, host, address, err := d.checked(ctx, raw)
 	if err != nil {
-		return "", nil, &ToolError{host + " could not be resolved."}
+		return "", nil, err
 	}
-	if len(addresses) == 0 || !all(addresses, d.Allowed) {
-		return "", nil, &ToolError{host + " has an address this server does not download from (private or local)."}
-	}
-	address := net.JoinHostPort(addresses[0], "443")
-	client := &http.Client{
-		Timeout: 60 * time.Second,
-		Transport: &http.Transport{
-			Proxy: nil,
-			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-				return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, address)
-			},
-			TLSClientConfig: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := pinnedClient(host, net.JoinHostPort(address, "443"))
 	defer client.CloseIdleConnections()
 	path := u.EscapedPath()
 	if path == "" {
@@ -129,20 +105,72 @@ func (d *Downloader) Get(ctx context.Context, raw string) (string, []byte, error
 		return "", nil, &ToolError{"The download failed: " + kindOf(err) + "."}
 	}
 	defer resp.Body.Close()
+	data, err := d.read(resp)
+	if err != nil {
+		return "", nil, err
+	}
+	return downloadName(resp, u), data, nil
+}
+
+// checked is the URL, its host and the address to connect to, when it is https on an allowed host whose every address may
+// be downloaded from.
+func (d *Downloader) checked(ctx context.Context, raw string) (*url.URL, string, string, error) {
+	u, err := url.Parse(raw)
+	host := ""
+	if err == nil {
+		host = strings.ToLower(u.Hostname())
+	}
+	if err != nil || u.Scheme != "https" || (u.Port() != "" && u.Port() != "443") || u.User != nil || !slices.Contains(d.Hosts, host) {
+		hosts := slices.Clone(d.Hosts)
+		slices.Sort(hosts)
+		return nil, "", "", &ToolError{"url must be https on one of: " + strings.Join(hosts, ", ") + "."}
+	}
+	addresses, err := d.resolve(ctx, host)
+	if err != nil {
+		return nil, "", "", &ToolError{host + " could not be resolved."}
+	}
+	if len(addresses) == 0 || !all(addresses, d.Allowed) {
+		return nil, "", "", &ToolError{host + " has an address this server does not download from (private or local)."}
+	}
+	return u, host, addresses[0], nil
+}
+
+// pinnedClient connects to that address only, whatever the host resolves to by then, and follows no redirect.
+func pinnedClient(host, address string) *http.Client {
+	return &http.Client{
+		Timeout: 60 * time.Second,
+		Transport: &http.Transport{
+			Proxy: nil,
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, address)
+			},
+			TLSClientConfig: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// read is the answer's body, if the answer is 200 and the body within the limit.
+func (d *Downloader) read(resp *http.Response) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		moved := "."
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.Header.Get("Location") != "" {
 			moved = " (redirects are not followed)."
 		}
-		return "", nil, &ToolError{fmt.Sprintf("The download failed: HTTP %d%s", resp.StatusCode, moved)}
+		return nil, &ToolError{fmt.Sprintf("The download failed: HTTP %d%s", resp.StatusCode, moved)}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(d.Limit)+1))
 	if err != nil {
-		return "", nil, &ToolError{"The download failed: " + kindOf(err) + "."}
+		return nil, &ToolError{"The download failed: " + kindOf(err) + "."}
 	}
 	if len(data) > d.Limit {
-		return "", nil, &ToolError{fmt.Sprintf("The file is over this server's limit of %d bytes.", d.Limit)}
+		return nil, &ToolError{fmt.Sprintf("The file is over this server's limit of %d bytes.", d.Limit)}
 	}
+	return data, nil
+}
+
+// downloadName is the file's name: the answer's, or the URL path's last part, or "download".
+func downloadName(resp *http.Response, u *url.URL) string {
 	name := FilenameOf(resp.Header.Get("Content-Disposition"))
 	if name == "" {
 		p, _ := url.PathUnescape(u.EscapedPath())
@@ -152,7 +180,7 @@ func (d *Downloader) Get(ctx context.Context, raw string) (string, []byte, error
 	if name == "" {
 		name = "download"
 	}
-	return name, data, nil
+	return name
 }
 
 // kindOf names a failed download as httpx does.

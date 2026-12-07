@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -187,7 +188,8 @@ func (u *Uploads) drop(x *upload) {
 func (u *Uploads) sweep() {
 	now := u.Now()
 	// One being received ends by itself when its time is up, and one in use when its user is done.
-	for _, x := range append([]*upload{}, u.order...) {
+	all := slices.Clone(u.order)
+	for _, x := range all {
 		if !x.expires.After(now) && (x.state == stateWaiting || x.state == stateSent) {
 			u.drop(x)
 		}
@@ -279,37 +281,44 @@ func (u *Uploads) Receive(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("Method Not Allowed"))
 		return
 	}
+	x, rc := u.begin(w, r)
+	if x == nil {
+		return
+	}
+	status, why, err := u.write(r.Body, x)
+	_ = rc.SetReadDeadline(time.Time{})
+	u.finish(w, x, status, why, err)
+}
+
+// begin takes the upload of the request's token for receiving, or answers why it can't be (nil).
+func (u *Uploads) begin(w http.ResponseWriter, r *http.Request) (*upload, *http.ResponseController) {
 	secret := strings.TrimPrefix(r.URL.Path, Path+"/")
 	u.mu.Lock()
+	defer u.mu.Unlock()
 	u.sweep()
 	x := u.byToken[hash(secret)]
 	if x == nil || !x.expires.After(u.Now()) {
-		u.mu.Unlock()
 		no(w, 404, "no such upload, or it has expired")
-		return
+		return nil, nil
 	}
 	if x.state != stateWaiting {
-		u.mu.Unlock()
 		no(w, 409, "this upload has its file already")
-		return
+		return nil, nil
 	}
-	if declared := r.Header.Get("Content-Length"); declared != "" {
-		if n, err := strconv.ParseInt(declared, 10, 64); err == nil && n > u.MaxBytes {
-			u.mu.Unlock()
-			no(w, 413, fmt.Sprintf("over this server's limit of %d bytes", u.MaxBytes))
-			return
-		}
+	if n, err := strconv.ParseInt(r.Header.Get("Content-Length"), 10, 64); err == nil && n > u.MaxBytes {
+		no(w, 413, fmt.Sprintf("over this server's limit of %d bytes", u.MaxBytes))
+		return nil, nil
 	}
 	x.state = stateReceiving
 	// A body that never ends must not hold its place longer than the upload stands.
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(x.expires)
 	x.cancel = func() { _ = rc.SetReadDeadline(time.Now()) }
-	u.mu.Unlock()
+	return x, rc
+}
 
-	status, why, err := u.write(r.Body, x)
-	_ = rc.SetReadDeadline(time.Time{})
-
+// finish answers how the file arrived: taken, or refused and the upload waiting for it again.
+func (u *Uploads) finish(w http.ResponseWriter, x *upload, status int, why string, err error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	x.cancel = nil
@@ -332,19 +341,18 @@ func (u *Uploads) Receive(w http.ResponseWriter, r *http.Request) {
 	if !x.expires.After(u.Now()) {
 		u.drop(x)
 	}
-	if err != nil {
-		var disk *diskError
-		if errors.As(err, &disk) {
-			// this server's fault, not the sender's
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = w.Write([]byte("Internal Server Error"))
-			return
-		}
+	var disk *diskError
+	switch {
+	case errors.As(err, &disk):
+		// this server's fault, not the sender's
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("Internal Server Error"))
+	case err != nil:
 		no(w, 400, "the file did not arrive whole")
-		return
+	default:
+		no(w, status, why)
 	}
-	no(w, status, why)
 }
 
 type diskError struct{ error }
@@ -360,25 +368,7 @@ func (u *Uploads) write(body io.Reader, x *upload) (int, string, error) {
 	for {
 		n, rerr := body.Read(buf)
 		if n > 0 {
-			u.mu.Lock()
-			if x.evicted {
-				u.mu.Unlock()
-				return 503, crowded, nil
-			}
-			x.size += int64(n)
-			u.bytes += int64(n)
-			var status int
-			var why string
-			switch {
-			case x.size > u.MaxBytes:
-				status, why = 413, fmt.Sprintf("over this server's limit of %d bytes", u.MaxBytes)
-			case u.taken(x.owner) > u.share:
-				status, why = 503, "your files take up too much room: use them, or try again in a few minutes"
-			case !u.roomFor(x):
-				status, why = 503, "too many files are waiting: try again in a few minutes"
-			}
-			u.mu.Unlock()
-			if status != 0 {
+			if status, why := u.grow(x, n); status != 0 {
 				return status, why, nil
 			}
 			if _, err := file.Write(buf[:n]); err != nil {
@@ -404,6 +394,26 @@ func (u *Uploads) write(body io.Reader, x *upload) (int, string, error) {
 		return 400, fmt.Sprintf("%d bytes arrived, but the upload was made for %d", x.size, x.expected), nil
 	}
 	return 0, "", nil
+}
+
+// grow counts n more bytes of x; a status and its reason when they are more than it may hold.
+func (u *Uploads) grow(x *upload, n int) (int, string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if x.evicted {
+		return 503, crowded
+	}
+	x.size += int64(n)
+	u.bytes += int64(n)
+	switch {
+	case x.size > u.MaxBytes:
+		return 413, fmt.Sprintf("over this server's limit of %d bytes", u.MaxBytes)
+	case u.taken(x.owner) > u.share:
+		return 503, "your files take up too much room: use them, or try again in a few minutes"
+	case !u.roomFor(x):
+		return 503, "too many files are waiting: try again in a few minutes"
+	}
+	return 0, ""
 }
 
 // roomFor says whether x fits. Who holds more makes way for who holds less: their oldest goes, unless it is in use.

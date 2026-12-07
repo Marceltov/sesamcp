@@ -116,40 +116,41 @@ func transportKind(err error) string {
 func (f *Fetcher) get(url string, wait float64, refusalOK bool) (*http.Response, []byte, error) {
 	deadline := time.Now().Add(time.Duration(wait * float64(time.Second)))
 	for {
-		var problem string
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err == nil {
-			req.Header["User-Agent"] = nil
-			var resp *http.Response
-			resp, err = f.Client.Do(req)
-			if err == nil {
-				body, rerr := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
-				resp.Body.Close()
-				cancel()
-				if rerr != nil {
-					problem = "ReadError"
-				} else if resp.StatusCode < 500 {
-					if resp.StatusCode >= 400 && !refusalOK {
-						return nil, nil, specErr("%s answered HTTP %d.", HostOf(url), resp.StatusCode)
-					}
-					return resp, body, nil
-				} else {
-					problem = fmt.Sprintf("HTTP %d", resp.StatusCode)
-				}
-			} else {
-				cancel()
-				problem = transportKind(err)
-			}
-		} else {
-			cancel()
-			problem = "InvalidURL" // its text may quote the URL
+		resp, body, problem, err := f.attempt(url, refusalOK)
+		if problem == "" {
+			return resp, body, err
 		}
 		if !time.Now().Before(deadline) {
 			return nil, nil, specErr("%s not reachable after %ss (%s).", HostOf(url), pyG(wait), problem)
 		}
 		f.Sleep(2 * time.Second)
 	}
+}
+
+// attempt GETs url once: the answer, or the problem worth another try ("" when there is none).
+func (f *Fetcher) attempt(url string, refusalOK bool) (*http.Response, []byte, string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, nil, "InvalidURL", nil // its text may quote the URL
+	}
+	req.Header["User-Agent"] = nil
+	resp, err := f.Client.Do(req)
+	if err != nil {
+		return nil, nil, transportKind(err), nil
+	}
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	resp.Body.Close()
+	switch {
+	case rerr != nil:
+		return nil, nil, "ReadError", nil
+	case resp.StatusCode >= 500:
+		return nil, nil, fmt.Sprintf("HTTP %d", resp.StatusCode), nil
+	case resp.StatusCode >= 400 && !refusalOK:
+		return nil, nil, "", specErr("%s answered HTTP %d.", HostOf(url), resp.StatusCode)
+	}
+	return resp, body, "", nil
 }
 
 func (f *Fetcher) releaseURL(s Source) (string, error) {
@@ -187,6 +188,24 @@ func pyQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `\'`) + "'"
 }
 
+// fetch is the spec from its URL, or from the release's URL the version names.
+func (f *Fetcher) fetch(s Source) (Spec, string, error) {
+	url, wait := s.URL, s.Wait
+	if url == "" {
+		var err error
+		if url, err = f.releaseURL(s); err != nil {
+			return nil, "", err
+		}
+		wait = 0
+	}
+	_, body, err := f.get(url, wait, false)
+	if err != nil {
+		return nil, "", err
+	}
+	spec, err := ParseSpec(body, HostOf(url))
+	return spec, HostOf(url), err
+}
+
 // Resolve is the spec and where it came from. warn is told about a fallback to the bundled file.
 func (f *Fetcher) Resolve(s Source, warn func(string)) (Spec, string, error) {
 	if s.File != "" {
@@ -194,22 +213,7 @@ func (f *Fetcher) Resolve(s Source, warn func(string)) (Spec, string, error) {
 		return spec, s.File, err
 	}
 	if s.URL != "" || (s.VersionURL != "" && s.Template != "") {
-		spec, origin, err := func() (Spec, string, error) {
-			url, wait := s.URL, s.Wait
-			if url == "" {
-				var err error
-				if url, err = f.releaseURL(s); err != nil {
-					return nil, "", err
-				}
-				wait = 0
-			}
-			_, body, err := f.get(url, wait, false)
-			if err != nil {
-				return nil, "", err
-			}
-			spec, err := ParseSpec(body, HostOf(url))
-			return spec, HostOf(url), err
-		}()
+		spec, origin, err := f.fetch(s)
 		if err == nil {
 			return spec, origin, nil
 		}

@@ -15,7 +15,7 @@ func TestAnAnswerPythonReadsIsRedacted(t *testing.T) {
 		`[{"api_key":"sk-secret","max":Infinity,"min":-Infinity}]`: `[{"max":Infinity,"min":-Infinity}]`,
 		"\xef\xbb\xbf{\"token\":\"abcdefgh\"}":                     `{"token":"ab****gh"}`,
 	} {
-		resp := &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(strings.NewReader(body)),
+		resp := &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader(body)),
 			Header: http.Header{"Content-Type": {"application/json"}}}
 		r, err := ReadAnswer(resp, 1<<20, redact, false)
 		if err != nil {

@@ -345,21 +345,7 @@ func (p *parser) operand() (expr, error) {
 		return e, nil
 	case c == '@':
 		p.i++
-		var steps []step
-		for p.i < len(p.s) && (p.s[p.i] == '.' || p.s[p.i] == '[') {
-			st, err := p.step()
-			if err != nil {
-				return nil, err
-			}
-			steps = append(steps, st...)
-		}
-		return func(n any) any {
-			found := find(steps, n)
-			if len(found) == 0 {
-				return missing{}
-			}
-			return found[0].value
-		}, nil
+		return p.current()
 	case c == '\'' || c == '"':
 		text, err := p.quoted()
 		if err != nil {
@@ -367,6 +353,30 @@ func (p *parser) operand() (expr, error) {
 		}
 		return func(any) any { return text }, nil
 	}
+	return p.literal()
+}
+
+// current is a path from the current node (`@.a.b`): the first value it finds, or missing.
+func (p *parser) current() (expr, error) {
+	var steps []step
+	for p.i < len(p.s) && (p.s[p.i] == '.' || p.s[p.i] == '[') {
+		st, err := p.step()
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, st...)
+	}
+	return func(n any) any {
+		found := find(steps, n)
+		if len(found) == 0 {
+			return missing{}
+		}
+		return found[0].value
+	}, nil
+}
+
+// literal is true, false, null or a number.
+func (p *parser) literal() (expr, error) {
 	word := p.ident()
 	switch word {
 	case textTrue:
@@ -438,28 +448,42 @@ func apply(st step, v any) []match {
 		return children(v)
 	case stepName:
 		if o, ok := v.(*jsonv.Object); ok {
-			for _, k := range st.names {
-				if o.Has(k) {
-					out = append(out, match{value: o.Values[k], parent: o, key: k})
-				}
-			}
+			return named(st.names, o)
 		}
 	case "index":
 		if l, ok := v.([]any); ok {
-			for _, n := range st.indexes {
-				if n < 0 {
-					n += len(l)
-				}
-				if n >= 0 && n < len(l) {
-					out = append(out, match{value: l[n], parent: l, index: n})
-				}
-			}
+			return indexed(st.indexes, l)
 		}
 	case "filter":
 		for _, c := range children(v) {
 			if truthy(st.filter(c.value)) {
 				out = append(out, c)
 			}
+		}
+	}
+	return out
+}
+
+// named is the object's fields of those names that it has.
+func named(names []string, o *jsonv.Object) []match {
+	var out []match
+	for _, k := range names {
+		if o.Has(k) {
+			out = append(out, match{value: o.Values[k], parent: o, key: k})
+		}
+	}
+	return out
+}
+
+// indexed is the list's items at those indexes (negative ones count from the end) that it has.
+func indexed(indexes []int, l []any) []match {
+	var out []match
+	for _, n := range indexes {
+		if n < 0 {
+			n += len(l)
+		}
+		if n >= 0 && n < len(l) {
+			out = append(out, match{value: l[n], parent: l, index: n})
 		}
 	}
 	return out

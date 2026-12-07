@@ -178,18 +178,25 @@ func mapping(n *yaml.Node, depth int) (any, error) {
 			return nil, err
 		}
 		if k == "<<" && n.Content[i].Tag == "!!merge" {
-			if m, ok := v.(*Object); ok {
-				for _, mk := range m.Keys {
-					if !out.Has(mk) {
-						out.Set(mk, m.Values[mk])
-					}
-				}
-			}
+			mergeKeys(out, v)
 			continue
 		}
 		out.Set(PyStr(k), v)
 	}
 	return out, nil
+}
+
+// mergeKeys adds a merge key's mapping (`<<: *base`) to the object: the keys it doesn't have yet.
+func mergeKeys(out *Object, v any) {
+	m, ok := v.(*Object)
+	if !ok {
+		return
+	}
+	for _, mk := range m.Keys {
+		if !out.Has(mk) {
+			out.Set(mk, m.Values[mk])
+		}
+	}
 }
 
 // scalar is a scalar node as Python's YAML loader reads it.
