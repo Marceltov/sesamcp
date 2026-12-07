@@ -369,11 +369,16 @@ func asFastMCP(known map[string]bool, order map[string]int) mcp.Middleware {
 			}
 			result, err := next(ctx, method, req)
 			if list, ok := result.(*mcp.ListToolsResult); ok && err == nil {
-				slices.SortStableFunc(list.Tools, func(a, b *mcp.Tool) int { return order[a.Name] - order[b.Name] })
+				sortTools(list.Tools, order)
 			}
 			return result, err
 		}
 	}
+}
+
+// sortTools sorts the tools in that order.
+func sortTools(tools []*mcp.Tool, order map[string]int) {
+	slices.SortStableFunc(tools, func(a, b *mcp.Tool) int { return order[a.Name] - order[b.Name] })
 }
 
 func pyQuote(s string) string {
