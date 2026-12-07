@@ -23,15 +23,20 @@ GUIDANCE = {"type": "array", "items": {"type": "string"}}
 
 def tool(name: str, description: str, inputs: dict, output: dict, read_only: bool = False) -> dict:
     properties = {k: {"type": v} for k, v in output.items()}
-    return {"name": name, "description": description,
-            "inputSchema": {"type": "object", "properties": {k: {"type": v} for k, v in inputs.items()}, "required": list(inputs)},
-            "outputSchema": {"type": "object", "properties": {**properties, "guidance": GUIDANCE}, "required": [*output, "guidance"]},
-            "annotations": {"readOnlyHint": read_only}}
+    return {
+        "name": name,
+        "description": description,
+        "inputSchema": {"type": "object", "properties": {k: {"type": v} for k, v in inputs.items()}, "required": list(inputs)},
+        "outputSchema": {"type": "object", "properties": {**properties, "guidance": GUIDANCE}, "required": [*output, "guidance"]},
+        "annotations": {"readOnlyHint": read_only},
+    }
 
 
-TOOLS = [tool("whoami", "Who this call acts for.", {}, {"actor": "string", "person": "string"}, read_only=True),
-         tool("echo", "Says the text back.", {"text": "string"}, {"text": "string"}),
-         tool("boom", "Breaks.", {}, {})]
+TOOLS = [
+    tool("whoami", "Who this call acts for.", {}, {"actor": "string", "person": "string"}, read_only=True),
+    tool("echo", "Says the text back.", {"text": "string"}, {"text": "string"}),
+    tool("boom", "Breaks.", {}, {}),
+]
 
 
 def text(value) -> dict:
@@ -45,8 +50,7 @@ def ok(result: dict) -> dict:
 def refused(message: str, guidance: list | None = None) -> dict:
     if guidance is None:
         return {"content": [text(message)], "isError": True}
-    return {"content": [text(message), text({"guidance": guidance})], "structuredContent": {"error": message, "guidance": guidance},
-            "isError": True}
+    return {"content": [text(message), text({"guidance": guidance})], "structuredContent": {"error": message, "guidance": guidance}, "isError": True}
 
 
 def call(name: str, arguments: dict, headers) -> dict:
@@ -89,8 +93,12 @@ class Handler(BaseHTTPRequestHandler):
         if ident is None:
             return self.send(202, None)
         if method == "initialize":
-            result = {"protocolVersion": sent["params"].get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
-                      "serverInfo": {"name": "conformance", "version": "0"}, "instructions": "An example."}
+            result = {
+                "protocolVersion": sent["params"].get("protocolVersion", "2025-06-18"),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "conformance", "version": "0"},
+                "instructions": "An example.",
+            }
         elif method == "tools/list":
             result = {"tools": TOOLS}
         elif method == "tools/call":
@@ -107,16 +115,37 @@ def main():
     app = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=app.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{app.server_port}"
-    config = {"service_name": "Conformance", "upstream": f"{url}/mcp",
-              "fields": [{"name": "email", "label": "Email"}, {"name": "password", "label": "Password", "type": "password"}],
-              "login": {"exchange": {"fields": ["email", "password"], "reason": ["message"], "steps": [
-                  {"request": {"url": f"{url}/login", "json": {"email": "{email}", "password": "{password}", "client": "{client_name}"}},
-                   "take": {"person": "person", "actor": "actor"}}]}},
-              "upstream_headers": {"X-Person": "{person}", "X-Actor": "{actor}"}}
+    config = {
+        "service_name": "Conformance",
+        "upstream": f"{url}/mcp",
+        "fields": [{"name": "email", "label": "Email"}, {"name": "password", "label": "Password", "type": "password"}],
+        "login": {
+            "exchange": {
+                "fields": ["email", "password"],
+                "reason": ["message"],
+                "steps": [
+                    {
+                        "request": {"url": f"{url}/login", "json": {"email": "{email}", "password": "{password}", "client": "{client_name}"}},
+                        "take": {"person": "person", "actor": "actor"},
+                    }
+                ],
+            }
+        },
+        "upstream_headers": {"X-Person": "{person}", "X-Actor": "{actor}"},
+    }
     (DATA / "sesamcp.yaml").write_text(yaml.safe_dump(config))
-    service = subprocess.Popen([str(ROOT / "go" / "dist" / "sesamcp")], env={
-        **os.environ, "SESAMCP_CONFIG": str(DATA / "sesamcp.yaml"), "SESAMCP_DATA": str(DATA / "oauth"), "MCP_BASE_URL": os.environ["PUBLIC_URL"],
-        "MCP_OAUTH_SECRET": "conformance-" + "x" * 32, "MCP_PORT": os.environ["PORT"], "MCP_HOST": "127.0.0.1"})
+    service = subprocess.Popen(
+        [str(ROOT / "go" / "dist" / "sesamcp")],
+        env={
+            **os.environ,
+            "SESAMCP_CONFIG": str(DATA / "sesamcp.yaml"),
+            "SESAMCP_DATA": str(DATA / "oauth"),
+            "MCP_BASE_URL": os.environ["PUBLIC_URL"],
+            "MCP_OAUTH_SECRET": "conformance-" + "x" * 32,
+            "MCP_PORT": os.environ["PORT"],
+            "MCP_HOST": "127.0.0.1",
+        },
+    )
     signal.signal(signal.SIGTERM, lambda *_: service.terminate())
     sys.exit(service.wait())
 

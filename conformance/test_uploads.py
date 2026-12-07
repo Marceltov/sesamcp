@@ -8,26 +8,31 @@ pytestmark = pytest.mark.library
 
 @pytest.fixture
 def ada(server):
+    """An access token of Ada's at the example server."""
     return server.tokens().access
 
 
 def create(server, token, **kw):
+    """Make an upload through create_upload, which must not refuse."""
     r = server.call(token, "create_upload", **{"filename": "a.txt", **kw})
     assert not r.get("isError"), r
     return r["structuredContent"]
 
 
 def refused(server, token, tool, **kw):
+    """Call a tool that must refuse: its message."""
     r = server.call(token, tool, **kw)
     assert r["isError"], r
     return r["content"][0]["text"]
 
 
 def put(made, data=b"hello", **kw):
+    """Send the bytes to the upload's URL."""
     return httpx.put(made["upload_url"], content=data, **kw)
 
 
 def read(server, token, *ids, **kw):
+    """Read uploaded files through the example's read_files tool."""
     return server.call(token, "read_files", upload_ids=list(ids), **kw)
 
 
@@ -57,6 +62,7 @@ def test_a_refused_file_may_be_sent_again(server, ada):
 
     def chunks(n):
         yield b"x" * n
+
     for data, status in ((b"", 400), (b"four", 400), (b"sixsix", 400), (b"x" * 1001, 413), (chunks(1001), 413)):
         try:
             assert put(made, data).status_code == status
@@ -93,9 +99,16 @@ def test_uploads_are_taken_together_or_not_at_all(server, ada):
     assert [f["filename"] for f in read(server, ada, *ids)["structuredContent"]["files"]] == ["a.txt", "b.txt"]
 
 
-@pytest.mark.parametrize("arguments, says", [
-    ({"filename": ""}, "filename"), ({"filename": "a/.."}, "filename"), ({"filename": "x" * 201}, "filename"),
-    ({"filename": "a", "size": 0}, "size"), ({"filename": "a", "size": 1001}, "limit of 1000 bytes")])
+@pytest.mark.parametrize(
+    "arguments, says",
+    [
+        ({"filename": ""}, "filename"),
+        ({"filename": "a/.."}, "filename"),
+        ({"filename": "x" * 201}, "filename"),
+        ({"filename": "a", "size": 0}, "size"),
+        ({"filename": "a", "size": 1001}, "limit of 1000 bytes"),
+    ],
+)
 def test_uploads_that_are_not_made(server, ada, arguments, says):
     assert says in refused(server, ada, "create_upload", **arguments)
 

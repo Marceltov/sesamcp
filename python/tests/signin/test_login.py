@@ -1,15 +1,17 @@
 import io
 
-from tests.signin.conftest import FIELDS, REDIRECT, authorize, login, register, whoami
-
 from sesamcp.signin import LoginField, LoginRejected
+
+from tests.signin.conftest import FIELDS, REDIRECT, authorize, login, register, whoami
 
 
 def start(http):
+    """A new client's pending sign-in."""
     return authorize(http, register(http)["client_id"])[0]
 
 
 def post(http, pending, **form):
+    """Send the sign-in form of this pending sign-in."""
     return http.post("/login", data={"id": pending, **form}, follow_redirects=False)
 
 
@@ -28,6 +30,7 @@ def test_failed_login_waits_delay(app_factory, monkeypatch):
 
     async def fake_sleep(seconds):
         slept.append(seconds)
+
     monkeypatch.setattr("sesamcp.signin.provider.asyncio.sleep", fake_sleep)
     with app_factory(failed_login_delay=1.0) as c:
         post(c, start(c), password="nope")
@@ -62,6 +65,7 @@ def test_check_login_crash_is_502_and_not_counted(app_factory):
         if len(calls) <= 5:
             raise RuntimeError("service down")
         return {"ok": True}
+
     with app_factory(check_login=flaky) as c:
         pending = start(c)
         for _ in range(5):
@@ -76,11 +80,11 @@ def test_form_values_reach_check_as_strings(app_factory):
     async def record(form):
         seen.append(dict(form))
         raise LoginRejected("no")
+
     fields = [*FIELDS, LoginField("code", "Code"), LoginField("token", "Token")]
     with app_factory(check_login=record, fields=fields) as c:
         pending = start(c)
-        c.post("/login", data={"id": pending, "password": "pw"}, files={"token": ("t.txt", io.BytesIO(b"x"))},
-               follow_redirects=False)
+        c.post("/login", data={"id": pending, "password": "pw"}, files={"token": ("t.txt", io.BytesIO(b"x"))}, follow_redirects=False)
     assert seen == [{"password": "pw", "code": "", "token": ""}]
 
 
@@ -94,6 +98,7 @@ def test_check_login_can_ask_who_is_logging_in(app_factory):
     async def record(form, client):
         seen.append(client)
         return {"name": f"MCP: {client.client_name}"}
+
     with app_factory(check_login=record) as c:
         tokens = login(c)
         assert whoami(c, tokens["access_token"]) == {"name": "MCP: claude.ai"}
@@ -105,9 +110,11 @@ def test_page_shows_the_real_redirect_host(app_factory):
     tricky = "http://claude.ai@localhost:9/cb"
     with app_factory() as c:
         client_id = register(c, redirect_uris=[tricky])["client_id"]
-        r = c.get("/authorize", params={"response_type": "code", "client_id": client_id, "redirect_uri": tricky,
-                                        "code_challenge": "x" * 43, "code_challenge_method": "S256"},
-                  follow_redirects=False)
+        r = c.get(
+            "/authorize",
+            params={"response_type": "code", "client_id": client_id, "redirect_uri": tricky, "code_challenge": "x" * 43, "code_challenge_method": "S256"},
+            follow_redirects=False,
+        )
         page = c.get(r.headers["location"]).text
     assert '<b class="host">localhost:9</b>' in page and "claude.ai@" not in page
 

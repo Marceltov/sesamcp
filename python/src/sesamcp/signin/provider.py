@@ -43,16 +43,15 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from sesamcp.access import Access
-from sesamcp.signin.email import PER_INBOX, PER_SENDER, TTL as CODE_TTL, EmailLogin, code_hash, mail_address, new_code, typed_code
-from sesamcp.signin.limit import HOPS_HINT, PER_ACCOUNT, PER_ADDRESS, Limit, address, too_few_hops
+from sesamcp.access import STATIC_CLIENT_ID, Access
 from sesamcp.signin.app import EARLY, EXPIRES, REFRESH, AppClient, AppLogin, AppRefused
+from sesamcp.signin.email import PER_INBOX, PER_SENDER, EmailLogin, code_hash, mail_address, new_code, typed_code
+from sesamcp.signin.email import TTL as CODE_TTL
+from sesamcp.signin.limit import HOPS_HINT, PER_ACCOUNT, PER_ADDRESS, Limit, address, too_few_hops
 from sesamcp.signin.oidc import OidcClient, OidcError, OidcLogin, pkce_pair
 from sesamcp.signin.pages import LoginField, PageTheme, code_page, dead_end_page, login_page
 
 log = logging.getLogger("sesamcp")
-
-STATIC_CLIENT_ID = "static"
 
 METADATA_PATH = "/.well-known/oauth-authorization-server"
 
@@ -80,18 +79,43 @@ class LoginRejected(Exception):
 
 
 class LoginOAuthProvider(OAuthProvider):
-    def __init__(self, *, base_url: str, store: AsyncKeyValue, service_name: str, fields: Sequence[LoginField],
-                 check_login: CheckLogin, token_prefix: str, on_revoke: OnRevoke | None = None,
-                 verify_static: VerifyStatic | None = None, pending_ttl: int = 600, code_ttl: int = 300,
-                 access_ttl: int = 3600, refresh_ttl: int = 30 * 24 * 3600, failed_login_delay: float = 1.0,
-                 max_login_attempts: int = 5, oidc: OidcLogin | AppLogin | None = None,
-                 theme: PageTheme | None = None, check_identity: CheckIdentity | None = None,
-                 form_group: str = "Use an API key or password instead", link: bool = False,
-                 access: Access | None = None, proxy_hops: int = 1,
-                 email: EmailLogin | None = None, renew: Renew | None = None, remint: Remint | None = None):
-        super().__init__(base_url=base_url,
-                         client_registration_options=ClientRegistrationOptions(enabled=True),
-                         revocation_options=RevocationOptions(enabled=True))
+    """The MCP SDK's OAuth server with sesamcp's sign-in: the login page, an identity provider or a code by email, and tokens that carry the person's grant."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        store: AsyncKeyValue,
+        service_name: str,
+        fields: Sequence[LoginField],
+        check_login: CheckLogin,
+        token_prefix: str,
+        on_revoke: OnRevoke | None = None,
+        verify_static: VerifyStatic | None = None,
+        pending_ttl: int = 600,
+        code_ttl: int = 300,
+        access_ttl: int = 3600,
+        refresh_ttl: int = 30 * 24 * 3600,
+        failed_login_delay: float = 1.0,
+        max_login_attempts: int = 5,
+        oidc: OidcLogin | AppLogin | None = None,
+        theme: PageTheme | None = None,
+        check_identity: CheckIdentity | None = None,
+        form_group: str = "Use an API key or password instead",
+        link: bool = False,
+        access: Access | None = None,
+        proxy_hops: int = 1,
+        email: EmailLogin | None = None,
+        renew: Renew | None = None,
+        remint: Remint | None = None,
+    ):
+        """`check_login` turns the form into a grant, `check_identity` a provider's claims; `token_prefix` marks sesamcp's own tokens.
+
+        The rest are the other ways in, and the limits.
+        """
+        super().__init__(
+            base_url=base_url, client_registration_options=ClientRegistrationOptions(enabled=True), revocation_options=RevocationOptions(enabled=True)
+        )
         self.store = store
         self.service_name = service_name
         self.fields = list(fields)
@@ -137,10 +161,12 @@ class LoginOAuthProvider(OAuthProvider):
     # -- clients and codes ------------------------------------------------------------------
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
+        """The registered client by its id, or None."""
         data = await self.store.get(client_id, collection="clients")
         return OAuthClientInformationFull.model_validate(data) if data else None
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
+        """Register a client, refused when its name could disguise itself on the login page or the registration is too large."""
         # The name is shown on the login page, so no control or format characters (a bidi override could disguise it).
         # A registration is a row anyone can make, so it stays small.
         name, uris = client_info.client_name, client_info.redirect_uris or []
@@ -150,25 +176,26 @@ class LoginOAuthProvider(OAuthProvider):
             raise RegistrationError("invalid_client_metadata", "This registration is too large.")
         for uri in uris:
             if not _safe_redirect(str(uri)):
-                raise RegistrationError("invalid_redirect_uri", "A redirect URI is https, http on this computer "
-                                                                "(localhost), or an app's own scheme.")
+                raise RegistrationError("invalid_redirect_uri", "A redirect URI is https, http on this computer (localhost), or an app's own scheme.")
         await self.store.put(client_info.client_id, client_info.model_dump(mode="json"), collection="clients")
 
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
+        """Keep the authorization request as a pending login, and send the browser to the login page for it."""
         pending_id = secrets.token_urlsafe(32)
-        await self.store.put(pending_id, {"client_id": client.client_id, "params": params.model_dump(mode="json"),
-                                          "attempts": 0}, collection="pending", ttl=self.pending_ttl)
+        await self.store.put(
+            pending_id, {"client_id": client.client_id, "params": params.model_dump(mode="json"), "attempts": 0}, collection="pending", ttl=self.pending_ttl
+        )
         return f"{str(self.base_url).rstrip('/')}/login?id={pending_id}"
 
-    async def load_authorization_code(self, client: OAuthClientInformationFull,
-                                      authorization_code: str) -> AuthorizationCode | None:
+    async def load_authorization_code(self, client: OAuthClientInformationFull, authorization_code: str) -> AuthorizationCode | None:
+        """The authorization code, when it is this client's."""
         data = await self.store.get(authorization_code, collection="codes")
         if not data or data["code"]["client_id"] != client.client_id:
             return None
         return AuthorizationCode.model_validate(data["code"])
 
-    async def exchange_authorization_code(self, client: OAuthClientInformationFull,
-                                          authorization_code: AuthorizationCode) -> OAuthToken:
+    async def exchange_authorization_code(self, client: OAuthClientInformationFull, authorization_code: AuthorizationCode) -> OAuthToken:
+        """Trade an authorization code for tokens, once: of two exchanges at the same moment, one gets them."""
         async with self._counting:  # of two that come at once, one gets tokens
             data = await self.store.get(authorization_code.code, collection="codes")
             if not data:
@@ -176,20 +203,19 @@ class LoginOAuthProvider(OAuthProvider):
             await self.store.delete(authorization_code.code, collection="codes")
         if not await self._stands(data["grant"]):
             raise TokenError("invalid_grant", "This connection was revoked.")
-        return await self._issue(client.client_id, authorization_code.scopes, data["grant"],
-                                 authorization_code.resource)
+        return await self._issue(client.client_id, authorization_code.scopes, data["grant"], authorization_code.resource)
 
     # -- tokens -----------------------------------------------------------------------------
 
     async def load_refresh_token(self, client: OAuthClientInformationFull, refresh_token: str) -> RefreshToken | None:
+        """The refresh token, when it is this client's."""
         data = await self.store.get(refresh_token, collection="refresh")
         if not data or data["client_id"] != client.client_id:
             return None
-        return RefreshToken(token=refresh_token, client_id=data["client_id"], scopes=data["scopes"],
-                            expires_at=data["expires_at"])
+        return RefreshToken(token=refresh_token, client_id=data["client_id"], scopes=data["scopes"], expires_at=data["expires_at"])
 
-    async def exchange_refresh_token(self, client: OAuthClientInformationFull, refresh_token: RefreshToken,
-                                     scopes: list[str]) -> OAuthToken:
+    async def exchange_refresh_token(self, client: OAuthClientInformationFull, refresh_token: RefreshToken, scopes: list[str]) -> OAuthToken:
+        """A new token pair for a refresh token that is for this server and whose connection stands; the old pair dies."""
         data = await self.store.get(refresh_token.token, collection="refresh")
         if not data:
             raise TokenError("invalid_grant", "Refresh token not found or already used.")
@@ -204,19 +230,24 @@ class LoginOAuthProvider(OAuthProvider):
             if not await self.store.get(refresh_token.token, collection="refresh"):
                 raise TokenError("invalid_grant", "Refresh token not found or already used.")
             await self._drop(data["access"], refresh_token.token)  # rotate: the old pair dies, the grant lives on
-        return await self._issue(client.client_id, scopes or refresh_token.scopes, data["grant"],
-                                 data.get("resource"))
+        return await self._issue(client.client_id, scopes or refresh_token.scopes, data["grant"], data.get("resource"))
 
     async def load_access_token(self, token: str) -> AccessToken | None:
+        """The access token with the person's grant, when it is for this server, its connection stands, and a grant due for renewal could be renewed."""
         data = await self.store.get(token, collection="access")
         if not data or not self._for_us(data.get("resource")) or not await self._stands(data["grant"]):
             return None
         grant = data["grant"]
         if _due(grant) and (grant := await self._renewed(token)) is None:
             return None
-        return AccessToken(token=token, client_id=data["client_id"], scopes=data["scopes"],
-                           expires_at=data["expires_at"], resource=data.get("resource"),
-                           claims={"grant": grant})
+        return AccessToken(
+            token=token,
+            client_id=data["client_id"],
+            scopes=data["scopes"],
+            expires_at=data["expires_at"],
+            resource=data.get("resource"),
+            claims={"grant": grant},
+        )
 
     async def _renewed(self, token: str) -> dict | None:
         """The grant with the app's credential renewed (login.app), or None. A refusal of the app ends the
@@ -292,10 +323,10 @@ class LoginOAuthProvider(OAuthProvider):
         await self.store.put(token, {**data, "grant": grant}, collection="access", ttl=max(1, data["expires_at"] - now))
         pair = await self.store.get(data["refresh"], collection="refresh")
         if pair:
-            await self.store.put(data["refresh"], {**pair, "grant": grant}, collection="refresh",
-                                 ttl=max(1, pair["expires_at"] - now))
+            await self.store.put(data["refresh"], {**pair, "grant": grant}, collection="refresh", ttl=max(1, pair["expires_at"] - now))
 
     async def verify_token(self, token: str) -> AccessToken | None:
+        """Our own token, or a raw credential `verify_static` accepts; never a stale token of ours passed on as a credential."""
         if token.startswith(self.token_prefix):
             # Ours, or a stale one of ours: never hand it to verify_static as a service credential.
             return await self.load_access_token(token)
@@ -306,10 +337,10 @@ class LoginOAuthProvider(OAuthProvider):
         except Exception:
             log.exception("verify_static failed")
             return None
-        return AccessToken(token=token, client_id=STATIC_CLIENT_ID, scopes=[], claims={"grant": grant}) \
-            if grant is not None else None
+        return AccessToken(token=token, client_id=STATIC_CLIENT_ID, scopes=[], claims={"grant": grant}) if grant is not None else None
 
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
+        """Drop the token and its pair, and call `on_revoke` with the grant unless it holds a linked key."""
         if isinstance(token, RefreshToken):
             data = await self.store.get(token.token, collection="refresh")
             pair = (data["access"], token.token) if data else None
@@ -328,6 +359,7 @@ class LoginOAuthProvider(OAuthProvider):
     # -- the login page ---------------------------------------------------------------------
 
     def get_routes(self, mcp_path: str | None = None) -> list[Route]:
+        """The SDK's OAuth routes, with the metadata and /revoke made sesamcp's own, and the login page's routes."""
         routes = []
         for r in super().get_routes(mcp_path):
             path = getattr(r, "path", None)
@@ -340,23 +372,29 @@ class LoginOAuthProvider(OAuthProvider):
             extra.append(Route("/login/code", self._code, methods=["POST"]))
         if self.link:
             extra.append(Route("/login/link", self._link, methods=["POST"]))
-        return [*routes, Route("/login", self._login, methods=["GET", "POST"]), *extra,
-                Route("/revoke", self._revoke, methods=["POST"])]
+        return [*routes, Route("/login", self._login, methods=["GET", "POST"]), *extra, Route("/revoke", self._revoke, methods=["POST"])]
 
     def _metadata_route(self, route: Route) -> Route:
         """FastMCP's metadata, plus the RFC 9207 flag: /login sends `iss`, and a server that does has to
         say so. The SDK bakes the document into the handler, so it is rebuilt the way FastMCP builds it."""
-        metadata = build_metadata(self.base_url, self.service_documentation_url,
-                                  self.client_registration_options or ClientRegistrationOptions(),
-                                  self.revocation_options or RevocationOptions())
+        metadata = build_metadata(
+            self.base_url,
+            self.service_documentation_url,
+            self.client_registration_options or ClientRegistrationOptions(),
+            self.revocation_options or RevocationOptions(),
+        )
         metadata.issuer = self.issuer_url
         metadata.authorization_response_iss_parameter_supported = True
         # Public clients (claude.ai) are the rule here, and the SDK's lists leave them out.
         metadata.token_endpoint_auth_methods_supported = ["none", "client_secret_post", "client_secret_basic"]
         metadata.revocation_endpoint_auth_methods_supported = ["none", "client_secret_post", "client_secret_basic"]
-        return Route(route.path, endpoint=cors_middleware(MetadataHandler(metadata).handle, ["GET", "OPTIONS"]),
-                     methods=route.methods or ["GET", "OPTIONS"], name=route.name,
-                     include_in_schema=route.include_in_schema)
+        return Route(
+            route.path,
+            endpoint=cors_middleware(MetadataHandler(metadata).handle, ["GET", "OPTIONS"]),
+            methods=route.methods or ["GET", "OPTIONS"],
+            name=route.name,
+            include_in_schema=route.include_in_schema,
+        )
 
     async def _revoke(self, request: Request) -> Response:
         """RFC 7009 for public and confidential clients. A token that isn't the caller's is left alone, and
@@ -372,18 +410,20 @@ class LoginOAuthProvider(OAuthProvider):
         client = await self.get_client(client_id) if isinstance(client_id, str) and client_id else None
         if client is None:
             return JSONResponse({"error": "invalid_client"}, status_code=401)
-        if client.token_endpoint_auth_method != "none":
-            if not (isinstance(secret, str) and client.client_secret
-                    and hmac.compare_digest(secret.encode(), client.client_secret.encode())):
-                return JSONResponse({"error": "invalid_client"}, status_code=401)
+        if client.token_endpoint_auth_method != "none" and not (
+            isinstance(secret, str) and client.client_secret and hmac.compare_digest(secret.encode(), client.client_secret.encode())
+        ):
+            return JSONResponse({"error": "invalid_client"}, status_code=401)
         token = form.get("token")
         if isinstance(token, str) and token:
             for collection in ("refresh", "access"):
                 data = await self.store.get(token, collection=collection)
                 if data and data["client_id"] == client.client_id:
-                    found = RefreshToken(token=token, client_id=client.client_id, scopes=data["scopes"]) \
-                        if collection == "refresh" else \
-                        AccessToken(token=token, client_id=client.client_id, scopes=data["scopes"])
+                    found = (
+                        RefreshToken(token=token, client_id=client.client_id, scopes=data["scopes"])
+                        if collection == "refresh"
+                        else AccessToken(token=token, client_id=client.client_id, scopes=data["scopes"])
+                    )
                     await self.revoke_token(found)
                     break
         return Response(status_code=200)
@@ -392,21 +432,29 @@ class LoginOAuthProvider(OAuthProvider):
         return dead_end_page(self.service_name, heading, what, status, interrupted=interrupted, theme=self.theme)
 
     def _expired(self) -> Response:
-        return self._dead_end("Login link expired or already used",
-                              f"Login links work once, for {self.pending_ttl // 60} minutes, and end after "
-                              f"{self.max_login_attempts} failed attempts.", 400)
+        return self._dead_end(
+            "Login link expired or already used",
+            f"Login links work once, for {self.pending_ttl // 60} minutes, and end after {self.max_login_attempts} failed attempts.",
+            400,
+        )
 
     def _already_done(self) -> Response:
         # A browser re-submitted a login that already succeeded (seen with claude.ai's connector flow).
-        return self._dead_end("Login already completed",
-                              "Your login was accepted a moment ago and the browser sent the form a second "
-                              "time. If your app now shows the connector without tools, it dropped that "
-                              "finished login.", 200)
+        return self._dead_end(
+            "Login already completed",
+            "Your login was accepted a moment ago and the browser sent the form a second "
+            "time. If your app now shows the connector without tools, it dropped that "
+            "finished login.",
+            200,
+        )
 
     def _elsewhere(self) -> Response:
-        return self._dead_end("Sign-in started in another browser",
-                              "A sign-in can only be finished in the browser that started it. Go back to your app "
-                              "and start the login again.", 400, interrupted=False)
+        return self._dead_end(
+            "Sign-in started in another browser",
+            "A sign-in can only be finished in the browser that started it. Go back to your app and start the login again.",
+            400,
+            interrupted=False,
+        )
 
     def _foreign(self, request: Request) -> Response | None:
         """The answer to a form another site sent, or None. A browser says where a form comes from; what says
@@ -414,8 +462,9 @@ class LoginOAuthProvider(OAuthProvider):
         site, origin = request.headers.get("sec-fetch-site"), request.headers.get("origin")
         if site in ("same-origin", "none") if site else origin in (None, self._origin):
             return None
-        return self._dead_end("Login not sent from this page", "Another site sent this login. Go back to your app "
-                              "and start the login again.", 403, interrupted=False)
+        return self._dead_end(
+            "Login not sent from this page", "Another site sent this login. Go back to your app and start the login again.", 403, interrupted=False
+        )
 
     # A round at the provider belongs to the browser that started it: a cookie of that round, whose hash waits in
     # the store. Without it, whoever is handed the provider's address would sign in for the one who started it.
@@ -428,8 +477,7 @@ class LoginOAuthProvider(OAuthProvider):
         return hmac.compare_digest(_digest(value), data.get("browser", ""))
 
     def _bind(self, response: Response, cookie: str, value: str) -> Response:
-        response.set_cookie(cookie, value, max_age=self.pending_ttl, path="/", secure=self._https, httponly=True,
-                            samesite="lax")
+        response.set_cookie(cookie, value, max_age=self.pending_ttl, path="/", secure=self._https, httponly=True, samesite="lax")
         return response
 
     def _address(self, request: Request) -> str | None:
@@ -459,8 +507,7 @@ class LoginOAuthProvider(OAuthProvider):
             data = await self.store.get(key, collection=collection)
             if not data or data.get("done") or data["attempts"] >= self.max_login_attempts:
                 return False
-            await self.store.put(key, {**data, "attempts": data["attempts"] + 1}, collection=collection,
-                                 ttl=self.pending_ttl)
+            await self.store.put(key, {**data, "attempts": data["attempts"] + 1}, collection=collection, ttl=self.pending_ttl)
             return True
 
     async def _uncount(self, key: str, collection: str) -> None:
@@ -468,23 +515,31 @@ class LoginOAuthProvider(OAuthProvider):
         async with self._counting:
             data = await self.store.get(key, collection=collection)
             if data and not data.get("done"):
-                await self.store.put(key, {**data, "attempts": max(0, data["attempts"] - 1)}, collection=collection,
-                                     ttl=self.pending_ttl)
+                await self.store.put(key, {**data, "attempts": max(0, data["attempts"] - 1)}, collection=collection, ttl=self.pending_ttl)
 
     async def _context(self, pending_id: str, pending: dict):
         """Who the pending login is for, and the page that shows it."""
         params = AuthorizationParams.model_validate(pending["params"])
         client = await self.get_client(pending["client_id"])
         redirect = str(params.redirect_uri)
-        who = LoginClient(client_id=pending["client_id"],
-                          client_name=(client.client_name if client else None) or pending["client_id"],
-                          redirect_uri=redirect)
+        who = LoginClient(client_id=pending["client_id"], client_name=(client.client_name if client else None) or pending["client_id"], redirect_uri=redirect)
 
         def page(error: str = "", status: int = 200) -> Response:
-            return login_page(service_name=self.service_name, fields=self.fields, pending_id=pending_id,
-                              client_name=who.client_name, redirect_host=_host(redirect), error=error,
-                              status=status, oidc_name=self.oidc.name if self.oidc else None, theme=self.theme,
-                              form_group=self.form_group, oidc_extra=RELINK_BOX if self.link else "", email=self.email is not None)
+            return login_page(
+                service_name=self.service_name,
+                fields=self.fields,
+                pending_id=pending_id,
+                client_name=who.client_name,
+                redirect_host=_host(redirect),
+                error=error,
+                status=status,
+                oidc_name=self.oidc.name if self.oidc else None,
+                theme=self.theme,
+                form_group=self.form_group,
+                oidc_extra=RELINK_BOX if self.link else "",
+                email=self.email is not None,
+            )
+
         return params, who, page
 
     async def _check(self, values: dict, who: LoginClient) -> dict:
@@ -498,8 +553,7 @@ class LoginOAuthProvider(OAuthProvider):
             return foreign
         form = await request.form() if request.method == "POST" else request.query_params
         pending_id = form.get("id", "")
-        pending = await self.store.get(pending_id, collection="pending") \
-            if isinstance(pending_id, str) and pending_id else None
+        pending = await self.store.get(pending_id, collection="pending") if isinstance(pending_id, str) and pending_id else None
         if not pending:
             return self._expired()
         if pending.get("done"):
@@ -550,14 +604,16 @@ class LoginOAuthProvider(OAuthProvider):
         state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         verifier, challenge = pkce_pair()
         try:
-            url = await self.oidc_client.authorize_url(state=state, nonce=nonce, challenge=challenge,
-                                                       redirect_uri=self._callback_url())
+            url = await self.oidc_client.authorize_url(state=state, nonce=nonce, challenge=challenge, redirect_uri=self._callback_url())
         except OidcError as e:
             return page(str(e), 502)
         cookie, value = self._cookie(state), secrets.token_urlsafe(32)
-        await self.store.put(state, {"pending_id": pending_id, "verifier": verifier, "nonce": nonce,
-                                     "relink": relink, "cookie": cookie, "browser": _digest(value)},
-                             collection="oidc", ttl=self.pending_ttl)
+        await self.store.put(
+            state,
+            {"pending_id": pending_id, "verifier": verifier, "nonce": nonce, "relink": relink, "cookie": cookie, "browser": _digest(value)},
+            collection="oidc",
+            ttl=self.pending_ttl,
+        )
         return self._bind(RedirectResponse(url, status_code=303), cookie, value)
 
     # -- a code by email ------------------------------------------------------------------------
@@ -572,8 +628,16 @@ class LoginOAuthProvider(OAuthProvider):
             return self._too_many(tried, page(_wait(tried, "codes"), 429))
         round_id, code, value = secrets.token_urlsafe(32), new_code(), secrets.token_urlsafe(32)
         cookie, allowed = self._cookie(round_id), self.email.allows(to)
-        data = {"pending_id": pending_id, "email": to, "relink": relink, "attempts": 0, "until": time.time() + CODE_TTL,
-                "code": code_hash(round_id, code) if allowed else "", "cookie": cookie, "browser": _digest(value)}
+        data = {
+            "pending_id": pending_id,
+            "email": to,
+            "relink": relink,
+            "attempts": 0,
+            "until": time.time() + CODE_TTL,
+            "code": code_hash(round_id, code) if allowed else "",
+            "cookie": cookie,
+            "browser": _digest(value),
+        }
         await self.store.put(round_id, data, collection="mailed", ttl=CODE_TTL)
         pending = await self.store.get(pending_id, collection="pending")
         if not pending or pending.get("done"):
@@ -584,8 +648,16 @@ class LoginOAuthProvider(OAuthProvider):
         return self._bind(self._code_page(round_id, to, who), cookie, value)
 
     def _code_page(self, round_id: str, to: str, who: LoginClient, error: str = "", status: int = 200) -> Response:
-        return code_page(service_name=self.service_name, round_id=round_id, address=to, client_name=who.client_name,
-                         redirect_host=_host(who.redirect_uri), error=error, status=status, theme=self.theme)
+        return code_page(
+            service_name=self.service_name,
+            round_id=round_id,
+            address=to,
+            client_name=who.client_name,
+            redirect_host=_host(who.redirect_uri),
+            error=error,
+            status=status,
+            theme=self.theme,
+        )
 
     async def _code(self, request: Request) -> Response:
         """The code from the mail, in the browser that asked for it; or the wish for a new one."""
@@ -656,13 +728,12 @@ class LoginOAuthProvider(OAuthProvider):
             return self._already_done()
         name = self.oidc.name
         if error := q.get("error"):
-            return self._dead_end(f"Sign-in at {name} not completed",
-                                  f"{name} answered \"{error}\". Go back to your app and start the login again.", 400,
-                                  interrupted=False)
+            return self._dead_end(
+                f"Sign-in at {name} not completed", f'{name} answered "{error}". Go back to your app and start the login again.', 400, interrupted=False
+            )
         params, who, page = await self._context(data["pending_id"], pending)
         try:
-            tokens = await self.oidc_client.exchange(code=q.get("code", ""), verifier=data["verifier"],
-                                                     redirect_uri=self._callback_url())
+            tokens = await self.oidc_client.exchange(code=q.get("code", ""), verifier=data["verifier"], redirect_uri=self._callback_url())
             claims = await self.oidc_client.claims(tokens, data["nonce"])
             if self.oidc.pass_access_token:
                 if not isinstance(tokens.get("access_token"), str):
@@ -670,8 +741,7 @@ class LoginOAuthProvider(OAuthProvider):
                 claims = {**claims, "access_token": tokens["access_token"]}
         except OidcError as e:
             log.warning("sign-in at the provider failed: %s", e)
-            return self._dead_end(f"Sign-in at {name} failed", f"{e} Go back to your app and start the login again.",
-                                  400, interrupted=False)
+            return self._dead_end(f"Sign-in at {name} failed", f"{e} Go back to your app and start the login again.", 400, interrupted=False)
         try:
             grant = await self._call(self.check_identity, claims, who)
         except LoginRejected as rejected:
@@ -693,8 +763,7 @@ class LoginOAuthProvider(OAuthProvider):
         sub = claims.get("sub")
         if not self.link or not isinstance(sub, str) or not sub:
             what = "sent no account id (sub)" if self.link else f"gave no {self.service_name} login"
-            return self._dead_end(f"Sign-in at {name} not enough", f"{name} {what} for this account.", 403,
-                                  interrupted=False)
+            return self._dead_end(f"Sign-in at {name} not enough", f"{name} {what} for this account.", 403, interrupted=False)
         user = claims.get("preferred_username") or claims.get("email") or sub
         return await self._linked_or_form(data, link_key(self.oidc.issuer, sub), str(user), pending_id=data["pending_id"])
 
@@ -708,31 +777,40 @@ class LoginOAuthProvider(OAuthProvider):
                 params = AuthorizationParams.model_validate(pending["params"])
                 return await self._complete(pending_id, params, linked["grant"])
         linking_id = secrets.token_urlsafe(32)
-        await self.store.put(linking_id, {"pending_id": pending_id, "key": key, "user": user,
-                                          "attempts": 0, "cookie": data["cookie"], "browser": data["browser"]}, collection="linking", ttl=self.pending_ttl)
+        await self.store.put(
+            linking_id,
+            {"pending_id": pending_id, "key": key, "user": user, "attempts": 0, "cookie": data["cookie"], "browser": data["browser"]},
+            collection="linking",
+            ttl=self.pending_ttl,
+        )
         return await self._link_page(linking_id, pending_id, user)
 
-    async def _link_page(self, linking_id: str, pending_id: str, user: str, error: str = "",
-                         status: int = 200) -> Response:
+    async def _link_page(self, linking_id: str, pending_id: str, user: str, error: str = "", status: int = 200) -> Response:
         pending = await self.store.get(pending_id, collection="pending")
         if not pending or pending.get("done"):
             return self._expired()
         params, who, _ = await self._context(pending_id, pending)
-        return login_page(service_name=self.service_name, fields=self.fields, pending_id=linking_id,
-                          client_name=who.client_name, redirect_host=_host(str(params.redirect_uri)),
-                          error=error, status=status, theme=self.theme, action="/login/link",
-                          note=f"Signed in as {user}. Link your {self.service_name} login once: from then on, a code by "
-                               "email is enough." if self.email else
-                               f"Signed in at {self.oidc.name} as {user}. Link your {self.service_name} login once: "
-                               f"from then on, signing in at {self.oidc.name} is enough.")
+        return login_page(
+            service_name=self.service_name,
+            fields=self.fields,
+            pending_id=linking_id,
+            client_name=who.client_name,
+            redirect_host=_host(str(params.redirect_uri)),
+            error=error,
+            status=status,
+            theme=self.theme,
+            action="/login/link",
+            note=f"Signed in as {user}. Link your {self.service_name} login once: from then on, a code by email is enough."
+            if self.email
+            else f"Signed in at {self.oidc.name} as {user}. Link your {self.service_name} login once: from then on, signing in at {self.oidc.name} is enough.",
+        )
 
     async def _link(self, request: Request) -> Response:
         if foreign := self._foreign(request):
             return foreign
         form = await request.form()
         linking_id = form.get("id", "")
-        data = await self.store.get(linking_id, collection="linking") \
-            if isinstance(linking_id, str) and linking_id else None
+        data = await self.store.get(linking_id, collection="linking") if isinstance(linking_id, str) and linking_id else None
         pending = await self.store.get(data["pending_id"], collection="pending") if data else None
         if not data or not pending or pending.get("attempts", 0) >= self.max_login_attempts:
             return self._expired()
@@ -745,8 +823,7 @@ class LoginOAuthProvider(OAuthProvider):
         keys = self._keys(request, values)
         tried = self._limit.reserve(keys)
         if isinstance(tried, int):
-            return self._too_many(tried, await self._link_page(linking_id, data["pending_id"], data["user"],
-                                                               _wait(tried), 429))
+            return self._too_many(tried, await self._link_page(linking_id, data["pending_id"], data["user"], _wait(tried), 429))
         if not await self._attempt(linking_id, "linking"):
             self._limit.give_back(keys, tried)
             return self._expired()
@@ -760,8 +837,7 @@ class LoginOAuthProvider(OAuthProvider):
             self._limit.give_back(keys, tried)
             await self._uncount(linking_id, "linking")
             log.exception("check_login failed")  # never log the form
-            return await self._link_page(linking_id, data["pending_id"], data["user"],
-                                         f"Could not reach {self.service_name}.", 502)
+            return await self._link_page(linking_id, data["pending_id"], data["user"], f"Could not reach {self.service_name}.", 502)
         async with self._counting:
             if not await self.store.get(linking_id, collection="linking"):
                 return self._already_done()
@@ -787,16 +863,19 @@ class LoginOAuthProvider(OAuthProvider):
             client = await self.get_client(pending["client_id"])
             name = (client.client_name if client else None) or pending["client_id"]
             grant = await self.access.connect(grant, pending["client_id"], name)
-        code = AuthorizationCode(code=self.token_prefix + secrets.token_urlsafe(32), client_id=pending["client_id"],
-                                 scopes=params.scopes or [], expires_at=time.time() + self.code_ttl,
-                                 code_challenge=params.code_challenge, redirect_uri=params.redirect_uri,
-                                 redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
-                                 resource=params.resource)
-        await self.store.put(code.code, {"code": code.model_dump(mode="json"), "grant": grant}, collection="codes",
-                             ttl=self.code_ttl)
+        code = AuthorizationCode(
+            code=self.token_prefix + secrets.token_urlsafe(32),
+            client_id=pending["client_id"],
+            scopes=params.scopes or [],
+            expires_at=time.time() + self.code_ttl,
+            code_challenge=params.code_challenge,
+            redirect_uri=params.redirect_uri,
+            redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
+            resource=params.resource,
+        )
+        await self.store.put(code.code, {"code": code.model_dump(mode="json"), "grant": grant}, collection="codes", ttl=self.code_ttl)
         # RFC 9207: clients compare `iss` byte for byte with the metadata's `issuer`, so send exactly that.
-        return RedirectResponse(construct_redirect_uri(redirect, code=code.code, state=params.state,
-                                                       iss=str(self.issuer_url)), status_code=302)
+        return RedirectResponse(construct_redirect_uri(redirect, code=code.code, state=params.state, iss=str(self.issuer_url)), status_code=302)
 
     # -- helpers ----------------------------------------------------------------------------
 
@@ -815,20 +894,16 @@ class LoginOAuthProvider(OAuthProvider):
         refresh = self.token_prefix + secrets.token_urlsafe(32)
         now = int(time.time())
         common = {"client_id": client_id, "scopes": scopes, "grant": grant, "resource": resource}
-        await self.store.put(access, {**common, "refresh": refresh, "expires_at": now + self.access_ttl},
-                             collection="access", ttl=self.access_ttl)
-        await self.store.put(refresh, {**common, "access": access, "expires_at": now + self.refresh_ttl},
-                             collection="refresh", ttl=self.refresh_ttl)
-        return OAuthToken(access_token=access, token_type="Bearer", expires_in=self.access_ttl,
-                          refresh_token=refresh, scope=" ".join(scopes) or None)
+        await self.store.put(access, {**common, "refresh": refresh, "expires_at": now + self.access_ttl}, collection="access", ttl=self.access_ttl)
+        await self.store.put(refresh, {**common, "access": access, "expires_at": now + self.refresh_ttl}, collection="refresh", ttl=self.refresh_ttl)
+        return OAuthToken(access_token=access, token_type="Bearer", expires_in=self.access_ttl, refresh_token=refresh, scope=" ".join(scopes) or None)
 
     async def _drop(self, access: str, refresh: str) -> None:
         await self.store.delete(access, collection="access")
         await self.store.delete(refresh, collection="refresh")
 
 
-RELINK_BOX = ('<label class="relink"><input type="checkbox" name="relink" value="1"> '
-              'Link a different key</label>')
+RELINK_BOX = '<label class="relink"><input type="checkbox" name="relink" value="1"> Link a different key</label>'
 
 
 def _due(grant: dict) -> bool:

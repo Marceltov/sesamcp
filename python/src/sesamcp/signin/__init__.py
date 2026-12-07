@@ -7,5 +7,15 @@ from sesamcp.signin.pages import LoginField, PageTheme
 from sesamcp.signin.provider import LoginClient, LoginOAuthProvider, LoginRejected
 from sesamcp.signin.store import build_store
 
-__all__ = ["BearerPrefixMiddleware", "EmailLogin", "LoginClient", "LoginField", "LoginOAuthProvider", "LoginRejected", "OidcLogin", "OriginMiddleware", "PageTheme",
-           "build_store"]
+__all__ = [
+    "BearerPrefixMiddleware",
+    "EmailLogin",
+    "LoginClient",
+    "LoginField",
+    "LoginOAuthProvider",
+    "LoginRejected",
+    "OidcLogin",
+    "OriginMiddleware",
+    "PageTheme",
+    "build_store",
+]

@@ -9,9 +9,15 @@ CURSOR_NOTE = "Paginated: pass the result's `nextCursor` as `cursor` for the nex
 DELETE_NOTE = "Deletes permanently; this cannot be undone."
 
 
-def tool_annotations(method: str, name: str, *, not_destructive: Collection[str] = (),
-                     read_only: Collection[str] = (), destructive: Collection[str] = (),
-                     open_world: Collection[str] = ()) -> ToolAnnotations:
+def tool_annotations(
+    method: str,
+    name: str,
+    *,
+    not_destructive: Collection[str] = (),
+    read_only: Collection[str] = (),
+    destructive: Collection[str] = (),
+    open_world: Collection[str] = (),
+) -> ToolAnnotations:
     """GET reads. DELETE is destructive and idempotent, and so is PUT (it replaces), unless `not_destructive`
     lists it (a DELETE that only detaches, a PUT that only adds).
     PATCH is an idempotent edit. POST creates. The sets name the operations the method gets wrong
@@ -20,14 +26,13 @@ def tool_annotations(method: str, name: str, *, not_destructive: Collection[str]
     reads = method == "GET" or name in read_only
     return ToolAnnotations(
         read_only_hint=reads,
-        destructive_hint=not reads and (name in destructive
-                                       or (method in ("DELETE", "PUT") and name not in not_destructive)),
+        destructive_hint=not reads and (name in destructive or (method in ("DELETE", "PUT") and name not in not_destructive)),
         idempotent_hint=reads or method in ("DELETE", "PUT", "PATCH"),
-        open_world_hint=name in open_world)
+        open_world_hint=name in open_world,
+    )
 
 
-def tool_description(route, name: str, spec_text: str, guides: Mapping[str, str],
-                     *, not_destructive: Collection[str] = ()) -> str:
+def tool_description(route, name: str, spec_text: str, guides: Mapping[str, str], *, not_destructive: Collection[str] = ()) -> str:
     """The endpoint, then a guide where there is one, else the spec's text; a DELETE says it is final."""
     method = route.method.upper()
     parts = [f"{method} {route.path}"]
@@ -47,6 +52,7 @@ def describer(guides: Mapping[str, str] = {}, **annotation_sets: Collection[str]
     """FastMCP's mcp_component_fn: description, annotations, and no output schema (with
     validate_output=False FastMCP reduces it to "any object", wrong for a 204, and clients that check a
     result against it reject a call that succeeded)."""
+
     def describe(route, component) -> None:
         if not isinstance(component, OpenAPITool):
             return
@@ -54,8 +60,8 @@ def describer(guides: Mapping[str, str] = {}, **annotation_sets: Collection[str]
         name, own = component.name, getattr(route, "operation_id", None) or component.name
         sets = {k: {name} if own in names or name in names else () for k, names in annotation_sets.items()}
         guide = {name: guides[own]} if own in guides else guides
-        component.description = tool_description(route, name, (component.description or "").strip(), guide,
-                                                  not_destructive=sets.get("not_destructive", ()))
+        component.description = tool_description(route, name, (component.description or "").strip(), guide, not_destructive=sets.get("not_destructive", ()))
         component.annotations = tool_annotations(route.method, name, **sets)
         component.output_schema = None
+
     return describe

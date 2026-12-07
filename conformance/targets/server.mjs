@@ -255,3 +255,6 @@ createServer(async (req, res) => {
   res.writeHead(r.status);
   res.end(Buffer.from(await r.arrayBuffer()));
 }).listen(Number(process.env.PORT));
+
+// A clean exit on the suite's SIGTERM, so that Node writes its coverage (NODE_V8_COVERAGE) for Teamscale.
+process.on("SIGTERM", () => process.exit(0));

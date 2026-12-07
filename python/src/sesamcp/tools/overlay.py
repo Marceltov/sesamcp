@@ -15,7 +15,7 @@ log = logging.getLogger("sesamcp")
 
 
 class OverlayError(ValueError):
-    pass
+    """The overlay can't be applied: not an Overlay 1.0 document, or an action with a bad target."""
 
 
 def _merge(target: dict, update: dict) -> None:
@@ -41,8 +41,7 @@ def _remove(matches) -> None:
 
 def apply_overlay(spec: dict, overlay: Any) -> dict:
     """The spec with the overlay's actions applied in order; the input is left as it is."""
-    if not isinstance(overlay, dict) or not str(overlay.get("overlay", "")).startswith("1.") \
-            or not isinstance(overlay.get("actions"), list):
+    if not isinstance(overlay, dict) or not str(overlay.get("overlay", "")).startswith("1.") or not isinstance(overlay.get("actions"), list):
         raise OverlayError("not an OpenAPI Overlay 1.x document (overlay, actions)")
     spec = copy.deepcopy(spec)
     for n, action in enumerate(overlay["actions"], 1):
@@ -51,7 +50,7 @@ def apply_overlay(spec: dict, overlay: Any) -> dict:
             raise OverlayError(f"action {n}: no target")
         try:
             matches = parse(target).find(spec)
-        except Exception as e:  # noqa: BLE001 — jsonpath-ng raises plain Exception for a bad path
+        except Exception as e:  # jsonpath-ng raises plain Exception for a bad path
             raise OverlayError(f"action {n}: {target!r} is not a JSONPath jsonpath-ng understands: {e}") from None
         remove, update = action.get("remove") is True, action.get("update")
         if not remove and not isinstance(update, (dict, list)):
