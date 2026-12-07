@@ -1,0 +1,170 @@
+name: go
+
+# The Go service (ADR 0011): format, vet and build, its unit tests, and the conformance suite against it. The code rules are Teamscale's
+# alone; no linter runs here. Until the switch Go
+# blocks nothing: this check is not required, and only the `:go` image waits for it (publish.yml).
+#
+# The test jobs' names are the ones Teamscale's voting knows ("Included build jobs") and their coverage partitions; their coverage
+# goes up in "Go Coverage Upload" once both have finished (ci.yml has its own "Coverage Upload").
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+jobs:
+  checks:
+    name: Go Checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: go build -o dist/sesamcp ./cmd/sesamcp
+
+  unit-tests:
+    name: Go Unit Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      # With coverage for Teamscale's Test Gap analysis, of every package a test runs (-coverpkg), not only its own.
+      - run: go test -coverprofile=coverage.out -covermode=atomic -coverpkg=./... ./...
+      - run: go tool cover -func=coverage.out | tail -1
+      # The profile names files by import path (github.com/marceltov/sesamcp/go/...); Teamscale knows them by their path in
+      # the repository (go/...).
+      - run: sed -i 's#^github.com/marceltov/sesamcp/go/#go/#' coverage.out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-unit-coverage
+          path: go/coverage.out
+          retention-days: 3
+
+  conformance-tests:
+    name: Go Conformance Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      # Built with coverage: every run of the binary writes its counters into GOCOVERDIR when it exits.
+      - run: go build -cover -o dist/sesamcp ./cmd/sesamcp
+        working-directory: go
+      - uses: astral-sh/setup-uv@v6
+      # The suite compares Go's pages with Python's and hashes a password with Python's sesamcp.
+      - run: uv sync --frozen
+        working-directory: python
+      - run: mkdir -p "$RUNNER_TEMP/gocover"
+      - run: uv run pytest -q --target go
+        working-directory: conformance
+        env:
+          GOCOVERDIR: ${{ runner.temp }}/gocover
+      # The same path rewrite as the unit tests'.
+      - run: |
+          go tool covdata percent -i="$RUNNER_TEMP/gocover"
+          go tool covdata textfmt -i="$RUNNER_TEMP/gocover" -o conformance-coverage.out
+          sed -i 's#^github.com/marceltov/sesamcp/go/#go/#' conformance-coverage.out
+        working-directory: go
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-conformance-coverage
+          path: go/conformance-coverage.out
+          retention-days: 3
+
+  # The upload runs after the test jobs, not inside them: Teamscale tries its vote as soon as an upload is processed, and an
+  # upload from inside a test job arrives while that job still runs, so the vote would wait for the next build poll. This job is
+  # not in Teamscale's "Included build jobs".
+  coverage-upload:
+    name: Go Coverage Upload
+    needs: [unit-tests, conformance-tests]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    env:
+      # Empty on a fork's pull request, or while the secret is not set: the upload is skipped then, not failed.
+      TEAMSCALE_ACCESS_KEY: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
+    steps:
+      - id: download-unit
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          name: go-unit-coverage
+          path: go
+      - id: download-conformance
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          name: go-conformance-coverage
+          path: go
+      # A pull request's coverage belongs to its head commit: github.sha is GitHub's merge commit, which Teamscale never sees.
+      # An upload error never fails the job; the job summary says how it went.
+      - name: Upload Go Unit Tests to Teamscale
+        id: upload-unit
+        if: env.TEAMSCALE_ACCESS_KEY != '' && steps.download-unit.outcome == 'success'
+        continue-on-error: true
+        uses: cqse/teamscale-upload-action@v2.11.2
+        with:
+          server: https://teamscale.marceltov.de/
+          project: sesamcp
+          user: ${{ vars.TEAMSCALE_USER }}
+          accesskey: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
+          partition: Go Unit Tests
+          format: GOLANG_COVERAGE
+          files: go/coverage.out
+          revision: ${{ github.event.pull_request.head.sha || github.sha }}
+          message: Go Unit Tests coverage
+      - name: Upload Go Conformance Tests to Teamscale
+        id: upload-conformance
+        if: env.TEAMSCALE_ACCESS_KEY != '' && steps.download-conformance.outcome == 'success'
+        continue-on-error: true
+        uses: cqse/teamscale-upload-action@v2.11.2
+        with:
+          server: https://teamscale.marceltov.de/
+          project: sesamcp
+          user: ${{ vars.TEAMSCALE_USER }}
+          accesskey: ${{ secrets.TEAMSCALE_ACCESS_KEY }}
+          partition: Go Conformance Tests
+          format: GOLANG_COVERAGE
+          files: go/conformance-coverage.out
+          revision: ${{ github.event.pull_request.head.sha || github.sha }}
+          message: Go Conformance Tests coverage
+      - name: Report the uploads
+        if: always()
+        env:
+          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          UNIT_DOWNLOAD: ${{ steps.download-unit.outcome }}
+          UNIT_UPLOAD: ${{ steps.upload-unit.outcome }}
+          CONFORMANCE_DOWNLOAD: ${{ steps.download-conformance.outcome }}
+          CONFORMANCE_UPLOAD: ${{ steps.upload-conformance.outcome }}
+        run: |
+          report() {  # partition, download outcome, upload outcome
+            if [ -z "$TEAMSCALE_ACCESS_KEY" ]; then
+              line="skipped: no TEAMSCALE_ACCESS_KEY (not set, or a fork's pull request)"
+            elif [ "$2" != "success" ]; then
+              line="skipped: no coverage from \"$1\" (the tests failed or were skipped)"
+            elif [ "$3" = "success" ]; then
+              line="uploaded for commit \`$REVISION\`"
+            else
+              line="failed: the upload did not go through ($3), see the step \"Upload $1 to Teamscale\""
+              echo "::warning title=Teamscale ($1)::$line"
+            fi
+            echo "### Teamscale coverage, $1" >> "$GITHUB_STEP_SUMMARY"
+            echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          }
+          report "Go Unit Tests" "$UNIT_DOWNLOAD" "$UNIT_UPLOAD"
+          report "Go Conformance Tests" "$CONFORMANCE_DOWNLOAD" "$CONFORMANCE_UPLOAD"

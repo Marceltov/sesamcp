@@ -4,6 +4,7 @@ import contextlib
 import os
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -16,8 +17,8 @@ ROOT = HERE.parent
 
 
 def pytest_addoption(parser):
-    """Which language's server the suite runs against: --target python or typescript."""
-    parser.addoption("--target", choices=["python", "typescript"], required=True)
+    """Which language's server the suite runs against: --target python, typescript or go."""
+    parser.addoption("--target", choices=["python", "typescript", "go"], required=True)
 
 
 class PythonTarget:
@@ -64,7 +65,37 @@ class TypescriptTarget:
         return agreed.json()["url"]
 
 
-TARGETS = {"python": PythonTarget, "typescript": TypescriptTarget}
+class GoTarget(PythonTarget):
+    """The Go service has no library: its run starts the service in proxy mode before a stand-in of the example server
+    (targets/go.py), with the same sign-in form."""
+
+    command = sys.executable, str(HERE / "targets" / "go.py")
+    library = False
+
+
+TARGETS = {"python": PythonTarget, "typescript": TypescriptTarget, "go": GoTarget}
+
+# What the Go service doesn't do (ADR 0011): a test marked with one of these is skipped for it, with the reason.
+NOT_IN_GO = {
+    "library": "only a library has it: API tokens, uploads and tools written in code (the Go service is no library)",
+    "openapi": "phase 2: OpenAPI mode is not in the Go service yet (ADR 0011)",
+}
+
+
+def pytest_configure(config):
+    """Registers the markers of what the Go service doesn't do."""
+    for marker, reason in NOT_IN_GO.items():
+        config.addinivalue_line("markers", f"{marker}: {reason}")
+
+
+def pytest_collection_modifyitems(config, items):
+    """For the Go target, skips the tests marked with what it doesn't do, with the reason."""
+    if config.getoption("--target") != "go":
+        return
+    for item in items:
+        for marker, reason in NOT_IN_GO.items():
+            if item.get_closest_marker(marker):
+                item.add_marker(pytest.mark.skip(reason=reason))
 
 
 @pytest.fixture(scope="session")
@@ -92,7 +123,7 @@ def server(request, tmp_path_factory):
             pytest.exit("the example server did not start:\n" + (data / "server.log").read_text())
         if proc.poll() is not None:
             pytest.exit("the example server stopped:\n" + (data / "server.log").read_text())
-        yield Server(base, target.sign_in, data / "server.log")
+        yield Server(base, target.sign_in, data / "server.log", getattr(target, "library", True))
     finally:
         proc.terminate()
         proc.wait(10)

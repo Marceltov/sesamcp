@@ -11,6 +11,16 @@
 
 items:
   # ---- open ------------------------------------------------------------------------------------------------------------
+  - id: go-service-phase-1
+    status: now
+    when: Now
+    icon: language-go
+    title: The service in Go, phase 1 - proxy mode
+    summary: "The service as one static binary on an empty image (ADR 0011): proxy mode with every way to sign in, published as `:go`."
+    links:
+      - {label: "#37", url: "https://github.com/Marceltov/sesamcp/pull/37"}
+    details: |
+      Passes `conformance/` as a third target in proxy mode; tests of what only a library has, and of OpenAPI mode (phase 2), are skipped for it with their reason. Measured: an image of 9 MB, 8 MB of memory idle and 18 MB while serving 50 clients at once. Its store is its own: switching from the Python image means signing in once again.
   - id: credential-renew
     status: now
     when: Now

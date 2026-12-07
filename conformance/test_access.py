@@ -3,6 +3,8 @@
 import httpx
 import pytest
 
+pytestmark = pytest.mark.library
+
 
 def whoami(server, token: str) -> httpx.Response:
     """Ask the example's REST route who this token acts as."""

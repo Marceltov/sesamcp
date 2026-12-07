@@ -3,6 +3,8 @@
 import httpx
 import pytest
 
+pytestmark = pytest.mark.library
+
 
 @pytest.fixture
 def ada(server):

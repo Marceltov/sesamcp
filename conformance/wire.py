@@ -44,6 +44,7 @@ class Server:
     base: str
     sign_in: Callable
     log: Path
+    library: bool = True  # False: a service before an MCP server, which has only the example's own tools
 
     @property
     def resource(self) -> str:
