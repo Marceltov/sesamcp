@@ -84,9 +84,31 @@ func New(c *config.Config, dataDir string, log *slog.Logger) (*Service, error) {
 	if s.Login.FormKind() == "upstream" {
 		sign.Client = upstream
 	}
-	hooks := sign.Hooks()
 	opts := signin.Options{BaseURL: c.BaseURL, Store: st, ServiceName: s.ServiceName, TokenPrefix: login.TokenPrefix,
-		Hooks: hooks, Theme: s.Theme, ProxyHops: c.ProxyHops}
+		Hooks: sign.Hooks(), Theme: s.Theme, ProxyHops: c.ProxyHops}
+	signinWays(&opts, s, log)
+	provider := signin.New(opts)
+	forwarder := &proxy.Forwarder{Client: upstream, Upstream: s.Upstream, HeadersFor: sign.HeadersFor,
+		Instructions: s.Instructions, Log: log}
+	if provider.CanReissue() {
+		forwarder.Reissue = provider.Reissue
+	}
+	mux := http.NewServeMux()
+	provider.Routes(mux)
+	base := strings.TrimRight(provider.Issuer(), "/")
+	metadataURL := base + "/.well-known/oauth-protected-resource" + MCPPath
+	mux.HandleFunc("/.well-known/oauth-protected-resource"+MCPPath, protectedResource(base+MCPPath, provider.Issuer()))
+	mux.HandleFunc("/health", healthCheck(s.Health, upstream))
+	mux.HandleFunc("/favicon.ico", favicon(s.Favicon))
+	gate := &gate{provider: provider, forwarder: forwarder, metadataURL: metadataURL}
+	mux.Handle(MCPPath, gate)
+	origin := strings.ToLower(urls.Origin(c.BaseURL))
+	handler := front(mux, origin)
+	return &Service{Handler: handler, Store: st, Provider: provider}, nil
+}
+
+// signinWays is the ways in the config has besides the form: its fields, the provider or the app, and the code by email.
+func signinWays(opts *signin.Options, s *config.Service, log *slog.Logger) {
 	for _, f := range s.Fields {
 		opts.Fields = append(opts.Fields, f.Field)
 	}
@@ -110,41 +132,31 @@ func New(c *config.Config, dataDir string, log *slog.Logger) (*Service, error) {
 		}
 		opts.Email = &signin.EmailLogin{Allowed: allowed, Link: e.Link, Post: m.post}
 	}
-	provider := signin.New(opts)
-	forwarder := &proxy.Forwarder{Client: upstream, Upstream: s.Upstream, HeadersFor: sign.HeadersFor,
-		Instructions: s.Instructions, Log: log}
-	if provider.CanReissue() {
-		forwarder.Reissue = provider.Reissue
+}
+
+// protectedResource answers the protected resource metadata of /mcp (RFC 9728).
+func protectedResource(resource, issuer string) http.HandlerFunc {
+	type prm struct {
+		Resource             string   `json:"resource"`
+		AuthorizationServers []string `json:"authorization_servers"`
+		ScopesSupported      []string `json:"scopes_supported"`
+		BearerMethods        []string `json:"bearer_methods_supported"`
 	}
-	mux := http.NewServeMux()
-	provider.Routes(mux)
-	base := strings.TrimRight(provider.Issuer(), "/")
-	resource := base + MCPPath
-	metadataURL := base + "/.well-known/oauth-protected-resource" + MCPPath
-	mux.HandleFunc("/.well-known/oauth-protected-resource"+MCPPath, signin.CORS(func(w http.ResponseWriter, r *http.Request) {
-		type prm struct {
-			Resource             string   `json:"resource"`
-			AuthorizationServers []string `json:"authorization_servers"`
-			ScopesSupported      []string `json:"scopes_supported"`
-			BearerMethods        []string `json:"bearer_methods_supported"`
-		}
-		signin.WriteJSON(w, 200, prm{resource, []string{provider.Issuer()}, []string{}, []string{"header"}},
+	return signin.CORS(func(w http.ResponseWriter, r *http.Request) {
+		signin.WriteJSON(w, 200, prm{resource, []string{issuer}, []string{}, []string{"header"}},
 			"Cache-Control", "public, max-age=3600")
-	}, "GET, OPTIONS"))
-	mux.HandleFunc("/health", healthCheck(s.Health, upstream))
-	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
-		// Clients that take a connector's icon from its domain's favicon get the upstream app's.
-		if s.Favicon == "" {
+	}, "GET, OPTIONS")
+}
+
+// favicon sends clients that take a connector's icon from its domain's favicon to the upstream app's.
+func favicon(to string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if to == "" {
 			signin.Empty(w, 404)
 			return
 		}
-		signin.Redirect(w, s.Favicon, 302)
-	})
-	gate := &gate{provider: provider, forwarder: forwarder, metadataURL: metadataURL}
-	mux.Handle(MCPPath, gate)
-	origin := strings.ToLower(urls.Origin(c.BaseURL))
-	handler := front(mux, origin)
-	return &Service{Handler: handler, Store: st, Provider: provider}, nil
+		signin.Redirect(w, to, 302)
+	}
 }
 
 // healthCheck answers /health: ok, and with a health URL whether the upstream answers it.

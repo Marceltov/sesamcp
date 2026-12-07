@@ -14,8 +14,11 @@ type object struct {
 	values map[string]any
 }
 
-func (o *object) get(k string) any  { return o.values[k] }
-func (o *object) has(k string) bool { _, ok := o.values[k]; return ok }
+func (o *object) get(k string) any { return o.values[k] }
+func (o *object) has(k string) bool {
+	_, ok := o.values[k]
+	return ok
+}
 func (o *object) set(k string, v any) {
 	if !o.has(k) {
 		o.keys = append(o.keys, k)
@@ -46,36 +49,46 @@ func value(d *json.Decoder) (any, error) {
 	case json.Delim:
 		switch t {
 		case '{':
-			o := &object{values: map[string]any{}}
-			for d.More() {
-				k, err := d.Token()
-				if err != nil {
-					return nil, err
-				}
-				v, err := value(d)
-				if err != nil {
-					return nil, err
-				}
-				o.set(k.(string), v)
-			}
-			_, err := d.Token()
-			return o, err
+			return objectValue(d)
 		case '[':
-			l := []any{}
-			for d.More() {
-				v, err := value(d)
-				if err != nil {
-					return nil, err
-				}
-				l = append(l, v)
-			}
-			_, err := d.Token()
-			return l, err
+			return listValue(d)
 		}
 		return nil, fmt.Errorf("unexpected %v", t)
 	default:
 		return t, nil
 	}
+}
+
+// objectValue is the rest of an object, once its '{' was read.
+func objectValue(d *json.Decoder) (any, error) {
+	o := &object{values: map[string]any{}}
+	for d.More() {
+		k, err := d.Token()
+		if err != nil {
+			return nil, err
+		}
+		v, err := value(d)
+		if err != nil {
+			return nil, err
+		}
+		o.set(k.(string), v)
+	}
+	_, err := d.Token()
+	return o, err
+}
+
+// listValue is the rest of a list, once its '[' was read.
+func listValue(d *json.Decoder) (any, error) {
+	l := []any{}
+	for d.More() {
+		v, err := value(d)
+		if err != nil {
+			return nil, err
+		}
+		l = append(l, v)
+	}
+	_, err := d.Token()
+	return l, err
 }
 
 // pyDumps writes a value as Python's json.dumps(ensure_ascii=False) does.
