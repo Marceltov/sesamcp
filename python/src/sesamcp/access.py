@@ -18,6 +18,8 @@ from typing import NamedTuple
 
 from key_value.aio.protocols import AsyncKeyValue
 
+STATIC_CLIENT_ID = "static"  # the client of a token the app checked itself (verify_static), not a sign-in
+
 
 class _Days(NamedTuple):
     default: int
