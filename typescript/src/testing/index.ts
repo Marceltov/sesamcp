@@ -20,7 +20,7 @@ import type { MailTexts, SignInMail } from "../signin/mail.js";
 export { mcpAs } from "../mcp/route.js";
 export { checkPeers } from "./peers.js";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- as Auth: any fields
+/** A Better Auth for a test: its settings, and the mails and log lines it produced; any user fields by default, as Auth. */
 export type FreshAuth<F extends UserFields = any> = {
   auth: Auth<F>;
   signIn: SignInSettings;
@@ -30,6 +30,7 @@ export type FreshAuth<F extends UserFields = any> = {
   logs: string[];
 };
 
+/** What a test may change of the instance freshAuth opens. */
 export type FreshAuthOptions<F extends UserFields = NoUserFields> = {
   /** Who may sign in (addresses and @domain entries); default `@example.com`. */
   allowed?: string[];
@@ -44,7 +45,7 @@ export type FreshAuthOptions<F extends UserFields = NoUserFields> = {
 };
 
 const TEXTS: Record<string, MailTexts> = {
-  en: { subject: (code) => `${code} is your sign-in code`, body: (code, link) => `Your code is ${code}${link ? `, or open ${link}` : ""}.` },
+  en: { subject: code => `${code} is your sign-in code`, body: (code, link) => `Your code is ${code}${link ? `, or open ${link}` : ""}.` },
 };
 
 /**
@@ -63,13 +64,17 @@ export async function freshAuth<const F extends UserFields = NoUserFields>(prefi
     baseUrl,
     file: join(dir, "auth.sqlite"),
     jwksUrl: `${baseUrl}/api/auth/jwks`,
-    allowed: (o.allowed ?? ["@example.com"]).map((a) => a.trim().toLowerCase()),
+    allowed: (o.allowed ?? ["@example.com"]).map(a => a.trim().toLowerCase()),
     providers: [],
     smtp: null,
-    mailer: async (m) => void mail.set(m.to, m),
+    mailer: async m => {
+      mail.set(m.to, m);
+    },
     devUser: null,
     passkey: { rpName: "Test App" },
-    log: (line) => void logs.push(line),
+    log: line => {
+      logs.push(line);
+    },
   };
   const auth = await openAuth<F>(signIn, { apiTokenPrefix: o.apiTokenPrefix ?? "test_", texts: o.texts ?? TEXTS, userFields: o.userFields });
   return { auth, signIn, mail, logs };
@@ -93,7 +98,9 @@ async function sessionCookie(auth: Auth, email: string): Promise<Cookie> {
   const found = await ctx.internalAdapter.findUserByEmail(address);
   const user = found?.user ?? (await ctx.internalAdapter.createUser({ email: address, name: address, emailVerified: true }, { method: "email-otp" }));
   const session = user ? await ctx.internalAdapter.createSession(user.id) : null;
-  if (!session) throw new SignInRefused(address);
+  if (!session) {
+    throw new SignInRefused(address);
+  }
   const { name, attributes } = ctx.authCookies.sessionToken;
   return { name, value: encodeURIComponent(`${session.token}.${await makeSignature(session.token, ctx.secret)}`), attributes };
 }
@@ -108,37 +115,45 @@ export async function signedInCookie(auth: Auth, email: string): Promise<string>
   return `${c.name}=${c.value}`;
 }
 
-const setCookie = (c: Cookie) =>
-  [
-    `${c.name}=${c.value}`,
-    `Path=${c.attributes.path ?? "/"}`,
-    "HttpOnly",
-    `SameSite=${c.attributes.sameSite ? c.attributes.sameSite.charAt(0).toUpperCase() + c.attributes.sameSite.slice(1) : "Lax"}`,
-    ...(c.attributes.secure ? ["Secure"] : []),
-    ...(c.attributes.maxAge ? [`Max-Age=${c.attributes.maxAge}`] : []),
-  ].join("; ");
+function setCookie(c: Cookie): string {
+  const same = c.attributes.sameSite || "lax";
+  const parts = [`${c.name}=${c.value}`, `Path=${c.attributes.path ?? "/"}`, "HttpOnly", `SameSite=${same.charAt(0).toUpperCase() + same.slice(1)}`];
+  if (c.attributes.secure) {
+    parts.push("Secure");
+  }
+  if (c.attributes.maxAge) {
+    parts.push(`Max-Age=${c.attributes.maxAge}`);
+  }
+  return parts.join("; ");
+}
 
 /**
  * GET <route>?email=…&next=/path: the end-to-end tests' way in. Signs the address in (it must be on the allowlist) and sends the browser
  * on to `next` (a path of this instance; `/` otherwise) with the session cookie set. Returns a handler only while `<PREFIX>_E2E=1` and
  * NODE_ENV is not `production`; otherwise `undefined`, so the app's route file exports no GET and the route does not exist. An address
- * the allowlist refuses answers 403; any other failure 500:
+ * the allowlist refuses answers 403; any other failure 500. In the app's app/api/test/sign-in/route.ts:
  *
- *     // app/api/test/sign-in/route.ts
  *     export const GET = testSignInRoute("MYAPP", auth);
  */
 export function testSignInRoute(prefix: string, getAuth: () => Auth | Promise<Auth>): ((req: Request) => Promise<Response>) | undefined {
-  if (process.env.NODE_ENV === "production") return undefined;
-  if (process.env[`${prefix}_E2E`] !== "1") return undefined;
-  return async (req) => {
+  if (process.env.NODE_ENV === "production") {
+    return undefined;
+  }
+  if (process.env[`${prefix}_E2E`] !== "1") {
+    return undefined;
+  }
+  return async req => {
     const query = new URL(req.url).searchParams;
     const email = query.get("email")?.trim();
-    if (!email) return Response.json({ error: "?email= is needed" }, { status: 400 });
+    if (!email) {
+      return Response.json({ error: "?email= is needed" }, { status: 400 });
+    }
     let cookie: Cookie;
     try {
       cookie = await sessionCookie(await getAuth(), email);
     } catch (e) {
-      return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: e instanceof SignInRefused ? 403 : 500 });
+      const status = e instanceof SignInRefused ? 403 : 500;
+      return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status });
     }
     return new Response(null, {
       status: 303,
@@ -174,6 +189,8 @@ export async function callTool(ctx: McpContext, who: Who, name: string, input: R
     }),
   });
   const body = (await (await mcpAs(req, ctx, who)).json()) as { result?: CallToolResult; error?: { message: string } };
-  if (!body.result) throw new Error(`${name}: ${body.error?.message ?? "no result"}`);
+  if (!body.result) {
+    throw new Error(`${name}: ${body.error?.message ?? "no result"}`);
+  }
   return body.result;
 }

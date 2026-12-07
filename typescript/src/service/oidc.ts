@@ -6,6 +6,7 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Oidc } from "./config.js";
 import { isObject } from "./credentials.js";
+import { withoutTrailingSlashes } from "./urls.js";
 
 /** The provider refused, or its answer could not be trusted. The message is safe to show. */
 export class OidcError extends Error {}
@@ -13,6 +14,7 @@ export class OidcError extends Error {}
 const ALGORITHMS = ["RS256", "ES256", "PS256"];
 const random = () => randomBytes(32).toString("base64url");
 
+/** The secrets of one sign-in at the provider: state, nonce, and the PKCE verifier with its challenge. */
 export const newRound = () => {
   const verifier = randomBytes(48).toString("base64url");
   return { state: random(), nonce: random(), verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
@@ -20,6 +22,7 @@ export const newRound = () => {
 
 type Metadata = { issuer: string; authorization_endpoint: string; token_endpoint: string; jwks_uri: string; userinfo_endpoint?: string };
 
+/** A request as `call` takes it. */
 export type CallInit = { method?: string; headers?: Record<string, string>; body?: string };
 
 /** `fetch`, except that it can leave a home-made certificate unchecked (verify_tls: false), which fetch can't. */
@@ -28,13 +31,15 @@ export const call = (url: string, init: CallInit, verifyTls: boolean): Promise<R
     const u = new URL(url);
     const go = u.protocol === "https:" ? httpsRequest : httpRequest;
     const options = { method: init.method ?? "GET", headers: init.headers ?? {}, timeout: 15_000, rejectUnauthorized: verifyTls };
-    const req = go(u, options, (res) => {
+    const req = go(u, options, res => {
       const chunks: Buffer[] = [];
       res.on("data", (c: Buffer) => chunks.push(c));
       res.on("error", fail);
       res.on("end", () => {
         const status = res.statusCode ?? 502;
-        done(new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), { status: status < 200 ? 502 : status }));
+        const body = [204, 205, 304].includes(status) ? null : Buffer.concat(chunks);
+        const shown = status < 200 ? 502 : status;
+        done(new Response(body, { status: shown }));
       });
     });
     req.on("timeout", () => req.destroy(new Error("timeout")));
@@ -42,6 +47,7 @@ export const call = (url: string, init: CallInit, verifyTls: boolean): Promise<R
     req.end(init.body);
   });
 
+/** A sign-in at an OpenID Connect provider: its metadata and keys, the authorization URL, and the code traded for verified claims. */
 export class OidcClient {
   private meta: Metadata | null = null;
   private keys: JWTVerifyGetKey | null = null;
@@ -54,7 +60,9 @@ export class OidcClient {
     try {
       const r = await this.call(url, { headers: { accept: "application/json", ...headers } });
       const data: unknown = r.ok ? await r.json() : null;
-      if (isObject(data)) return data;
+      if (isObject(data)) {
+        return data;
+      }
     } catch {
       // answered below, like a refusal
     }
@@ -63,14 +71,18 @@ export class OidcClient {
 
   private async metadata(): Promise<Metadata> {
     if (!this.meta) {
-      const data = await this.json(`${this.login.issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`, " could not be reached");
-      for (const key of ["issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"])
-        if (typeof data[key] !== "string") throw new OidcError(`${this.login.name}'s discovery document has no ${key}.`);
+      const data = await this.json(`${withoutTrailingSlashes(this.login.issuer)}/.well-known/openid-configuration`, " could not be reached");
+      for (const key of ["issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"]) {
+        if (typeof data[key] !== "string") {
+          throw new OidcError(`${this.login.name}'s discovery document has no ${key}.`);
+        }
+      }
       this.meta = data as Metadata;
     }
     return this.meta;
   }
 
+  /** The provider's authorization URL for this round, which sends the person back to `redirectUri`. */
   async authorizeUrl(round: { state: string; nonce: string; challenge: string }, redirectUri: string): Promise<string> {
     const u = new URL((await this.metadata()).authorization_endpoint);
     const query = {
@@ -83,7 +95,9 @@ export class OidcClient {
       code_challenge: round.challenge,
       code_challenge_method: "S256",
     };
-    for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
+    for (const [k, v] of Object.entries(query)) {
+      u.searchParams.set(k, v);
+    }
     return u.toString();
   }
 
@@ -106,13 +120,21 @@ export class OidcClient {
     }
     const tokens: unknown = await r.json().catch(() => null);
     const answer = isObject(tokens) ? tokens : {};
-    if (!r.ok) throw new OidcError(`${name} refused the sign-in (${typeof answer.error === "string" ? answer.error : r.status}).`);
-    if (typeof answer.id_token !== "string") throw new OidcError(`${name} sent no ID token.`);
+    if (!r.ok) {
+      throw new OidcError(`${name} refused the sign-in (${typeof answer.error === "string" ? answer.error : r.status}).`);
+    }
+    if (typeof answer.id_token !== "string") {
+      throw new OidcError(`${name} sent no ID token.`);
+    }
     const own = await this.verify(answer.id_token, nonce);
     const access = typeof answer.access_token === "string" ? answer.access_token : null;
-    if (!access || typeof meta.userinfo_endpoint !== "string") return { claims: own, access };
+    if (!access || typeof meta.userinfo_endpoint !== "string") {
+      return { claims: own, access };
+    }
     const info = await this.json(meta.userinfo_endpoint, "'s user info could not be read", { authorization: `Bearer ${access}` });
-    if (info.sub !== own.sub) throw new OidcError(`${name}'s user info is for another account.`);
+    if (info.sub !== own.sub) {
+      throw new OidcError(`${name}'s user info is for another account.`);
+    }
     return { claims: { ...info, ...own }, access };
   }
 
@@ -132,10 +154,14 @@ export class OidcClient {
         clockTolerance: 60,
         requiredClaims: ["exp", "iat", "sub"],
       });
-      if (payload.nonce !== nonce) throw new OidcError(`The sign-in at ${name} could not be verified (nonce).`);
+      if (payload.nonce !== nonce) {
+        throw new OidcError(`The sign-in at ${name} could not be verified (nonce).`);
+      }
       return payload;
     } catch (e) {
-      if (e instanceof OidcError) throw e;
+      if (e instanceof OidcError) {
+        throw e;
+      }
       throw new OidcError(`The sign-in at ${name} could not be verified (${e instanceof errors.JOSEError ? e.code : (e as Error).name}).`);
     }
   }

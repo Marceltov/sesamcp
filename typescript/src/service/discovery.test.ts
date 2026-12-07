@@ -16,7 +16,7 @@ const entry = (name: string, description: string, toolset = "t", annotations?: T
 
 test("search counts a word in the name twice and breaks ties by name", () => {
   const entries = [entry("b_queue", "nothing"), entry("a_queue", "nothing"), entry("print", "puts it in the queue"), entry("other", "nothing", "u")];
-  const names = (r: ReturnType<typeof search>) => [r.tools.map((t) => t.name), r.more];
+  const names = (r: ReturnType<typeof search>) => [r.tools.map(t => t.name), r.more];
   expect(names(search(entries, "Queue!", null, 10))).toEqual([["a_queue", "b_queue", "print"], 0]);
   expect(names(search(entries, "queue", null, 1))).toEqual([["a_queue"], 2]);
   expect(names(search(entries, "", "U", 10))).toEqual([["other"], 0]);
@@ -31,8 +31,8 @@ test("a tool is read, written or destroyed by its hints", () => {
 
 test("discovery lists the call tools that have something to call, and each calls only its kind", async () => {
   const d = discovery([entry("look", "x"), entry("stop", "x", "t", { destructiveHint: true })]);
-  expect(d.tools.map((t) => t.name)).toEqual(["search_tools", "call_read", "call_destructive"]);
-  expect(d.tools.find((t) => t.name === "call_destructive")!.annotations).toEqual({
+  expect(d.tools.map(t => t.name)).toEqual(["search_tools", "call_read", "call_destructive"]);
+  expect(d.tools.find(t => t.name === "call_destructive")!.annotations).toEqual({
     readOnlyHint: false,
     destructiveHint: true,
     idempotentHint: false,

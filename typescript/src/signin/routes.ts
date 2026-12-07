@@ -29,6 +29,7 @@ export async function clientNameFor(headers: Headers, clientId: string, auth: Au
   }
 }
 
+/** A refused sign-in: the provider it came from, if any, and the error's code. */
 export type RefusedSignIn = { provider: string | null; code: string };
 
 /**
@@ -39,7 +40,9 @@ export type RefusedSignIn = { provider: string | null; code: string };
  */
 export function refusedSignIn(query: { error?: string | string[]; provider?: string | string[] }, s: SignInSettings): RefusedSignIn | null {
   const code = typeof query.error === "string" ? query.error : undefined;
-  if (!code) return null;
-  const known = typeof query.provider === "string" ? s.providers.find((p) => p.id === query.provider) : undefined;
+  if (!code) {
+    return null;
+  }
+  const known = typeof query.provider === "string" ? s.providers.find(p => p.id === query.provider) : undefined;
   return { provider: known?.label ?? null, code: OAUTH_CODE.test(code) ? code : "unknown_error" };
 }

@@ -50,10 +50,12 @@ const build = (base: string, db: NonNullable<BetterAuthOptions["database"]>, sec
     ],
   });
 
+/** Better Auth as this server's OAuth authorization server. */
 export type Auth = ReturnType<typeof build>;
+/** A person's grant as stored; `linked` when it holds a key they linked through the form, which their next sign-in keeps. */
 export type Stored = { grant: Grant; linked: boolean };
 
-// Browser-based MCP clients call these from another origin. None of them reads a cookie, so any origin may.
+/** Browser-based MCP clients call these from another origin. None of them reads a cookie, so any origin may. */
 export const CORS = { "access-control-allow-origin": "*" };
 // What the metadata names but isn't served: introspection needs a confidential client, which no MCP client is.
 const UNSERVED = ["introspection_endpoint", "introspection_endpoint_auth_methods_supported", "introspection_endpoint_auth_signing_alg_values_supported"];
@@ -75,7 +77,7 @@ function registrable(text: string): boolean {
   try {
     const { client_name: name, redirect_uris: uris } = JSON.parse(text) as Record<string, unknown>;
     const named = name === undefined || (typeof name === "string" && printable(name));
-    return named && Array.isArray(uris) && uris.length > 0 && uris.length <= 5 && uris.every((u) => typeof u === "string" && u.length <= 512);
+    return named && Array.isArray(uris) && uris.length > 0 && uris.length <= 5 && uris.every(u => typeof u === "string" && u.length <= 512);
   } catch {
     return false;
   }
@@ -87,6 +89,7 @@ const sameGrant = (a: Grant, b: Grant): boolean =>
 
 const hostOf = (uri: string): string => (URL.canParse(uri) ? new URL(uri).host || uri : uri);
 
+/** The OAuth authorization server MCP clients sign in through, and the grants it keeps per person: issued, renewed, revoked. */
 export class OAuth {
   /** login.app: where the app's credential is renewed. */
   private readonly app: AppClient | null;
@@ -106,6 +109,7 @@ export class OAuth {
     this.app = config.service.login.app ? new AppClient(config.service.login.app) : null;
   }
 
+  /** Opens auth.sqlite under `dir`: a changed MCP_OAUTH_SECRET signs everyone out, and expired logins are swept daily. */
   static async open(config: Config, dir: string, hooks: Hooks, log: Log): Promise<OAuth> {
     mkdirSync(dir, { recursive: true });
     const db = new Database(join(dir, "auth.sqlite"));
@@ -122,34 +126,49 @@ export class OAuth {
     }
     const o = new OAuth(auth, new Store(db, config.secret), config.baseUrl, hooks, log, config);
     await o.sweep();
-    setInterval(() => void o.sweep().catch((e: Error) => log(`sweep: ${e.message}`)), DAY).unref();
+    setInterval(() => {
+      o.sweep().catch((e: Error) => log(`sweep: ${e.message}`));
+    }, DAY).unref();
     return o;
   }
 
   // -- the routes a client passes through ------------------------------------------------------
 
+  /** The WWW-Authenticate header that sends a client without a valid token to the metadata. */
   readonly challenge = () => `Bearer resource_metadata="${this.base}/.well-known/oauth-protected-resource/mcp"`;
 
   /** RFC 9728, RFC 8414 and the OAuth endpoints; null for a path that is none of them. Better Auth's other routes stay closed. */
   async route(req: Request): Promise<Response | null> {
     const path = new URL(req.url).pathname;
     if (/^\/\.well-known\/oauth-(protected-resource(\/mcp)?|authorization-server(\/api\/auth)?)$/.test(path)) {
-      if (req.method === "OPTIONS") return preflight("GET");
-      if (req.method !== "GET") return refused(405, "method not allowed");
+      if (req.method === "OPTIONS") {
+        return preflight("GET");
+      }
+      if (req.method !== "GET") {
+        return refused(405, "method not allowed");
+      }
       return path.includes("protected") ? this.resource() : this.metadata(req);
     }
-    if (!OPEN.test(path)) return null;
+    if (!OPEN.test(path)) {
+      return null;
+    }
     const cross = !path.endsWith("/authorize");
-    if (req.method === "OPTIONS") return cross ? preflight("GET, POST") : refused(405, "method not allowed");
+    if (req.method === "OPTIONS") {
+      return cross ? preflight("GET, POST") : refused(405, "method not allowed");
+    }
     let pass = req;
     let text = "";
     if (req.method === "POST") {
       text = await req.text();
-      if (path.endsWith("/register") && !registrable(text)) return refused(400, "invalid_client_metadata");
+      if (path.endsWith("/register") && !registrable(text)) {
+        return refused(400, "invalid_client_metadata");
+      }
       pass = new Request(req.url, { method: "POST", headers: req.headers, body: text });
     }
     const res = path.endsWith("/revoke") ? await this.revoke(pass, text) : await this.auth.handler(pass);
-    if (!cross) return res;
+    if (!cross) {
+      return res;
+    }
     const out = new Response(res.body, res);
     out.headers.set("access-control-allow-origin", "*");
     return out;
@@ -163,7 +182,9 @@ export class OAuth {
   private async metadata(req: Request): Promise<Response> {
     const res = await oauthProviderAuthServerMetadata(this.auth)(req);
     const body = (await res.json()) as Record<string, unknown>;
-    for (const k of UNSERVED) delete body[k];
+    for (const k of UNSERVED) {
+      delete body[k];
+    }
     return Response.json(body, { status: res.status, headers: CORS });
   }
 
@@ -196,16 +217,22 @@ export class OAuth {
   async grantOf(authorization: string | null): Promise<Grant | null> {
     const value = authorization?.trim() ?? "";
     const [scheme, rest] = value.includes(" ") ? [value.slice(0, value.indexOf(" ")), value.slice(value.indexOf(" ")).trim()] : ["bearer", value];
-    if (scheme.toLowerCase() !== "bearer" || !rest) return null;
+    if (scheme.toLowerCase() !== "bearer" || !rest) {
+      return null;
+    }
     let issuer: unknown;
     try {
       issuer = decodeJwt(rest).iss;
     } catch {
       // No JWT: none of ours.
     }
-    if (issuer !== `${this.base}/api/auth`) return this.hooks.raw(rest);
+    if (issuer !== `${this.base}/api/auth`) {
+      return this.hooks.raw(rest);
+    }
     const c = await this.claims(rest);
-    if (!c || !(await connected(this.auth, c.person, c.client, c.issuedAt))) return null;
+    if (!c || !(await connected(this.auth, c.person, c.client, c.issuedAt))) {
+      return null;
+    }
     const grant = this.store.get<Stored>("grants", c.person)?.grant ?? null;
     return grant && due(grant) ? this.renewed(c.person) : grant;
   }
@@ -225,7 +252,9 @@ export class OAuth {
    */
   private async renew(person: string): Promise<Grant | null> {
     const stored = this.store.get<Stored>("grants", person);
-    if (!stored || !due(stored.grant)) return stored?.grant ?? null;
+    if (!stored || !due(stored.grant)) {
+      return stored?.grant ?? null;
+    }
     if (!this.app) {
       // login.oidc.credential.renew: made again before it ends; when it can't be, used as it is (the app decides, and a refusal makes it again)
       let grant: Grant | null = null;
@@ -234,7 +263,9 @@ export class OAuth {
       } catch (e) {
         this.log(`the credential could not be made again: ${(e as Error).message}`);
       }
-      if (!grant) return stored.grant;
+      if (!grant) {
+        return stored.grant;
+      }
       this.store.put("grants", person, { ...stored, grant });
       return grant;
     }
@@ -245,7 +276,9 @@ export class OAuth {
         grant = this.hooks.renew(stored.grant, await this.app.refresh(refresh));
       } catch (e) {
         this.log(`the app's credential could not be renewed: ${(e as Error).message}`);
-        if (!(e instanceof AppRefused || e instanceof LoginRejected)) return null;
+        if (!(e instanceof AppRefused || e instanceof LoginRejected)) {
+          return null;
+        }
       }
     }
     if (!grant) {
@@ -271,8 +304,13 @@ export class OAuth {
 
   private async remint(person: string, refused: Grant): Promise<Grant | null> {
     const stored = this.store.get<Stored>("grants", person);
-    if (!stored) return null;
-    if (!sameGrant(stored.grant, refused)) return stored.grant; // another call made it again meanwhile
+    if (!stored) {
+      return null;
+    }
+    // another call made it again meanwhile
+    if (!sameGrant(stored.grant, refused)) {
+      return stored.grant;
+    }
     let grant: Grant | null;
     try {
       grant = await this.hooks.remint(stored.grant);
@@ -280,7 +318,9 @@ export class OAuth {
       this.log(`the credential could not be made again: ${(e as Error).message}`);
       return null;
     }
-    if (grant) this.store.put("grants", person, { ...stored, grant });
+    if (grant) {
+      this.store.put("grants", person, { ...stored, grant });
+    }
     return grant;
   }
 
@@ -292,10 +332,16 @@ export class OAuth {
     const form = new URLSearchParams(text);
     const token = form.get("token") ?? "";
     const { adapter } = await this.auth.$context;
+    /** A refresh token's row: whose it is, and for which client. */
     type Row = { userId: string; clientId: string };
     const hashed = createHash("sha256").update(token).digest("base64url");
     const row = token ? ((await adapter.findOne({ model: "oauthRefreshToken", where: [{ field: "token", value: hashed }] })) as Row | null) : null;
-    const of = row ? { person: row.userId, client: row.clientId } : token ? await this.claims(token) : null;
+    let of: { person: string; client: string } | null = null;
+    if (row) {
+      of = { person: row.userId, client: row.clientId };
+    } else if (token) {
+      of = await this.claims(token);
+    }
 
     const basic = /^basic (.*)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
     const caller = basic ? decodeURIComponent(Buffer.from(basic, "base64").toString().split(":")[0]!) : form.get("client_id");
@@ -303,18 +349,25 @@ export class OAuth {
     const error = res.ok ? null : ((await res.clone().json().catch(() => null)) as { error?: string } | null)?.error; // prettier-ignore
     const checked = res.ok || error === "unsupported_token_type"; // the caller is the client it says it is
     const mine = of && of.client === caller && (!form.get("client_id") || form.get("client_id") === caller);
-    if (checked && mine) await this.end(of.person, true);
+    if (checked && of && mine) {
+      await this.end(of.person, true);
+    }
     return checked ? new Response(null, { status: 200 }) : res;
   }
 
   private async end(person: string, atTheApp: boolean): Promise<void> {
     const { adapter } = await this.auth.$context;
     const rows = (await adapter.findMany({ model: "oauthConsent", where: [{ field: "userId", value: person }] })) as { id: string }[];
-    for (const r of rows) await revokeConnection(this.auth, person, String(r.id));
+    for (const r of rows) {
+      await revokeConnection(this.auth, person, String(r.id));
+    }
     const stored = this.store.take<Stored>("grants", person);
     await adapter.deleteMany({ model: "session", where: [{ field: "userId", value: person }] });
     await adapter.deleteMany({ model: "user", where: [{ field: "id", value: person }] });
-    if (!atTheApp || !stored || stored.linked) return; // a linked key is the next sign-in's
+    // a linked key is the next sign-in's
+    if (!atTheApp || !stored || stored.linked) {
+      return;
+    }
     // The connection is gone already; a failed clean-up only leaves a stray credential.
     await this.hooks.revoke(stored.grant).catch((e: Error) => this.log(`revoke at the app failed: ${e.name}`));
   }
@@ -326,7 +379,9 @@ export class OAuth {
     const users = (await adapter.findMany({ model: "user", where: [{ field: "createdAt", value: old, operator: "lt" }], limit: 100_000 })) as { id: string }[];
     for (const { id } of users) {
       const tokens = (await adapter.findMany({ model: "oauthRefreshToken", where: [{ field: "userId", value: id }] })) as { expiresAt: Date }[];
-      if (!tokens.some((t) => new Date(t.expiresAt) > new Date())) await this.end(id, false);
+      if (!tokens.some(t => new Date(t.expiresAt) > new Date())) {
+        await this.end(id, false);
+      }
     }
   }
 
@@ -334,7 +389,9 @@ export class OAuth {
 
   /** The authorize request the OAuth server signed for the page, or null when it isn't one, was changed or is too old. */
   async signed(params: URLSearchParams): Promise<string | null> {
-    if (!params.has("sig")) return null;
+    if (!params.has("sig")) {
+      return null;
+    }
     const query = params.toString();
     return (await verifyOAuthQueryParams(query, (await this.auth.$context).secret)) ? query : null;
   }
@@ -346,7 +403,10 @@ export class OAuth {
     const c = await this.auth.api.getOAuthClientPublicPrelogin({ body: { client_id: id, oauth_query: query } }).catch(() => null);
     const redirectHost = hostOf(q.get("redirect_uri") ?? "");
     const name = c?.client_name;
-    return c ? { name: typeof name === "string" && name && printable(name) ? name : redirectHost, redirectHost } : null;
+    if (!c) {
+      return null;
+    }
+    return { name: typeof name === "string" && name && printable(name) ? name : redirectHost, redirectHost };
   }
 
   /** Where the browser takes a code to the client, after an accepted login; null when the request expired meanwhile. */
@@ -360,7 +420,9 @@ export class OAuth {
     const session = await internalAdapter.createSession(id, false);
     const cookie = `${authCookies.sessionToken.name}=${session.token}.${await makeSignature(session.token, secret)}`;
     const r = await this.auth.api.oauth2Consent({ body: { accept: true, oauth_query: query }, headers: new Headers({ cookie }) }).catch(() => null);
-    if (r?.url) return r.url;
+    if (r?.url) {
+      return r.url;
+    }
     await this.end(id, false);
     return null;
   }

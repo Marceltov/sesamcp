@@ -7,7 +7,15 @@ import { plainName, uploadOwner, Uploads, type NewUpload } from "./index.js";
 let now = 0;
 let dir = "";
 let uploads: Uploads;
-const open = (o: object = {}) => new Uploads({ dir, url: (t) => `https://x.test/uploads/${t}`, maxBytes: 100, ttlSeconds: 60, now: () => now, ...o });
+const open = (o: object = {}) =>
+  new Uploads({
+    dir,
+    url: t => `https://x.test/uploads/${t}`,
+    maxBytes: 100,
+    ttlSeconds: 60,
+    now: () => now,
+    ...o,
+  });
 beforeEach(() => {
   now = Date.UTC(2026, 10, 29);
   dir = join(mkdtempSync(join(process.env.DATA_DIR!, "up-")), "waiting");
@@ -16,14 +24,18 @@ beforeEach(() => {
 
 async function create(size?: number): Promise<NewUpload> {
   const made = await uploads.create("ada", { filename: "a.3mf", size });
-  if ("error" in made) throw new Error(made.error);
+  if ("error" in made) {
+    throw new Error(made.error);
+  }
   return made;
 }
 const put = (u: NewUpload, body: string | ReadableStream = "hello") =>
   uploads.receive(new Request(u.upload_url, { method: "PUT", body, duplex: "half" } as RequestInit), u.upload_url.split("/").at(-1)!);
 const take = async (u: NewUpload) => uploads.take("ada", [u.upload_id]);
+/** Waits until the event loop has run what was waiting. */
+const tick = () => new Promise(go => setImmediate(go));
 
-describe("Uploads", () => {
+describe("Uploads over time", () => {
   it("expires, with its file", async () => {
     const [sent, waiting] = [await create(), await create()];
     expect((await put(sent)).status).toBe(201);
@@ -39,7 +51,9 @@ describe("Uploads", () => {
     const u = await create();
     await put(u);
     const taken = await take(u);
-    if ("error" in taken) throw new Error(taken.error);
+    if ("error" in taken) {
+      throw new Error(taken.error);
+    }
     expect(await take(u)).toEqual({ error: `upload ${u.upload_id} is in use` });
     now += 60_000;
     await create();
@@ -53,8 +67,8 @@ describe("Uploads", () => {
   it("forgets a body that breaks off, and takes the file again", async () => {
     const u = await create();
     const broken = new ReadableStream({
-      start: (c) => c.enqueue(new Uint8Array(50)),
-      pull: (c) => c.error(new Error("gone")),
+      start: c => c.enqueue(new Uint8Array(50)),
+      pull: c => c.error(new Error("gone")),
     });
     expect((await put(u, broken)).status).toBe(400);
     expect(readdirSync(dir)).toEqual([]);
@@ -64,7 +78,9 @@ describe("Uploads", () => {
   it("drops a body that never ends once the time is up", async () => {
     uploads = open({ ttlSeconds: 0.05, now: Date.now });
     const u = await create();
-    const endless = new ReadableStream({ start: (c) => c.enqueue(new Uint8Array(10)) });
+    const endless = new ReadableStream({
+      start: c => c.enqueue(new Uint8Array(10)),
+    });
     expect((await put(u, endless)).status).toBe(404);
     expect(uploads.open).toBe(0);
     expect(readdirSync(dir)).toEqual([]);
@@ -73,12 +89,16 @@ describe("Uploads", () => {
   it("takes no part of a file when the timer is ahead of the clock", async () => {
     uploads = open({ ttlSeconds: 0.05 }); // the clock stands still, the timer doesn't
     const u = await create();
-    const endless = new ReadableStream({ start: (c) => c.enqueue(new Uint8Array(10)) });
+    const endless = new ReadableStream({
+      start: c => c.enqueue(new Uint8Array(10)),
+    });
     expect((await put(u, endless)).status).toBe(404);
     expect(await take(u)).toHaveProperty("error");
     expect(readdirSync(dir)).toEqual([]);
   });
+});
 
+describe("Uploads, one file at a time", () => {
   it("keeps a file that comes the moment another was refused", async () => {
     let met = 0;
     for (let i = 0; i < 200 || (met === 0 && i < 5000); i++) {
@@ -87,13 +107,15 @@ describe("Uploads", () => {
       let next = 409;
       const until = performance.now() + 3000; // a busy disk may take its time
       for (let n = 0; next === 409 && performance.now() < until; n++) {
-        await new Promise((go) => setImmediate(go));
+        await tick();
         next = (await put(u)).status;
-        if (n > 0 && next === 201) met++;
+        met += Number(n > 0 && next === 201);
       }
       expect([(await refused).status, next]).toEqual([400, 201]);
       const t = await take(u);
-      if ("error" in t) throw new Error(t.error);
+      if ("error" in t) {
+        throw new Error(t.error);
+      }
       expect(existsSync(t.files[0]!.path)).toBe(true);
       await t.done(true);
     }
@@ -104,7 +126,7 @@ describe("Uploads", () => {
     const u = await create();
     let end = () => {};
     const slow = new ReadableStream({
-      start: (c) => {
+      start: c => {
         c.enqueue(new Uint8Array(10));
         end = () => c.close();
       },
@@ -123,7 +145,9 @@ describe("Uploads", () => {
       const more = await create();
       expect((await put(more, "x")).status).toBe(503);
       const taken = await take(u);
-      if ("error" in taken) throw new Error(taken.error);
+      if ("error" in taken) {
+        throw new Error(taken.error);
+      }
       await taken.done(true);
       expect((await put(more, "x")).status).toBe(201);
       now += 60_000;
@@ -157,7 +181,9 @@ describe("what is not the sender's fault", () => {
     mkdirSync(blocker);
     await expect(put(u, made)).rejects.toThrow();
     const { rmdirSync } = await import("node:fs");
-    if (existsSync(blocker)) rmdirSync(blocker);
+    if (existsSync(blocker)) {
+      rmdirSync(blocker);
+    }
     expect((await put(u, made)).status).toBe(201);
   });
 });
@@ -176,15 +202,17 @@ describe("room", () => {
       ["a", "3"],
       ["b", "1"],
     ] as const)
-      // prettier-ignore
-      told.push((await put(u, (await u.create(owner(who, client), { filename: "f" })) as NewUpload)).status);
+    // prettier-ignore
+    {told.push((await put(u, (await u.create(owner(who, client), { filename: "f" })) as NewUpload)).status);}
     expect(told).toEqual([201, 201, 503, 201]);
   });
 
   it("all of them together take no more than all of it", async () => {
     const u = open({ maxTotalBytes: 250 });
     const told = [];
-    for (const who of ["a", "b", "c"]) told.push((await put(u, (await u.create(owner(who, "1"), { filename: "f" })) as NewUpload)).status);
+    for (const who of ["a", "b", "c"]) {
+      told.push((await put(u, (await u.create(owner(who, "1"), { filename: "f" })) as NewUpload)).status);
+    }
     expect(told).toEqual([201, 201, 503]);
   });
 
@@ -210,7 +238,9 @@ describe("making room", () => {
     const u = open({ maxTotalBytes: 400 });
     const first = await make(u, "a");
     expect((await u.receive(new Request(first.upload_url, { method: "PUT", body: "x".repeat(100) }), url(first))).status).toBe(201);
-    for (const who of ["a", "b", "b", "c", "d"]) expect(await send(u, who)).toBe(201);
+    for (const who of ["a", "b", "b", "c", "d"]) {
+      expect(await send(u, who)).toBe(201);
+    }
     expect(existsSync(join(dir, first.upload_id))).toBe(false);
     expect(readdirSync(dir)).toHaveLength(4);
     expect(await send(u, "e")).toBe(503); // everyone holds one
@@ -220,9 +250,11 @@ describe("making room", () => {
   it("a body that dawdles makes room too", async () => {
     const u = open({ maxTotalBytes: 200 });
     const slow = await make(u, "a");
-    const body = new ReadableStream({ start: (c) => c.enqueue(new Uint8Array(99)) });
+    const body = new ReadableStream({
+      start: c => c.enqueue(new Uint8Array(99)),
+    });
     const waiting = u.receive(new Request(slow.upload_url, { method: "PUT", body, duplex: "half" } as RequestInit), url(slow));
-    await new Promise((go) => setTimeout(go, 50));
+    await new Promise(go => setTimeout(go, 50));
     expect(await send(u, "b", 60)).toBe(201);
     expect(await send(u, "c", 60)).toBe(201);
     expect((await waiting).status).toBe(503);

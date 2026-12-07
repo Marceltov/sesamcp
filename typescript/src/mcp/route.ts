@@ -33,9 +33,27 @@ export type McpContext = {
 /** The MCP protocol version the endpoint speaks. */
 export const PROTOCOL = "2026-07-28";
 
+/**
+ * A refusal is its message; its guidance, if any, follows as the second content item and in structuredContent (which MCP does not check
+ * against the output schema for an error), so a client reading either finds it.
+ */
+function refusedResult(refused: string, guidance: string[]): CallToolResult {
+  if (!guidance.length) {
+    return { isError: true, content: [{ type: "text", text: refused }] };
+  }
+  return {
+    isError: true,
+    structuredContent: { error: refused, guidance },
+    content: [
+      { type: "text", text: refused },
+      { type: "text", text: JSON.stringify({ guidance }) },
+    ],
+  };
+}
+
 function serverFor(ctx: McpContext, who: Who): McpServer {
   const s = new McpServer(ctx.serverInfo, { instructions: ctx.instructions });
-  for (const t of ctx.tools)
+  for (const t of ctx.tools) {
     s.registerTool(
       t.name,
       { description: t.description, inputSchema: t.inputSchema, outputSchema: t.outputSchema, annotations: t.annotations },
@@ -49,18 +67,7 @@ function serverFor(ctx: McpContext, who: Who): McpServer {
         }
         const refused = refusalOf(r);
         if (refused !== null) {
-          // A refusal is its message; its guidance, if any, follows as the second content item and in structuredContent (which MCP does not
-          // check against the output schema for an error), so a client reading either finds it.
-          const guidance = refusalGuidanceOf(r);
-          if (!guidance.length) return { isError: true, content: [{ type: "text", text: refused }] };
-          return {
-            isError: true,
-            structuredContent: { error: refused, guidance },
-            content: [
-              { type: "text", text: refused },
-              { type: "text", text: JSON.stringify({ guidance }) },
-            ],
-          };
+          return refusedResult(refused, refusalGuidanceOf(r));
         }
         const more = t.content ? await t.content(r as Guided<Record<string, unknown>>, who) : [];
         return {
@@ -69,18 +76,19 @@ function serverFor(ctx: McpContext, who: Who): McpServer {
         };
       },
     );
+  }
   return s;
 }
 
 type WhoAuth = AuthInfo & { extra: Who };
 
 // One handler per context: an app passes the same context object on every request. The server itself is built per request, for its caller.
-const handlers = new WeakMap<McpContext, ReturnType<typeof createMcpHandler>>();
+const HANDLERS = new WeakMap<McpContext, ReturnType<typeof createMcpHandler>>();
 function handlerFor(ctx: McpContext) {
-  let h = handlers.get(ctx);
+  let h = HANDLERS.get(ctx);
   if (!h) {
     h = createMcpHandler(({ authInfo }) => serverFor(ctx, (authInfo as WhoAuth).extra), { legacy: "reject", maxRequestBodySize: ctx.maxBytes ?? 1024 * 1024 });
-    handlers.set(ctx, h);
+    HANDLERS.set(ctx, h);
   }
   return h;
 }
@@ -98,15 +106,21 @@ const rpcError = (status: number, message: string, headers?: Record<string, stri
  */
 export async function whoFor(ctx: McpContext, person: string, clientId: string, issuedAt: number | undefined): Promise<Who | string> {
   const p = ctx.person ? await ctx.person(person) : await allowedPerson(ctx.signIn, ctx.auth as Auth, person);
-  if (!p) return "this person no longer exists or is no longer allowed to sign in";
-  if (!(await connected(ctx.auth, person, clientId, issuedAt))) return "this connection was revoked";
+  if (!p) {
+    return "this person no longer exists or is no longer allowed to sign in";
+  }
+  if (!(await connected(ctx.auth, person, clientId, issuedAt))) {
+    return "this connection was revoked";
+  }
   return { actor: `${p.email} via ${await clientName(ctx.auth, clientId)}`, person: p.id, clientId, base: ctx.signIn.baseUrl };
 }
 
 /** The answer to a browser page of another site (the SDK doesn't check Origin); null when the request is ours or no browser's. */
 function foreignOrigin(req: Request, base: string): Response | null {
   const origin = req.headers.get("origin");
-  if (origin === null) return null;
+  if (origin === null) {
+    return null;
+  }
   let from: string | null = null;
   try {
     from = new URL(origin).origin;
@@ -124,21 +138,28 @@ function foreignOrigin(req: Request, base: string): Response | null {
 export async function authenticate(req: Request, ctx: McpContext): Promise<Who | Response> {
   const base = ctx.signIn.baseUrl;
   const foreign = foreignOrigin(req, base);
-  if (foreign) return foreign;
+  if (foreign) {
+    return foreign;
+  }
   let who: Who | string = "invalid token";
   const checked = await requireMcpAuth(
     ctx.auth as Auth,
     async (_req, claims) => {
-      const clientId = typeof claims.azp === "string" ? claims.azp : typeof claims.client_id === "string" ? claims.client_id : null;
-      if (typeof claims.sub === "string" && clientId) who = await whoFor(ctx, claims.sub, clientId, claims.iat);
+      const clientId = [claims.azp, claims.client_id].find((v): v is string => typeof v === "string") ?? null;
+      if (typeof claims.sub === "string" && clientId) {
+        who = await whoFor(ctx, claims.sub, clientId, claims.iat);
+      }
       return new Response(null, { status: 204 });
     },
     { resource: `${base}/mcp`, jwksUrl: ctx.signIn.jwksUrl },
   )(req);
-  if (checked.status !== 204) return checked;
-  return typeof who === "string"
-    ? rpcError(401, who, { "www-authenticate": `Bearer error="invalid_token", resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` })
-    : who;
+  if (checked.status !== 204) {
+    return checked;
+  }
+  if (typeof who === "string") {
+    return rpcError(401, who, { "www-authenticate": `Bearer error="invalid_token", resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` });
+  }
+  return who;
 }
 
 /** POST /mcp: answers for whoever `authenticate` finds, or with its refusal. */

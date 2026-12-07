@@ -14,7 +14,7 @@ export async function apiTokenClaims(req: Request, auth: AnyAuth, signIn: { base
       verifyOptions: { issuer: `${signIn.baseUrl}/api/auth`, audience: `${signIn.baseUrl}/api/v1` },
       ...(signIn.jwksUrl ? { jwksUrl: signIn.jwksUrl } : { jwksFetch: () => auth.api.getJwks() }),
     });
-    const clientId = typeof claims.azp === "string" ? claims.azp : typeof claims.client_id === "string" ? claims.client_id : null;
+    const clientId = [claims.azp, claims.client_id].find((v): v is string => typeof v === "string") ?? null;
     return typeof claims.sub === "string" && clientId ? { person: claims.sub, clientId, issuedAt: claims.iat } : null;
   } catch {
     return null;

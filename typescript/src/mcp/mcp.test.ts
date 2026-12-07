@@ -3,7 +3,7 @@
 // carries `guidance`. Better Auth runs for real behind the sign-in test server (../signin/testing.ts), and each client signs in through the
 // whole OAuth dance, so the tokens here are the ones an MCP client holds. Two fixture tools stand in for an app's.
 import { afterAll, beforeAll, expect, test } from "vitest";
-import * as z from "zod";
+import { z } from "zod";
 import { personOf } from "../signin/person.js";
 import { cookieOf, oauthFor, signIn, startHarness, type Harness } from "../signin/testing.js";
 import { createApiToken } from "../tokens/index.js";
@@ -14,45 +14,47 @@ import { refusalGuidanceOf, refusalOf } from "./tools.js";
 const V = "2026-07-28";
 const META = { "io.modelcontextprotocol/clientInfo": { name: "t", version: "0" }, "io.modelcontextprotocol/clientCapabilities": {} };
 
-const whoami = defineTool({
+const WHOAMI = defineTool({
   name: "whoami",
   description: "Who this call acts for.",
   input: z.object({ shout: z.boolean().default(false) }),
   output: z.object({ actor: z.string(), person: z.string() }),
   annotations: { readOnlyHint: true },
-  handle: async ({ shout }, who) => ({
-    actor: shout ? who.actor.toUpperCase() : who.actor,
-    person: who.person,
-    guidance: [`Show the user ${who.base}/settings to see their connections.`],
-  }),
+  handle: async ({ shout }, who) => {
+    const actor = shout ? who.actor.toUpperCase() : who.actor;
+    return { actor, person: who.person, guidance: [`Show the user ${who.base}/settings to see their connections.`] };
+  },
 });
 
-const echo = defineTool({
+const ECHO = defineTool({
   name: "echo",
   description: "Says the text back; refuses an empty one, and a lone question mark with guidance.",
   input: z.object({ text: z.string() }),
   output: z.object({ text: z.string() }),
-  handle: async ({ text }) =>
-    text === "?"
-      ? refuse("a question mark is no text", { guidance: ["Ask the user what to say.", "Then call echo with their words."] })
-      : text
-        ? { text, guidance: [`Said "${text}".`] }
-        : refuse("nothing to say"),
+  handle: async ({ text }) => {
+    if (text === "?") {
+      return refuse("a question mark is no text", { guidance: ["Ask the user what to say.", "Then call echo with their words."] });
+    }
+    if (!text) {
+      return refuse("nothing to say");
+    }
+    return { text, guidance: [`Said "${text}".`] };
+  },
 });
 
 let h: Harness;
 let ctx: McpContext;
-const logged: string[] = [];
+const LOGGED: string[] = [];
 
 beforeAll(async () => {
   h = await startHarness(["ada@example.com", "anna@example.com", "leaver@example.com", "gone@example.com"]);
   ctx = {
     auth: h.auth,
     signIn: h.settings,
-    tools: [whoami, echo],
+    tools: [WHOAMI, ECHO],
     serverInfo: { name: "test-app", version: "0.0.1" },
     instructions: "A test app.",
-    log: (line) => void logged.push(line),
+    log: line => void LOGGED.push(line),
   };
 });
 
@@ -100,7 +102,7 @@ const personId = async (email: string) => (await personOf(new Headers({ cookie: 
 
 test("toolsActAsPersonViaClient", async () => {
   const ada = await client();
-  expect((await ada.list()).map((t) => t.name).sort()).toEqual(["echo", "whoami"]);
+  expect((await ada.list()).map(t => t.name).sort()).toEqual(["echo", "whoami"]);
   const me = await ada.call("whoami");
   expect(me.status).toBe(200);
   expect(me.result!.structuredContent).toEqual({
@@ -141,7 +143,9 @@ test("noTokenGetsTheWayToSignIn", async () => {
 
 test("apiTokenRefusedOnMcp", async () => {
   const key = await createApiToken(h.auth, await personId("ada@example.com"), { name: "script", scope: "read+write" });
-  if ("error" in key) throw new Error(key.error);
+  if ("error" in key) {
+    throw new Error(key.error);
+  }
   expect((await rpc("tools/list", {}, { authorization: `Bearer ${key.token}` })).status).toBe(401);
   expect((await rpc("tools/list", {}, { "x-api-key": key.token })).status).toBe(401);
   // An OAuth token issued for /api/v1 is no /mcp token either.
@@ -163,7 +167,7 @@ test("revokedConnectionRefused", async () => {
   const me = await personId("ada@example.com");
   const annaId = await personId("anna@example.com");
   const mine = await connections(h.auth, me);
-  const c = mine.find((x) => x.client_id === ada.clientId)!;
+  const c = mine.find(x => x.client_id === ada.clientId)!;
   expect(c).toMatchObject({ client_name: "Claude" });
   // Only the person who allowed a client revokes it.
   expect(await revokeConnection(h.auth, annaId, c.id)).toEqual({ ok: false, error: "no such connection" });
@@ -173,7 +177,7 @@ test("revokedConnectionRefused", async () => {
   const refused = await rpc("tools/list", {}, ada.auth);
   expect(refused.status).toBe(401);
   expect(await refused.text()).toContain("this connection was revoked");
-  expect((await connections(h.auth, me)).map((x) => x.id)).not.toContain(c.id);
+  expect((await connections(h.auth, me)).map(x => x.id)).not.toContain(c.id);
   expect((await other.call("whoami")).status).toBe(200);
   expect((await anna.call("whoami")).status).toBe(200);
   expect(await revokeConnection(h.auth, me, c.id)).toEqual({ ok: false, error: "no such connection" });
@@ -210,7 +214,7 @@ test("outputSchemaHasGuidance", async () => {
     expect(t.outputSchema.required, t.name).toContain("guidance");
     expect(t.outputSchema.properties.next, t.name).toBeUndefined();
   }
-  expect(tools.find((t) => t.name === "whoami")!.annotations).toMatchObject({ readOnlyHint: true });
+  expect(tools.find(t => t.name === "whoami")!.annotations).toMatchObject({ readOnlyHint: true });
   // Sesamcp adds guidance; a tool that declares it itself is a mistake caught when it is defined.
   expect(() =>
     defineTool({
@@ -261,18 +265,18 @@ test("toolErrorLoggedNotLeaked", async () => {
   });
   const ada = await client();
   const withBoom: McpContext = { ...ctx, tools: [boom, ...ctx.tools] };
-  logged.length = 0;
+  LOGGED.length = 0;
   const r = await rpc("tools/call", { name: "boom", arguments: {} }, ada.auth, withBoom);
   expect(r.status).toBe(200);
   const result = ((await r.json()) as { result: Result }).result;
   // The client learns only that it failed; the log holds why, once, naming the tool.
   expect(result.isError).toBe(true);
   expect(result.content).toEqual([{ type: "text", text: "internal error" }]);
-  expect(logged).toEqual(["mcp boom: SQLITE_CORRUPT at /data/secret.sqlite"]);
+  expect(LOGGED).toEqual(["mcp boom: SQLITE_CORRUPT at /data/secret.sqlite"]);
   // A refusal is no error: its message reaches the client and nothing is logged.
-  logged.length = 0;
+  LOGGED.length = 0;
   expect((await ada.call("echo", { text: "" })).result!.content[0]!.text).toBe("nothing to say");
-  expect(logged).toEqual([]);
+  expect(LOGGED).toEqual([]);
 });
 
 test("callToolRunsAsWho", async () => {
@@ -295,7 +299,7 @@ test("inputIsAnObject: a tool's input schema is an object, as MCP's inputSchema 
       handle: async () => ({ guidance: [] }),
     });
   expect(scalar).toThrow("scalar: the input schema must be a z.object");
-  const tool: Tool = whoami;
+  const tool: Tool = WHOAMI;
   expect(tool.inputSchema).toBeInstanceOf(z.ZodObject);
 });
 
@@ -318,5 +322,7 @@ test("refusalCarriesGuidance: a refusal's guidance reaches the client in the too
 
 test("refusalOfAnythingElseIsNull", () => {
   expect(refusalOf(refuse("no"))).toBe("no");
-  for (const r of [null, undefined, "no", 1, { guidance: [] }]) expect(refusalOf(r)).toBeNull();
+  for (const r of [null, undefined, "no", 1, { guidance: [] }]) {
+    expect(refusalOf(r)).toBeNull();
+  }
 });

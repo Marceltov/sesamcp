@@ -4,6 +4,7 @@
 import type Database from "better-sqlite3";
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 
+/** The service's sealed rows in auth.sqlite, by collection and key. */
 export class Store {
   private readonly key: Buffer;
 
@@ -19,6 +20,8 @@ export class Store {
 
   private id = (key: string): string => createHash("sha256").update(key).digest("base64url");
 
+  /** Seals `value` under `key`; with `ttlSeconds` it reads as missing once they have passed. */
+  /** Seals `value` under `key`; with `ttlSeconds` it reads as missing once they have passed. */
   put(collection: string, key: string, value: unknown, ttlSeconds?: number): void {
     const iv = randomBytes(12);
     const id = this.id(key);
@@ -28,11 +31,15 @@ export class Store {
     this.db.prepare('insert or replace into "sesamcp" values (?, ?, ?, ?)').run(collection, id, sealed, ttlSeconds ? Date.now() + ttlSeconds * 1000 : null);
   }
 
+  /** The value under `key`; null when there is none, it expired, or another secret sealed it. */
+  /** The value under `key`; null when there is none, it expired, or another secret sealed it. */
   get<T>(collection: string, key: string): T | null {
     const id = this.id(key);
     const row = this.db.prepare('select value, expires from "sesamcp" where collection = ? and key = ?').get(collection, id) as
       { value: Buffer; expires: number | null } | undefined;
-    if (!row || (row.expires !== null && row.expires < Date.now())) return null;
+    if (!row || (row.expires !== null && row.expires < Date.now())) {
+      return null;
+    }
     try {
       const open = createDecipheriv("aes-256-gcm", this.key, row.value.subarray(0, 12)).setAAD(Buffer.from(`${collection}/${id}`));
       open.setAuthTag(row.value.subarray(-16));

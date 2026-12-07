@@ -13,6 +13,7 @@ describe("test setup", () => {
   });
 
   it("sets DATA_DIR again for the next test after one changed it", () => {
+    expect(process.env.DATA_DIR!.startsWith(tmpdir())).toBe(true);
     process.env.DATA_DIR = "/data";
   });
 

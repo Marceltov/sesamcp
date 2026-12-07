@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach } from "vitest";
 
-const dir = mkdtempSync(join(tmpdir(), "sesamcp-test-"));
-process.env.DATA_DIR = dir;
+const DIR = mkdtempSync(join(tmpdir(), "sesamcp-test-"));
+process.env.DATA_DIR = DIR;
 beforeEach(() => {
-  process.env.DATA_DIR = dir;
+  process.env.DATA_DIR = DIR;
 });
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => rmSync(DIR, { recursive: true, force: true }));

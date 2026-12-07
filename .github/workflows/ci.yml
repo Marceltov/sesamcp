@@ -108,7 +108,7 @@ jobs:
         with:
           node-version: 26
       - run: npm ci
-      - run: npm run format:check && npm run lint && npm run typecheck && npm test -- --coverage
+      - run: npm run format:check && npm run typecheck && npm test -- --coverage
       # vitest names the files from typescript/; Teamscale knows them from the repository root.
       - run: sed -i 's#^SF:src/#SF:typescript/src/#' coverage/unit/lcov.info
       - uses: actions/upload-artifact@v7

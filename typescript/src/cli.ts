@@ -14,7 +14,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
-import { ConfigError, FORM_KINDS, loadConfig, loadServiceConfig } from "./service/config.js";
+import { ConfigError, loadConfig, loadServiceConfig } from "./service/config.js";
+import { FORM_KINDS } from "./service/ways.js";
 import { hashPassword } from "./service/password.js";
 import { openAuth, signInFromEnv } from "./signin/accounts.js";
 import { tokenForAddress } from "./tokens/address.js";
@@ -23,6 +24,17 @@ const TOKEN_USAGE =
   "usage: sesamcp token --prefix <ENV PREFIX> --token-prefix <e.g. app_> --email <address> --name <name> --scope read|read+write [--days <1-365>|none] [--file <auth.sqlite>]";
 
 const USAGE = "usage: sesamcp [check <config.yaml> | hash | token …]";
+
+/** A line on stdout: what the command was asked for. */
+const print = (line: string) => process.stdout.write(`${line}\n`);
+
+/** --days: a number of days, "none" for no expiry, or undefined for the default. */
+function daysOf(days: string | undefined): number | null | undefined {
+  if (days === undefined) {
+    return undefined;
+  }
+  return days === "none" ? null : Number(days);
+}
 
 async function token(rest: string[]): Promise<number> {
   const { values: a } = parseArgs({
@@ -41,14 +53,14 @@ async function token(rest: string[]): Promise<number> {
     console.error(TOKEN_USAGE);
     return 2;
   }
-  const days = a.days === undefined ? undefined : a.days === "none" ? null : Number(a.days);
+  const days = daysOf(a.days);
   const file = a.file ?? join(process.env.DATA_DIR ?? ".", "auth.sqlite");
   const log = (line: string) => console.error(line);
   const settings = signInFromEnv(process.env, { prefix: a.prefix, file, appName: a.prefix.toLowerCase(), log });
   // The sign-in mail's words are not needed to make a token; openAuth wants some.
   const auth = await openAuth(settings, {
     apiTokenPrefix: a["token-prefix"],
-    texts: { en: { subject: (code) => code, body: (code) => code } },
+    texts: { en: { subject: code => code, body: code => code } },
   });
   const made = await tokenForAddress(auth, settings, { email: a.email, name: a.name, scope: a.scope, expiresInDays: days });
   if ("error" in made) {
@@ -56,14 +68,14 @@ async function token(rest: string[]): Promise<number> {
     return 1;
   }
   console.error(`made "${made.name}" (${made.scope}) for ${a.email.trim().toLowerCase()}, expires ${made.expires_at ?? "never"}`);
-  console.log(made.token);
+  print(made.token);
   return 0;
 }
 
 function check(path: string): number {
   const service = loadServiceConfig(path, process.env);
-  const ways = [...FORM_KINDS, "oidc" as const, "app" as const, "email" as const].filter((k) => service.login[k] !== undefined);
-  console.log(`${path}: ok (${service.openapi ? "openapi" : "proxy"} mode, ${service.service_name}, sign-in: ${ways.join(" + ")})`);
+  const ways = [...FORM_KINDS, "oidc" as const, "app" as const, "email" as const].filter(k => service.login[k] !== undefined);
+  print(`${path}: ok (${service.openapi ? "openapi" : "proxy"} mode, ${service.service_name}, sign-in: ${ways.join(" + ")})`);
   return 0;
 }
 
@@ -71,9 +83,20 @@ function check(path: string): number {
 function secret(prompt: string): Promise<string> {
   const { stdin, stderr } = process;
   stderr.write(prompt);
-  const lines = createInterface({ input: stdin, output: stdin.isTTY ? new Writable({ write: (_c, _e, done) => done() }) : undefined, terminal: stdin.isTTY });
-  return new Promise((done) => {
-    lines.once("line", (line) => {
+  // on a terminal nothing typed is echoed
+  let output: Writable | undefined;
+  if (stdin.isTTY) {
+    output = new Writable({
+      write: (_c, _e, done) => done(),
+    });
+  }
+  const lines = createInterface({
+    input: stdin,
+    output,
+    terminal: stdin.isTTY,
+  });
+  return new Promise(done => {
+    lines.once("line", line => {
       lines.close();
       stderr.write("\n");
       done(line);
@@ -84,12 +107,17 @@ function secret(prompt: string): Promise<string> {
 
 async function hash(): Promise<number> {
   const password = await secret("Password: ");
-  const problem = !password ? "the password is empty" : (await secret("Again: ")) !== password ? "the passwords differ" : "";
+  let problem = "";
+  if (!password) {
+    problem = "the password is empty";
+  } else if ((await secret("Again: ")) !== password) {
+    problem = "the passwords differ";
+  }
   if (problem) {
     console.error(`sesamcp: ${problem}`);
     return 1;
   }
-  console.log(await hashPassword(password));
+  print(await hashPassword(password));
   return 0;
 }
 
@@ -98,12 +126,18 @@ async function main([command, ...rest]: string[]): Promise<number | null> {
   try {
     if (command === undefined) {
       const { serve } = await import("./service/index.js");
-      await serve(loadConfig(process.env), process.env, (line) => console.error(line));
+      await serve(loadConfig(process.env), process.env, line => console.error(line));
       return null;
     }
-    if (command === "check" && rest.length === 1) return check(rest[0]!);
-    if (command === "hash" && !rest.length) return await hash();
-    if (command === "token") return await token(rest);
+    if (command === "check" && rest.length === 1) {
+      return check(rest[0]!);
+    }
+    if (command === "hash" && !rest.length) {
+      return await hash();
+    }
+    if (command === "token") {
+      return await token(rest);
+    }
     console.error(USAGE);
     return 2;
   } catch (e) {
@@ -114,5 +148,7 @@ async function main([command, ...rest]: string[]): Promise<number | null> {
 }
 
 // The database stays open in openAuth: leave once the token is out.
-const code = await main(process.argv.slice(2));
-if (code !== null) process.exit(code);
+const EXIT_CODE = await main(process.argv.slice(2));
+if (EXIT_CODE !== null) {
+  process.exit(EXIT_CODE);
+}

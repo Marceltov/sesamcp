@@ -29,8 +29,8 @@ test("renderMail", () => {
 test("failedSendThrows", async () => {
   // A local server that hangs up at once: the send fails without leaving this machine. The mailer throws and logs nothing; openAuth logs
   // the failure once, without the address (accounts.test.ts: smtpFailureLogsOneLine).
-  const server = createServer((socket) => socket.destroy());
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const server = createServer(socket => socket.destroy());
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as { port: number }).port;
   const send = smtpMailer({ url: `smtp://127.0.0.1:${port}`, from: "app@example.org" }, { texts: TEXTS });
   await expect(send({ to: "ada@example.com", code: "987654", link: undefined, language: "en" })).rejects.toThrow();

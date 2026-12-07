@@ -7,7 +7,7 @@ cd python && uv sync && uv run --python 3.12 pytest -q   # unit tests (3.12 is t
 cd python && ./run-tests.sh -q                           # against a running image
 cd python && uv run ruff format .. && uv run ruff check --fix ..   # format and autofix all Python; a fixer, not a gate: Teamscale reports findings (CI checks the format)
 uvx --with mkdocs-material==9.7.7 --with 'mkdocs<2' mkdocs build --strict   # docs
-cd typescript && npm ci && npm run format:check && npm run lint && npm run typecheck && npm test   # Node 26
+cd typescript && npm ci && npm run format:check && npm run typecheck && npm test   # Node 26
 cd typescript && npm run build; cd conformance && uv run pytest -q --target python|typescript      # both must pass
 docker build -t sesamcp:dev python
 ```

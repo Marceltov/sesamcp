@@ -3,7 +3,7 @@
 // schema, the compiler refuses a handler whose result leaves it out, and a result that reaches run() without it anyway throws instead of
 // going out.
 import type { ContentBlock, ToolAnnotations } from "@modelcontextprotocol/server";
-import * as z from "zod";
+import { z } from "zod";
 
 /** Who an MCP call acts for: the person (Better Auth's user id), what records name them by ("<email> via <client>"), the client they allowed. */
 export type Who = { actor: string; person: string; clientId: string; base: string };
@@ -19,6 +19,7 @@ const REFUSED: unique symbol = Symbol("refused");
  */
 export type Refused = { readonly [REFUSED]: { message: string; guidance: string[] } };
 
+/** A refusal a tool returns instead of a result, with guidance on what would make it succeed. */
 export const refuse = (message: string, opts?: { guidance?: string[] }): Refused => ({ [REFUSED]: { message, guidance: opts?.guidance ?? [] } });
 
 /** The message of a refusal; null for a result. */
@@ -44,7 +45,7 @@ export type Tool = {
 // signature of `never`, which no `guidance` would fit).
 type Output<S extends z.ZodRawShape> = keyof S extends never ? object : z.output<z.ZodObject<S>>;
 
-const hasGuidance = (r: Record<string, unknown>) => Array.isArray(r.guidance) && r.guidance.every((line) => typeof line === "string");
+const hasGuidance = (r: Record<string, unknown>) => Array.isArray(r.guidance) && r.guidance.every(line => typeof line === "string");
 
 /**
  * Defines a tool. Its input schema is a `z.object` (MCP's inputSchema is an object's), and its output schema must not declare `guidance`
@@ -59,8 +60,12 @@ export function defineTool<In extends z.ZodObject, S extends z.ZodRawShape>(t: {
   handle: (input: z.output<In>, who: Who) => Promise<Guided<Output<S>> | Refused>;
   content?: Tool["content"];
 }): Tool {
-  if (!(t.input instanceof z.ZodObject)) throw new Error(`${t.name}: the input schema must be a z.object`);
-  if ("guidance" in t.output.shape) throw new Error(`${t.name}: the output schema declares guidance; Sesamcp adds it`);
+  if (!(t.input instanceof z.ZodObject)) {
+    throw new Error(`${t.name}: the input schema must be a z.object`);
+  }
+  if ("guidance" in t.output.shape) {
+    throw new Error(`${t.name}: the output schema declares guidance; Sesamcp adds it`);
+  }
   return {
     name: t.name,
     description: t.description,
@@ -70,7 +75,9 @@ export function defineTool<In extends z.ZodObject, S extends z.ZodRawShape>(t: {
     content: t.content,
     async run(input, who) {
       const r = (await t.handle(input as z.output<In>, who)) as Record<string, unknown>;
-      if (refusalOf(r) === null && !hasGuidance(r)) throw new Error(`${t.name}: a result needs guidance: string[]`);
+      if (refusalOf(r) === null && !hasGuidance(r)) {
+        throw new Error(`${t.name}: a result needs guidance: string[]`);
+      }
       return r as Guided<Record<string, unknown>> | Refused;
     },
   };

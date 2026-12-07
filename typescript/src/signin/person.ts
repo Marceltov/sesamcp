@@ -14,7 +14,9 @@ export type Person = { id: string; email: string };
  */
 export async function personOf(h: Headers, auth: Auth, devUser?: string | null): Promise<Person | null> {
   const s = await auth.api.getSession({ headers: h });
-  if (s) return { id: s.user.id, email: s.user.email };
+  if (s) {
+    return { id: s.user.id, email: s.user.email };
+  }
   return devUser ? { id: `dev:${devUser}`, email: devUser } : null;
 }
 

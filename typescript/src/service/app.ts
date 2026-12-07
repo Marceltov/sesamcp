@@ -9,12 +9,15 @@ import { call, OidcError } from "./oidc.js";
 /** What a grant of an app login keeps beside the credential: the app's refresh token, and when the credential ends (seconds since the
  * epoch). Neither is a placeholder's name, so neither reaches the app. */
 export const REFRESH = "@refresh";
+/** When the credential ends, in seconds since the epoch. */
 export const EXPIRES = "@expires";
 const EARLY = 30; // seconds before its end a credential is renewed
 
 /** Whether the app's credential in a grant ends (or ended) now. */
 export const due = (grant: Record<string, string>): boolean => {
-  if (!Object.hasOwn(grant, EXPIRES)) return false;
+  if (!Object.hasOwn(grant, EXPIRES)) {
+    return false;
+  }
   const at = Number(grant[EXPIRES]);
   return !Number.isFinite(at) || at - EARLY <= Date.now() / 1000;
 };
@@ -22,6 +25,7 @@ export const due = (grant: Record<string, string>): boolean => {
 /** The app answered, and said no: its refresh token is dead, the person has to sign in again. */
 export class AppRefused extends OidcError {}
 
+/** A sign-in on the app's own page (login.app): the authorization URL, and the token answers for a code and for a refresh. */
 export class AppClient {
   constructor(private readonly login: App) {}
 
@@ -36,8 +40,12 @@ export class AppClient {
       code_challenge: round.challenge,
       code_challenge_method: "S256",
     };
-    if (this.login.scopes.length) query.scope = this.login.scopes.join(" ");
-    for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
+    if (this.login.scopes.length) {
+      query.scope = this.login.scopes.join(" ");
+    }
+    for (const [k, v] of Object.entries(query)) {
+      u.searchParams.set(k, v);
+    }
     return u.toString();
   }
 
@@ -47,6 +55,7 @@ export class AppClient {
     return { claims, access: null };
   }
 
+  /** The app's token answer for a refresh token. */
   refresh(refreshToken: string): Promise<Record<string, unknown>> {
     return this.token({ grant_type: "refresh_token", refresh_token: refreshToken }, "refused the refresh");
   }
@@ -63,8 +72,12 @@ export class AppClient {
       throw new OidcError(`${name} could not be reached (${(e as Error).name}).`);
     }
     const answer: unknown = await r.json().catch(() => null);
-    if (!r.ok) throw new AppRefused(`${name} ${refused} (${isObject(answer) && typeof answer.error === "string" ? answer.error : r.status}).`);
-    if (!isObject(answer)) throw new OidcError(`${name} answered the sign-in with no JSON object.`);
+    if (!r.ok) {
+      throw new AppRefused(`${name} ${refused} (${isObject(answer) && typeof answer.error === "string" ? answer.error : r.status}).`);
+    }
+    if (!isObject(answer)) {
+      throw new OidcError(`${name} answered the sign-in with no JSON object.`);
+    }
     return answer;
   }
 }

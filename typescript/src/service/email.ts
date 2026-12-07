@@ -3,8 +3,11 @@
 import { createHash, randomInt } from "node:crypto";
 import type { Log } from "./login.js";
 
+/** How long a code by email holds, in seconds. */
 export const CODE_TTL = 600;
+/** Codes one address gets in the limiter's window. */
 export const PER_INBOX = 20; // higher than one sender's, so that no one sender can keep a person from their code
+/** Codes one sender may ask for in the limiter's window. */
 export const PER_SENDER = 10;
 const TIMEOUTS = { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 };
 const AT_ONCE = 4;
@@ -26,6 +29,7 @@ export function allowedEntry(text: string): string | null {
   return AT_DOMAIN.test(t) ? t.toLowerCase() : mailAddress(t);
 }
 
+/** The mail server, from the smtp URL. */
 export type Smtp = { host: string; port: number; tls: "implicit" | "starttls" | "off"; user?: string; password: string };
 
 /** smtp:// is STARTTLS, smtps:// TLS from the start. An error never repeats the URL: it holds a password. */
@@ -33,30 +37,46 @@ export function parseSmtp(url: string): Smtp {
   const wrong = (why: string): never => {
     throw new Error(why);
   };
-  if (!URL.canParse(url)) return wrong("smtp is not a valid URL, e.g. smtps://user:password@mail.example.com");
+  if (!URL.canParse(url)) {
+    return wrong("smtp is not a valid URL, e.g. smtps://user:password@mail.example.com");
+  }
   const u = new URL(url);
-  if (!["smtp:", "smtps:"].includes(u.protocol) || !u.hostname || u.pathname.replace(/\//g, "") || u.hash)
+  if (!["smtp:", "smtps:"].includes(u.protocol) || !u.hostname || u.pathname.replace(/\//g, "") || u.hash) {
     return wrong("smtp is smtp://[user:password@]host[:port] or smtps://…");
+  }
   const off = u.search === "?tls=off" && u.protocol === "smtp:";
-  if (u.search && !off) wrong("smtp takes no option but ?tls=off (on smtp://)");
-  if (off && u.username) wrong("smtp with ?tls=off would send the password unencrypted: leave out the user, or use TLS");
-  if (!u.username !== !u.password) wrong("smtp needs a user and a password, or neither");
+  if (u.search && !off) {
+    wrong("smtp takes no option but ?tls=off (on smtp://)");
+  }
+  if (off && u.username) {
+    wrong("smtp with ?tls=off would send the password unencrypted: leave out the user, or use TLS");
+  }
+  if (!u.username !== !u.password) {
+    wrong("smtp needs a user and a password, or neither");
+  }
   const implicit = u.protocol === "smtps:";
-  return {
-    host: u.hostname.replace(/^\[|\]$/g, ""),
-    port: Number(u.port) || (implicit ? 465 : 587),
-    tls: off ? "off" : implicit ? "implicit" : "starttls",
-    ...(u.username ? { user: decodeURIComponent(u.username) } : {}),
-    password: decodeURIComponent(u.password),
-  };
+  let tls: Smtp["tls"] = implicit ? "implicit" : "starttls";
+  if (off) {
+    tls = "off";
+  }
+  const port = implicit ? 465 : 587;
+  const smtp: Smtp = { host: u.hostname.replace(/^\[|\]$/g, ""), port: Number(u.port) || port, tls, password: decodeURIComponent(u.password) };
+  if (u.username) {
+    smtp.user = decodeURIComponent(u.username);
+  }
+  return smtp;
 }
 
 /** The address in `Name <address>`, or the text itself. */
 const inFrom = (text: string) => /^[^<>]*<([^<>]+)>\s*$/.exec(text)?.[1] ?? text;
+/** Whether `from` is one address, alone or as `Name <address>`, with nothing that would start another header. */
 export const goodFrom = (text: string): boolean => !/[\r\n]/.test(text) && mailAddress(inFrom(text)) !== null;
 
+/** Eight random digits. */
 export const newCode = (): string => String(randomInt(10 ** 8)).padStart(8, "0");
+/** What is stored of a code: its hash, bound to the round it was sent in. */
 export const codeHash = (round: string, code: string): string => createHash("sha256").update(`${round}\n${code}`).digest("hex");
+/** A code as typed, without the spaces and dashes that make it readable. */
 export const typedCode = (text: string): string => text.replace(/[\s-]/g, "");
 
 /** What a client calls itself, without anything a mail program would make a link of. Anyone can register a client. */
@@ -85,7 +105,9 @@ function compose(serviceName: string, clientName: string, code: string): { subje
 
 type Config = { allowed: string[]; from: string; smtp: string; link: boolean };
 
+/** Sign-in by a code mailed to the person: who may get one, and sending it. */
 export class EmailLogin {
+  /** login.email.link: after the code, the person links their key through the form once. */
   readonly link: boolean;
   private readonly allowed: Set<string>;
   private readonly smtp: Smtp;
@@ -97,24 +119,28 @@ export class EmailLogin {
     private readonly service: string,
     private readonly log: Log,
   ) {
-    this.allowed = new Set(config.allowed.map((a) => allowedEntry(a)!));
+    this.allowed = new Set(config.allowed.map(a => allowedEntry(a)!));
     this.smtp = parseSmtp(config.smtp);
     this.link = config.link;
   }
 
+  /** Whether the address is on the list, itself or by its domain (`@example.com`). */
   allows = (address: string): boolean => this.allowed.has(address) || this.allowed.has(address.slice(address.lastIndexOf("@")));
 
   /** Sends in the background: how long it takes, or that it failed, would tell who is allowed. */
   post(address: string, code: string, client: string): void {
-    void this.send(address, code, client).catch((e: { code?: unknown; responseCode?: unknown }) => {
+    this.send(address, code, client).catch((e: { code?: unknown; responseCode?: unknown }) => {
       // its text can hold the address
       this.log(`a sign-in mail could not be sent: ${String(e.code ?? "Error")}${e.responseCode ? ` (${String(e.responseCode)})` : ""}`);
     });
   }
 
   private async send(address: string, code: string, client: string): Promise<void> {
-    if (this.sending >= AT_ONCE) await new Promise<void>((go) => this.waiting.push(go));
-    else this.sending++;
+    if (this.sending >= AT_ONCE) {
+      await new Promise<void>(go => this.waiting.push(go));
+    } else {
+      this.sending++;
+    }
     try {
       const { createTransport } = await import("nodemailer");
       const { host, port, tls, user, password } = this.smtp;
@@ -131,8 +157,11 @@ export class EmailLogin {
       await transport.sendMail({ from: this.config.from, to: address, headers, ...compose(this.service, client, code) });
     } finally {
       const next = this.waiting.shift();
-      if (next) next();
-      else this.sending--;
+      if (next) {
+        next();
+      } else {
+        this.sending--;
+      }
     }
   }
 }

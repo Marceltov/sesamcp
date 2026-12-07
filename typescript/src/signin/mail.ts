@@ -4,6 +4,7 @@
 // `languageOf`, for an app with a language switch). Logs neither the address nor the code nor the
 // link (conventions: stacks/nextjs, logs). Tests pass a Mailer of their own instead of SMTP.
 
+/** The app's mail server and the sender. */
 export type Smtp = { url: string; from: string };
 
 /** One language's sign-in mail. `link` is undefined when the mail must hold only the code (an MCP or script sign-in). */
@@ -33,17 +34,19 @@ export function mailLanguage(acceptLanguage: string | null | undefined, availabl
       const [tag, ...params] = part.trim().split(";");
       const q = Number(
         params
-          .find((p) => p.trim().startsWith("q="))
+          .find(p => p.trim().startsWith("q="))
           ?.trim()
           .slice(2) ?? "1",
       );
       return { tag: (tag ?? "").trim().toLowerCase(), q: Number.isFinite(q) ? q : 0, i };
     })
-    .filter((w) => w.tag && w.tag !== "*" && w.q > 0)
+    .filter(w => w.tag && w.tag !== "*" && w.q > 0)
     .sort((a, b) => b.q - a.q || a.i - b.i);
   for (const w of wanted) {
-    const found = available.find((a) => a.toLowerCase() === w.tag) ?? available.find((a) => a.toLowerCase() === w.tag.split("-")[0]);
-    if (found) return found;
+    const found = available.find(a => a.toLowerCase() === w.tag) ?? available.find(a => a.toLowerCase() === w.tag.split("-")[0]);
+    if (found) {
+      return found;
+    }
   }
   return available[0]!;
 }
@@ -51,13 +54,15 @@ export function mailLanguage(acceptLanguage: string | null | undefined, availabl
 /** The subject and text of a sign-in mail, in its language, or the app's first when it has no texts in that one. */
 export function renderMail(texts: Record<string, MailTexts>, mail: SignInMail): { subject: string; text: string } {
   const t = texts[mail.language] ?? Object.values(texts)[0];
-  if (!t) throw new Error("no sign-in mail texts: the app passes them to openAuth");
+  if (!t) {
+    throw new Error("no sign-in mail texts: the app passes them to openAuth");
+  }
   return { subject: t.subject(mail.code), text: t.body(mail.code, mail.link) };
 }
 
 /** Sends through SMTP. A failed send throws and logs nothing: openAuth logs it, once, without the address. */
 export function smtpMailer(smtp: Smtp, opts: { texts: Record<string, MailTexts> }): Mailer {
-  const send: Mailer = async (mail) => {
+  const send: Mailer = async mail => {
     const { subject, text } = renderMail(opts.texts, mail);
     const { createTransport } = await import("nodemailer");
     await createTransport({ url: smtp.url, ...TIMEOUTS }).sendMail({ from: smtp.from, to: mail.to, subject, text });
