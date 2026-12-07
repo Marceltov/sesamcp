@@ -256,7 +256,7 @@ def takes_upload_id(tool: "_UploadTool") -> bool:
     return tool.director.uploads is not None
 
 
-def drop_upload_id(tool) -> None:
+def drop_upload_id(tool: "_UploadTool") -> None:
     """The app has a create_upload of its own: the tool takes no upload_id after all."""
     if not takes_upload_id(tool):
         return
