@@ -117,6 +117,16 @@ def _text(value: Any) -> str | None:
     return None
 
 
+def _matching(data: Any, field: str, value: str) -> list:
+    """The entries of a list whose field is the value; none when data is no list."""
+    found = []
+    for entry in data if isinstance(data, list) else []:
+        with contextlib.suppress(KeyError):
+            if _text(pick(entry, field)) == value:
+                found.append(entry)
+    return found
+
+
 def take(data: Any, path: str) -> Any:
     """The value at a take path: a dotted path as `pick` follows it, where `name[field="value"]` is the one entry of
     the list at `name` whose `field` (a dotted path in the entry) is that text or number. KeyError when it isn't
@@ -129,12 +139,7 @@ def take(data: Any, path: str) -> Any:
                 raise KeyError(path) from None
         if select is None:
             continue
-        field, value = select
-        found = []
-        for entry in data if isinstance(data, list) else []:
-            with contextlib.suppress(KeyError):
-                if _text(pick(entry, field)) == value:
-                    found.append(entry)
+        found = _matching(data, *select)
         if len(found) > 1:
             raise Ambiguous(path)
         if not found:

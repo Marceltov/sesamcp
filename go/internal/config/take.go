@@ -78,15 +78,7 @@ func Take(data any, path string) (v any, found, many bool) {
 		if !p.selects {
 			continue
 		}
-		list, _ := data.([]any)
-		var hits []any
-		for _, entry := range list {
-			if x, ok := Pick(entry, p.field); ok {
-				if text, ok := selectorText(x); ok && text == p.value {
-					hits = append(hits, entry)
-				}
-			}
-		}
+		hits := matching(data, p.field, p.value)
 		switch len(hits) {
 		case 0:
 			return nil, false, false
@@ -97,6 +89,22 @@ func Take(data any, path string) (v any, found, many bool) {
 		}
 	}
 	return data, true, false
+}
+
+// matching is the entries of a list whose field is the value; none when data is no list.
+func matching(data any, field, value string) []any {
+	list, _ := data.([]any)
+	var hits []any
+	for _, entry := range list {
+		x, ok := Pick(entry, field)
+		if !ok {
+			continue
+		}
+		if text, ok := selectorText(x); ok && text == value {
+			hits = append(hits, entry)
+		}
+	}
+	return hits
 }
 
 // selectorText is a value as a selector compares it: a text, or a whole number.

@@ -155,7 +155,15 @@ export function takePath(path: string): TakePart[] {
 }
 
 /** A value as a selector compares it: a text, or a whole number. */
-const text = (v: unknown): string | undefined => (typeof v === "string" ? v : typeof v === "number" && Number.isInteger(v) ? String(v) : undefined);
+function text(v: unknown): string | undefined {
+  if (typeof v === "string") {
+    return v;
+  }
+  if (typeof v === "number" && Number.isInteger(v)) {
+    return String(v);
+  }
+  return undefined;
+}
 
 /** The value at a take path: a dotted path as `pick` follows it, where `name[field="value"]` is the one entry of the list at `name` whose
  * `field` (a dotted path in the entry) is that text or number. undefined when it isn't there or no entry matches; throws Ambiguous when

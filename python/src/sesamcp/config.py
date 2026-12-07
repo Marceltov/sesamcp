@@ -141,6 +141,7 @@ class Step(_Strict):
     @field_validator("take")
     @classmethod
     def _paths(cls, take):
+        """Every take path is written right: a selector is name[field="value"]."""
         for path in take.values():
             take_path(path)
         return take

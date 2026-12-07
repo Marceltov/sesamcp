@@ -165,6 +165,7 @@ def test_pick_follows_names_and_list_positions():
 
 
 def _entry(company, token):
+    """An entry of a login answer that lists companies, each with its token."""
     return {"company": {"id": company}, "token": {"token": token}}
 
 
