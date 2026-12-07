@@ -16,6 +16,7 @@ DATA = Path(__file__).resolve().parents[1] / "docs" / "roadmap.yml"
 
 
 def load_icon(name: str) -> str:
+    """The SVG of a Material Design icon from the installed mkdocs-material; a PluginError names an icon it doesn't have."""
     import material
 
     path = Path(material.__file__).parent / "templates" / ".icons" / "material" / f"{name}.svg"
@@ -65,11 +66,13 @@ def blocks(text: str) -> str:
 
 
 def nice_date(value) -> str:
+    """A date as the timeline shows it, e.g. "6 Dec 2026"."""
     day = datetime.date.fromisoformat(str(value))
     return f"{day.day} {day:%b %Y}"
 
 
 def row(entry: dict, icon) -> str:
+    """One step of the timeline as HTML: its date or when, its title and details, and its links, every text escaped."""
     done = entry["status"] == "done"
     when = html.escape(nice_date(entry["date"]) if done else entry["when"])
     links = "".join(f'<a href="{html.escape(link["url"], quote=True)}">{html.escape(link["label"])}</a>' for link in entry.get("links", []))
@@ -92,6 +95,7 @@ def row(entry: dict, icon) -> str:
 
 
 def render(data: dict, icon=load_icon) -> str:
+    """The whole timeline: the open steps in the file's order, then the done ones, newest first."""
     items = data["items"]
     open_items = [i for i in items if i["status"] != "done"]
     done = sorted((i for i in items if i["status"] == "done"), key=lambda i: str(i["date"]), reverse=True)  # stable
@@ -99,6 +103,7 @@ def render(data: dict, icon=load_icon) -> str:
 
 
 def on_page_markdown(markdown, page, config, files):
+    """MkDocs hook: put the timeline in roadmap.md in place of the marker; a page without the marker is an error."""
     if page.file.src_uri != "roadmap.md":
         return markdown
     if MARKER not in markdown:
@@ -109,5 +114,6 @@ def on_page_markdown(markdown, page, config, files):
 
 
 def on_serve(server, config, builder):
+    """MkDocs hook: `mkdocs serve` rebuilds when roadmap.yml changes."""
     server.watch(str(DATA))  # a change to the data rebuilds the page
     return server

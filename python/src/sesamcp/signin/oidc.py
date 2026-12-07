@@ -46,6 +46,7 @@ class OidcLogin:
 
 
 def pkce_pair() -> tuple[str, str]:
+    """A new PKCE verifier and its S256 challenge."""
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     return verifier, challenge
@@ -55,6 +56,7 @@ class OidcClient:
     """Discovery, the redirect, the code exchange and the ID token check for one provider."""
 
     def __init__(self, login: OidcLogin, transport: httpx.AsyncBaseTransport | None = None):
+        """TLS is checked against the system's trust store unless the login switches it off; `transport` is for tests."""
         self.login = login
         verify: ssl.SSLContext | bool = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT) if login.verify_tls else False
         self.http = httpx.AsyncClient(verify=verify, transport=transport, timeout=httpx.Timeout(15))
@@ -62,6 +64,7 @@ class OidcClient:
         self._keys: dict[str, jwt.PyJWK] = {}
 
     async def metadata(self) -> dict:
+        """The provider's discovery document, fetched once; an OidcError when it can't be reached or lacks an endpoint."""
         if self._metadata is None:
             url = self.login.issuer.rstrip("/") + "/.well-known/openid-configuration"
             try:
@@ -77,22 +80,30 @@ class OidcClient:
         return self._metadata
 
     async def authorize_url(self, *, state: str, nonce: str, challenge: str, redirect_uri: str) -> str:
+        """Where the browser goes to sign in at the provider, with the state, nonce and PKCE challenge of this sign-in."""
         meta = await self.metadata()
-        query = urlencode({"response_type": "code", "client_id": self.login.client_id, "redirect_uri": redirect_uri,
-                           "scope": " ".join(self.login.scopes), "state": state, "nonce": nonce,
-                           "code_challenge": challenge, "code_challenge_method": "S256"})
+        query = urlencode(
+            {
+                "response_type": "code",
+                "client_id": self.login.client_id,
+                "redirect_uri": redirect_uri,
+                "scope": " ".join(self.login.scopes),
+                "state": state,
+                "nonce": nonce,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+            }
+        )
         sep = "&" if "?" in meta["authorization_endpoint"] else "?"
         return f"{meta['authorization_endpoint']}{sep}{query}"
 
     async def exchange(self, *, code: str, verifier: str, redirect_uri: str) -> dict:
         """Trade the code for tokens; returns the token response (with `id_token`)."""
         meta = await self.metadata()
-        data = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri,
-                "code_verifier": verifier, "client_id": self.login.client_id}
+        data = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri, "code_verifier": verifier, "client_id": self.login.client_id}
         auth = (self.login.client_id, self.login.client_secret) if self.login.client_secret else None
         try:
-            r = await self.http.post(meta["token_endpoint"], data=data, auth=auth,
-                                     headers={"Accept": "application/json"})
+            r = await self.http.post(meta["token_endpoint"], data=data, auth=auth, headers={"Accept": "application/json"})
         except httpx.HTTPError as e:
             raise OidcError(f"{self.login.name} could not be reached ({type(e).__name__}).") from None
         if not r.is_success:
@@ -116,8 +127,7 @@ class OidcClient:
         if not isinstance(access, str) or not isinstance(meta.get("userinfo_endpoint"), str):
             return claims
         try:
-            r = await self.http.get(meta["userinfo_endpoint"], headers={"Authorization": f"Bearer {access}",
-                                                                        "Accept": "application/json"})
+            r = await self.http.get(meta["userinfo_endpoint"], headers={"Authorization": f"Bearer {access}", "Accept": "application/json"})
             r.raise_for_status()
             info = r.json()
         except (httpx.HTTPError, ValueError) as e:
@@ -156,9 +166,15 @@ class OidcClient:
             raise OidcError(f"{self.login.name} signed the sign-in with an unsupported algorithm.")
         key = await self._key(header.get("kid"))
         try:
-            claims = jwt.decode(id_token, key, algorithms=ALGORITHMS, audience=self.login.client_id,
-                                issuer=meta["issuer"], leeway=LEEWAY,
-                                options={"require": ["exp", "iat", "iss", "aud", "sub"]})
+            claims = jwt.decode(
+                id_token,
+                key,
+                algorithms=ALGORITHMS,
+                audience=self.login.client_id,
+                issuer=meta["issuer"],
+                leeway=LEEWAY,
+                options={"require": ["exp", "iat", "iss", "aud", "sub"]},
+            )
         except jwt.PyJWTError as e:
             raise OidcError(f"The sign-in at {self.login.name} could not be verified ({type(e).__name__}).") from None
         if not isinstance(claims.get("nonce"), str) or not secrets.compare_digest(claims["nonce"], nonce):
@@ -166,4 +182,5 @@ class OidcClient:
         return claims
 
     async def aclose(self) -> None:
+        """Close the HTTP client, at shutdown."""
         await self.http.aclose()

@@ -14,22 +14,22 @@ import json
 import logging
 import re
 import socket
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from contextvars import ContextVar
 from urllib.parse import unquote, urlsplit
 
 import httpx2
 from fastmcp.exceptions import ToolError
-from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.providers.openapi import OpenAPITool
 from fastmcp.tools import Tool, ToolResult
+from fastmcp.utilities.openapi import HTTPRoute
 from mcp.types import TextContent, ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from sesamcp.tools.body import refuse_empty_path
-from sesamcp.uploads import CREATE_UPLOAD, FILENAME, SIZE, UploadError, Uploads, caller, guidance, plain_name
 from sesamcp.tools.files import OverLimit, _FileTool, _in_route, filename_of
+from sesamcp.uploads import CREATE_UPLOAD, FILENAME, SIZE, UploadError, Uploads, caller, guidance, plain_name
 
 log = logging.getLogger("sesamcp")
 
@@ -37,15 +37,17 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 INPUTS = {
     "filename": {"type": "string", "description": "The file's name, with its extension."},
     "content_base64": {"type": "string", "description": "The file's content, base64-encoded."},
-    "url": {"type": "string", "description": "Where this server downloads the file from instead (https)."}}
+    "url": {"type": "string", "description": "Where this server downloads the file from instead (https)."},
+}
 
 UPLOAD_ID = {"type": "string", "description": "The upload_id from create_upload, once its file was sent: instead of content_base64 or url."}
 
 File = tuple[str, bytes]
-_files: ContextVar[list[File]] = ContextVar("sesamcp_files", default=[])
+_files: ContextVar[Sequence[File]] = ContextVar("sesamcp_files", default=())
 
 
 # -- what the operation takes --------------------------------------------------------------------
+
 
 def _is_binary(schema) -> bool:
     """A file field: `format: binary` (OpenAPI 3.0), or `contentMediaType` without a `contentEncoding` (3.1, as
@@ -59,6 +61,7 @@ class Form:
     """A multipart operation's form: its one file field, and the fields that always have one value."""
 
     def __init__(self, field: str, many: bool, constants: dict):
+        """`field` takes the file, `many` when it takes several, `constants` the fields that always have one value."""
         self.field, self.many, self.constants = field, many, constants
 
 
@@ -94,9 +97,11 @@ class _UploadDirector:
 
     def __init__(self, inner, route, form: Form):
         self.inner, self.form = inner, form
-        self.places = {k: v for k, v in route.parameter_map.items()
-                       if not (v["location"] == "body" and (v["openapi_name"] == form.field
-                                                             or v["openapi_name"] in form.constants))}
+        self.places = {
+            k: v
+            for k, v in route.parameter_map.items()
+            if not (v["location"] == "body" and (v["openapi_name"] == form.field or v["openapi_name"] in form.constants))
+        }
 
     def build(self, route, arguments, base_url="http://localhost"):
         refuse_empty_path(route, arguments)
@@ -108,8 +113,7 @@ class _UploadDirector:
             if self.places[key]["location"] == "body" and value is not None:
                 values = value if isinstance(value, list) else [value]
                 parts += [(self.places[key]["openapi_name"], (None, _text(v))) for v in values]
-        headers = [(k, v) for k, v in request.headers.multi_items()
-                   if k.lower() not in ("content-type", "content-length", "transfer-encoding")]
+        headers = [(k, v) for k, v in request.headers.multi_items() if k.lower() not in ("content-type", "content-length", "transfer-encoding")]
         return httpx2.Request(request.method, request.url, headers=headers, files=parts)
 
     def unknown(self, names) -> list[str]:
@@ -118,7 +122,9 @@ class _UploadDirector:
 
 # -- the download --------------------------------------------------------------------------------
 
+
 async def resolve(host: str) -> list[str]:
+    """The host's addresses, each once, in the resolver's order."""
     found = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     return list(dict.fromkeys(info[4][0] for info in found))
 
@@ -127,16 +133,42 @@ async def resolve(host: str) -> list[str]:
 PRIVATE = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")]
 # This machine, link-local (a cloud's metadata), multicast, IPv6 that wraps an IPv4 address, and everything else that isn't the
 # public internet.
-NEVER = [ipaddress.ip_network(n) for n in (
-    "0.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15",
-    "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4", "::/96", "::ffff:0:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64",
-    "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20", "fe80::/10", "fec0::/10", "ff00::/8")]
+NEVER = [
+    ipaddress.ip_network(n)
+    for n in (
+        "0.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.88.99.0/24",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+        "::/96",
+        "::ffff:0:0:0/96",
+        "64:ff9b::/96",
+        "64:ff9b:1::/48",
+        "100::/64",
+        "2001::/23",
+        "2001:db8::/32",
+        "2002::/16",
+        "3fff::/20",
+        "fe80::/10",
+        "fec0::/10",
+        "ff00::/8",
+    )
+]
 
 
 class Fetcher:
     """Downloads from the hosts the operator listed, and from nowhere else."""
 
     def __init__(self, hosts: Collection[str], limit: int, private: bool = False, transport=None):
+        """`hosts` are the hosts files may come from and `limit` the most bytes; `private` lets them be on the local network."""
         self.hosts, self.limit, self.private = {h.lower() for h in hosts}, limit, private
         # its own client: the person's credential must never reach the download host
         self.client = httpx2.AsyncClient(timeout=60, follow_redirects=False, trust_env=False, transport=transport)
@@ -149,6 +181,7 @@ class Fetcher:
         return self.private or not any(ip in n for n in PRIVATE if n.version == ip.version)
 
     async def get(self, url: str) -> File:
+        """Download a file from an https URL of a listed host, at an address it may be at, without following redirects; a ToolError says why not."""
         try:
             parts = urlsplit(url)
             host, ok = (parts.hostname or "").lower(), parts.port in (None, 443)
@@ -166,11 +199,9 @@ class Fetcher:
         target = f"https://{address}{parts.path or '/'}" + (f"?{parts.query}" if parts.query else "")
         data = bytearray()
         try:
-            async with self.client.stream("GET", target, headers={"Host": host},
-                                          extensions={"sni_hostname": host}) as r:
+            async with self.client.stream("GET", target, headers={"Host": host}, extensions={"sni_hostname": host}) as r:
                 if r.status_code != 200:
-                    raise ToolError(f"The download failed: HTTP {r.status_code}"
-                                    + (" (redirects are not followed)." if r.is_redirect else "."))
+                    raise ToolError(f"The download failed: HTTP {r.status_code}" + (" (redirects are not followed)." if r.is_redirect else "."))
                 async for chunk in r.aiter_bytes():
                     data += chunk
                     if len(data) > self.limit:
@@ -183,7 +214,10 @@ class Fetcher:
 
 # -- the tool ------------------------------------------------------------------------------------
 
+
 def add_create_upload(mcp, uploads: Uploads) -> None:
+    """Add the create_upload tool, and the route the file is sent to."""
+
     async def create_upload(filename: FILENAME, size: SIZE = None) -> ToolResult:
         try:
             made = uploads.create(caller(), filename, size)
@@ -192,25 +226,42 @@ def add_create_upload(mcp, uploads: Uploads) -> None:
         result = {**made, "guidance": guidance(made)}
         return ToolResult(content=[TextContent(type="text", text=json.dumps(result))], structured_content=result)
 
-    mcp.add_tool(Tool.from_function(create_upload, description=CREATE_UPLOAD, output_schema=None, annotations=ToolAnnotations(
-        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)))
+    mcp.add_tool(
+        Tool.from_function(
+            create_upload,
+            description=CREATE_UPLOAD,
+            output_schema=None,
+            annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False),
+        )
+    )
     uploads.register_route(mcp)
 
 
-def takes_upload_id(tool) -> bool:
-    return tool._director.uploads is not None
+def takes_upload_id(tool: "_UploadTool") -> bool:
+    """Whether the tool takes an upload_id, which only the app's own create_upload can take away."""
+    return tool.director.uploads is not None
 
 
-def drop_upload_id(tool) -> None:
+def drop_upload_id(tool: "_UploadTool") -> None:
     """The app has a create_upload of its own: the tool takes no upload_id after all."""
     if not takes_upload_id(tool):
         return
-    tool._director.uploads = None
+    tool.director.uploads = None
     properties = {k: v for k, v in tool.parameters["properties"].items() if k != "upload_id"}
     tool.parameters = {**tool.parameters, "properties": properties}
 
 
 class _UploadTool(_FileTool):
+    @property
+    def director(self) -> "_ToolDirector":
+        """What turns this tool's arguments into the multipart request: the form, where each argument goes, the uploads it may take."""
+        return self._director
+
+    @property
+    def route(self) -> HTTPRoute:
+        """The operation of the API's spec this tool calls."""
+        return self._route
+
     async def run(self, arguments):
         arguments = dict(arguments)
         name, content, url = (arguments.pop(k, None) for k in INPUTS)
@@ -281,14 +332,18 @@ def take_files(route, tool, *, limit: int, fetcher: Fetcher | None, uploads: Upl
     if "upload_id" in properties:  # the operation's own
         director.uploads = None
     inputs = {k: v for k, v in INPUTS.items() if k != "url" or fetcher}
-    tool.parameters = {**tool.parameters, "properties": {**properties, **inputs, **({"upload_id": UPLOAD_ID} if director.uploads else {})},
-                       "required": [n for n in tool.parameters.get("required", []) if n not in hidden]}
+    tool.parameters = {
+        **tool.parameters,
+        "properties": {**properties, **inputs, **({"upload_id": UPLOAD_ID} if director.uploads else {})},
+        "required": [n for n in tool.parameters.get("required", []) if n not in hidden],
+    }
     tool._director = director
     tool.__class__ = _UploadTool
     return True
 
 
 # -- POST /upload/{operationId} ------------------------------------------------------------------
+
 
 class _TooLarge(Exception):
     pass
@@ -306,27 +361,29 @@ def _limited(request: Request, limit: int) -> Request:
         if read > limit:
             raise _TooLarge
         return message
+
     return Request(request.scope, counted)
 
 
-def register_upload_route(mcp, tools: dict[str, OpenAPITool], auth, client, limit: int) -> None:
+def register_upload_route(mcp, tools: dict[str, "_UploadTool"], auth, client, limit: int) -> None:
+    """Add POST /upload/<operation>: an upload tool's file sent as multipart by a signed-in client, with its other arguments in the query."""
+
     @mcp.custom_route("/upload/{operation}", methods=["POST"])
     async def upload(request: Request) -> Response:
         def refuse(status: int, why: str, **headers) -> Response:
             return JSONResponse({"error": why}, status, headers=headers)
+
         try:
             auth.grant()
         except RuntimeError:
-            return refuse(401, "sign in: this needs the same Authorization header as the MCP endpoint",
-                          **{"WWW-Authenticate": "Bearer"})
+            return refuse(401, "sign in: this needs the same Authorization header as the MCP endpoint", **{"WWW-Authenticate": "Bearer"})
         tool = tools.get(request.path_params["operation"])
         if not tool:
             return refuse(404, "no such upload operation")
-        director = tool._director
+        director = tool.director
         arguments = dict(request.query_params)
         wrong = [k for k in arguments if director.places.get(k, {}).get("location", "body") == "body"]
-        missing = [k for k, v in director.places.items()
-                   if v["location"] == "path" and k in tool.parameters["properties"] and not arguments.get(k)]
+        missing = [k for k, v in director.places.items() if v["location"] == "path" and k in tool.parameters["properties"] and not arguments.get(k)]
         if wrong or missing:
             return refuse(400, f"query: unknown {wrong}, missing {missing}")
         try:
@@ -348,9 +405,8 @@ def register_upload_route(mcp, tools: dict[str, OpenAPITool], auth, client, limi
             return refuse(400, f"unknown form fields {bad}")
         token, route = _files.set(files), _in_route.set(True)
         try:
-            built = director.build(tool._route, {**arguments, **fields}, str(client.base_url))
-            answer = await client.send(client.build_request(
-                built.method, str(built.url), headers=list(built.headers.raw), content=built.read()))
+            built = director.build(tool.route, {**arguments, **fields}, str(client.base_url))
+            answer = await client.send(client.build_request(built.method, str(built.url), headers=list(built.headers.raw), content=built.read()))
         except OverLimit as e:
             return refuse(502, str(e))
         except ToolError as e:  # the app's 401/403, explained (tools.refusal)
@@ -360,6 +416,9 @@ def register_upload_route(mcp, tools: dict[str, OpenAPITool], auth, client, limi
         finally:
             _in_route.reset(route)
             _files.reset(token)
-        return Response(answer.content, answer.status_code,
-                        media_type=answer.headers.get("content-type", "text/plain"),
-                        headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
+        return Response(
+            answer.content,
+            answer.status_code,
+            media_type=answer.headers.get("content-type", "text/plain"),
+            headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"},
+        )

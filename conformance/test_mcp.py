@@ -7,6 +7,7 @@ import pytest
 
 @pytest.fixture(scope="module")
 def ada(server):
+    """Ada, signed in with a client of her own."""
     return server.tokens()
 
 
@@ -40,8 +41,7 @@ def test_where_to_sign_in_never_comes_from_the_host_header(server):
 
 def test_every_tool_declares_guidance(server, ada):
     tools = {t["name"]: t for t in server.rpc("tools/list", token=ada.access).json()["result"]["tools"]}
-    assert {"whoami", "echo", "boom", "create_api_token", "list_api_tokens", "revoke_api_token", "list_connections",
-            "revoke_connection"} <= set(tools)
+    assert {"whoami", "echo", "boom", "create_api_token", "list_api_tokens", "revoke_api_token", "list_connections", "revoke_connection"} <= set(tools)
     for t in tools.values():
         assert "guidance" in t["outputSchema"]["required"], t["name"]
         assert t["outputSchema"]["properties"]["guidance"]["type"] == "array"

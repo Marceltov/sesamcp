@@ -33,8 +33,10 @@ from sesamcp.toolkit import Who, add_tool, refuse
 
 PATH = "/uploads"
 MAX_UPLOADS = 1000
-CREATE_UPLOAD = ("Makes a short-lived URL to send one file to from a shell (curl -T), so its bytes never pass through the conversation; "
-                 "then pass the upload_id to the tool that takes the file.")
+CREATE_UPLOAD = (
+    "Makes a short-lived URL to send one file to from a shell (curl -T), so its bytes never pass through the conversation; "
+    "then pass the upload_id to the tool that takes the file."
+)
 
 
 class UploadError(Exception):
@@ -68,20 +70,24 @@ class SentFile:
 class Taken:
     """Files in use, until the `with` block ends: `used()` inside it deletes them, else they are left for another try."""
 
-    def __init__(self, uploads: "Uploads", found: list[_Upload]):
-        self._uploads, self._found, self._used = uploads, found, False
-        self.files = [SentFile(u.id, u.filename, uploads._path(u), u.size) for u in found]
+    def __init__(self, found: list[_Upload], path_of: Callable[[_Upload], Path], drop: Callable[[_Upload], None]):
+        """`path_of` says where an upload's bytes are, `drop` deletes one for good."""
+        self._drop, self._found, self._used = drop, found, False
+        self.files = [SentFile(u.id, u.filename, path_of(u), u.size) for u in found]
 
     def used(self) -> None:
+        """Mark the files used: they are deleted when the block ends."""
         self._used = True
 
     def __enter__(self) -> "Taken":
+        """The files, held until the block ends."""
         return self
 
     def __exit__(self, *_) -> None:
+        """Delete the files when they were used, else give them back to be taken again."""
         for u in self._found:
             if self._used:
-                self._uploads._drop(u)
+                self._drop(u)
             else:
                 u.state = "sent"
 
@@ -130,8 +136,19 @@ def _no(status: int, why: str) -> JSONResponse:
 
 
 class Uploads:
-    def __init__(self, directory: Path, *, base_url: str, max_bytes: int, max_total_bytes: int | None = None,
-                 ttl: float = 15 * 60, per_owner: int = 20, now: Callable[[], float] = time.time):
+    """Files sent ahead of a tool call, by PUT to a URL that holds a secret: kept on disk for `ttl` seconds, within a room per person and a room for all."""
+
+    def __init__(
+        self,
+        directory: Path,
+        *,
+        base_url: str,
+        max_bytes: int,
+        max_total_bytes: int | None = None,
+        ttl: float = 15 * 60,
+        per_owner: int = 20,
+        now: Callable[[], float] = time.time,
+    ):
         """`directory` is for this alone: it is cleared. `base_url` is the server's public address."""
         self.directory, self.base_url, self.max_bytes = directory, base_url.rstrip("/"), max_bytes
         self.total, self.ttl, self.per_owner, self.now = max_total_bytes or 4 * max_bytes, ttl, per_owner, now
@@ -222,8 +239,11 @@ class Uploads:
             for o in self._by_id.values():
                 held[_person(o.owner)] = held.get(_person(o.owner), 0) + o.size
             mine = held[_person(u.owner)]
-            most = max((o for o in self._by_id.values() if o.size and o.state in ("sent", "receiving") and held[_person(o.owner)] > mine),
-                       key=lambda o: held[_person(o.owner)], default=None)  # the first of the largest: the oldest
+            most = max(
+                (o for o in self._by_id.values() if o.size and o.state in ("sent", "receiving") and held[_person(o.owner)] > mine),
+                key=lambda o: held[_person(o.owner)],
+                default=None,
+            )  # the first of the largest: the oldest
             if most is None:
                 return False
             most.evicted = True
@@ -270,18 +290,20 @@ class Uploads:
             found.append(u)
         for u in found:
             u.state = "used"
-        return Taken(self, found)
+        return Taken(found, self._path, self._drop)
 
     def register_route(self, mcp: FastMCP) -> None:
+        """Add the PUT route uploads are sent to."""
         mcp.custom_route(PATH + "/{token}", methods=["PUT"])(self.receive)
 
 
 def guidance(made: dict) -> list[str]:
     """What to do with a new upload."""
-    return [f"Send the file from a shell: curl -sS --fail-with-body -T <path of the file> '{made['upload_url']}'. Do it before "
-            f"{made['expires_at']}; the file may have at most {made['max_bytes']} bytes.",
-            f"It answers 201. Then pass upload_id \"{made['upload_id']}\" to the tool that takes the file. The URL is a secret until then "
-            "and takes one file."]
+    return [
+        f"Send the file from a shell: curl -sS --fail-with-body -T <path of the file> '{made['upload_url']}'. Do it before "
+        f"{made['expires_at']}; the file may have at most {made['max_bytes']} bytes.",
+        f'It answers 201. Then pass upload_id "{made["upload_id"]}" to the tool that takes the file. The URL is a secret until then and takes one file.',
+    ]
 
 
 FILENAME = Annotated[str, Field(description="The file's name, with its extension.")]
@@ -299,6 +321,5 @@ def add_create_upload(mcp: FastMCP, uploads: Uploads, *, description: str = CREA
         return {**made, "guidance": guidance(made)}
 
     create_upload.__doc__ = description
-    add_tool(mcp, output={"upload_id": str, "upload_url": str, "expires_at": str, "max_bytes": int}, read_only=False,
-             destructive=False)(create_upload)
+    add_tool(mcp, output={"upload_id": str, "upload_url": str, "expires_at": str, "max_bytes": int}, read_only=False, destructive=False)(create_upload)
     uploads.register_route(mcp)

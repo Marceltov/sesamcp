@@ -1,10 +1,9 @@
 """Tests run the app production serves: app_from_env builds it, serve runs it, sesamcp.testing drives it."""
 
-
 import pytest
+from sesamcp import server, testing
 from starlette.testclient import TestClient
 
-from sesamcp import server, testing
 from tests.test_server import ACCEPT, FakeApi, make
 
 
@@ -24,6 +23,7 @@ async def test_client_works_below_an_outer_middleware():
 
         async def __call__(self, scope, receive, send):
             await self.app(scope, receive, send)
+
     async with testing.client(Outer(server.app_from_env(make(FakeApi()), "token", {})), "Bearer k1") as client:
         assert await client.list_tools()
 
@@ -38,6 +38,7 @@ async def test_a_failing_startup_is_raised_not_hung():
     async def broken(scope, receive, send):
         await receive()
         await send({"type": "lifespan.startup.failed", "message": "no database"})
+
     with pytest.raises(RuntimeError, match="no database"):
         async with testing.lifespan(broken):
             pass

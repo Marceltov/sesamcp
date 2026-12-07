@@ -8,25 +8,24 @@ from pathlib import Path
 import httpx
 import pytest
 from argon2 import PasswordHasher
-from sesamcp.signin import LoginField, LoginOAuthProvider, build_store
-from starlette.applications import Starlette
+from sesamcp import cli as app_module
+from sesamcp.app import build_proxy_app
+from sesamcp.config import Config
 from starlette.testclient import TestClient
 
 from tests.examples import openbb, opencloud
 from tests.examples import trilium as trilium_example
-from sesamcp import cli as app_module
-from sesamcp.app import build_proxy_app
-from sesamcp.config import Config
 from tests.test_app import BASE, REDIRECT, mcp, start_login
 
 
 def client_for(proxy, tmp_path):
-    app = build_proxy_app(Config(service=proxy, base_url=BASE, oauth_secret="s"), store_dir=tmp_path / "oauth",
-                    failed_login_delay=0)
+    """A test client of the proxy app for this service."""
+    app = build_proxy_app(Config(service=proxy, base_url=BASE, oauth_secret="s"), store_dir=tmp_path / "oauth", failed_login_delay=0)
     return TestClient(app, base_url=BASE)
 
 
 def form_login(http, **form) -> httpx.Response:
+    """Open the sign-in page and send the form: the answer, with the client id and verifier on it."""
     client_id, pending, verifier = start_login(http)
     r = http.post("/login", data={"id": pending, **form}, follow_redirects=False)
     r.client_id, r.verifier = client_id, verifier
@@ -34,13 +33,16 @@ def form_login(http, **form) -> httpx.Response:
 
 
 def tokens_from(http, r) -> dict:
+    """Trade the code of a form sign-in for tokens."""
     code = httpx.URL(r.headers["location"]).params["code"]
-    return http.post("/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT,
-                                     "client_id": r.client_id, "code_verifier": r.verifier}).json()
+    return http.post(
+        "/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": r.client_id, "code_verifier": r.verifier}
+    ).json()
 
 
 @pytest.fixture
 def openbb_client(trilium, tmp_path):  # the fake Trilium's /mcp echoes requests: a fine stand-in upstream
+    """A test client of the OpenBB example, in front of the fake Trilium."""
     with client_for(openbb(trilium[0]), tmp_path) as c:
         yield c
 

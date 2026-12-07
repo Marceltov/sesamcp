@@ -9,13 +9,16 @@ class BearerPrefixMiddleware:
     (`Bearer …`, `Basic …`) and non-HTTP scopes pass through unchanged."""
 
     def __init__(self, app):
+        """`app` is the ASGI app behind it."""
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        """Add the Bearer scheme to a bare Authorization token, then pass the request on."""
         if scope["type"] == "http":
-            headers = [(name, b"Bearer " + value.strip()
-                        if name == b"authorization" and value.strip() and b" " not in value.strip() else value)
-                       for name, value in scope.get("headers") or []]
+            headers = [
+                (name, b"Bearer " + value.strip() if name == b"authorization" and value.strip() and b" " not in value.strip() else value)
+                for name, value in scope.get("headers") or []
+            ]
             scope = {**scope, "headers": headers}
         await self.app(scope, receive, send)
 
@@ -25,11 +28,13 @@ class OriginMiddleware:
     client that is no browser page) passes; one with another origin than ours, `null` included, is refused before any token is read."""
 
     def __init__(self, app, base_url: str, path: str):
+        """`app` is the ASGI app behind it; the check is for requests to `path` on `base_url`'s origin."""
         self.app, self.path = app, path.rstrip("/")
         u = urlsplit(str(base_url))
         self.origin = f"{u.scheme}://{u.netloc}".lower().encode()
 
     async def __call__(self, scope, receive, send):
+        """Refuse a request to the MCP endpoint from another origin with 403; pass everything else on."""
         if scope["type"] == "http" and (scope["path"] == self.path or scope["path"].startswith(self.path + "/")):
             for name, value in scope.get("headers") or []:
                 if name == b"origin" and value.lower() != self.origin:

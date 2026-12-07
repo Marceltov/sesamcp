@@ -45,6 +45,7 @@ sesamcp = "sesamcp.cli:main"
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
+    "ruff>=0.17.6",
 ]
 
 [build-system]

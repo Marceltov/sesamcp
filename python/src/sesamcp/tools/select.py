@@ -6,7 +6,7 @@ from collections.abc import Collection, Iterable
 def toolset_of(path: str, prefix: str = "") -> str:
     """`/pets/{petId}` -> `pets`; with prefix `/api/`, `/api/documents/1/` -> `documents`."""
     if prefix and path.startswith(prefix):
-        path = path[len(prefix):]
+        path = path[len(prefix) :]
     return path.strip("/").split("/")[0].lower()
 
 
@@ -74,6 +74,7 @@ def flatten_union(schema: dict) -> dict:
 
 
 def normalize_union_body(method: str, op: dict) -> dict:
+    """An operation whose JSON body is a union of objects, with the body flattened into one object a client can fill in."""
     content = (op.get("requestBody") or {}).get("content") or {}
     body = content.get("application/json")
     if not body or "schema" not in body:
@@ -81,8 +82,7 @@ def normalize_union_body(method: str, op: dict) -> dict:
     flat = flatten_union(body["schema"])
     if flat is body["schema"]:
         return op
-    return {**op, "requestBody": {**op["requestBody"],
-                                  "content": {**content, "application/json": {**body, "schema": flat}}}}
+    return {**op, "requestBody": {**op["requestBody"], "content": {**content, "application/json": {**body, "schema": flat}}}}
 
 
 def prefer_json(method: str, op: dict) -> dict:
@@ -94,11 +94,11 @@ def prefer_json(method: str, op: dict) -> dict:
 
 
 def is_operation(value) -> bool:
+    """Whether a value of the spec's paths is an operation with an operationId."""
     return isinstance(value, dict) and "operationId" in value
 
 
-def select_operations(spec: dict, *, toolsets: set[str] | None, never_exposed: tuple[str, ...] = (),
-                      prefix: str = "") -> dict:
+def select_operations(spec: dict, *, toolsets: set[str] | None, never_exposed: tuple[str, ...] = (), prefix: str = "") -> dict:
     """The spec trimmed to the operations that become tools.
 
     Dropped: paths under `never_exposed`;
@@ -137,6 +137,6 @@ def without_headers(spec: dict, names: Collection[str]) -> dict:
         if isinstance(node, dict) and isinstance(node.get("parameters"), list):
             node = {**node, "parameters": [p for p in node["parameters"] if keep(p)]}
         return node
-    paths = {path: {k: trimmed(v) for k, v in trimmed(item).items()} for path, item in spec["paths"].items()
-             if isinstance(item, dict)}
+
+    paths = {path: {k: trimmed(v) for k, v in trimmed(item).items()} for path, item in spec["paths"].items() if isinstance(item, dict)}
     return {**spec, "paths": paths}

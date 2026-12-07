@@ -1,21 +1,23 @@
 import httpx
 import pytest
+import sesamcp.login as login
+from sesamcp.login import WRONG_USER_OR_PASSWORD, build_hooks, grant_variables, headers_for
 from sesamcp.signin import LoginRejected
 
-import sesamcp.login as login
 from tests.examples import openbb, opencloud, trilium
-from sesamcp.login import WRONG_USER_OR_PASSWORD, build_hooks, grant_variables, headers_for
 
 BASIC_ALICE = "Basic YWxpY2U6dDBr"  # alice:t0k
 
 
 def opencloud_fake() -> httpx.AsyncClient:
+    """A client of a fake OpenCloud that accepts only Alice's Basic credentials, and keeps the requests in `seen`."""
     seen = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         ok = request.headers.get("authorization") == BASIC_ALICE
         return httpx.Response(200 if ok else 401, json={"jsonrpc": "2.0", "id": 0, "result": {}} if ok else {})
+
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     client.seen = seen
     return client
@@ -27,15 +29,19 @@ async def test_users_mode_accepts_right_password():
 
 
 async def test_users_mode_grant_holds_no_password():
-    grant = await build_hooks(openbb("http://up"), httpx.AsyncClient()).check_login(
-        {"user": "fabi", "password": "fabi-pw"})
+    grant = await build_hooks(openbb("http://up"), httpx.AsyncClient()).check_login({"user": "fabi", "password": "fabi-pw"})
     assert "fabi-pw" not in repr(grant)
 
 
-@pytest.mark.parametrize("form", [{"user": "marcel", "password": "fabi-pw"},
-                                  {"user": "nobody", "password": "marcel-pw"},
-                                  {"user": "Marcel", "password": "marcel-pw"},
-                                  {"user": "marcel", "password": ""}])
+@pytest.mark.parametrize(
+    "form",
+    [
+        {"user": "marcel", "password": "fabi-pw"},
+        {"user": "nobody", "password": "marcel-pw"},
+        {"user": "Marcel", "password": "marcel-pw"},
+        {"user": "marcel", "password": ""},
+    ],
+)
 async def test_users_mode_refuses_wrong_password_and_unknown_user(form):
     with pytest.raises(LoginRejected, match=WRONG_USER_OR_PASSWORD):
         await build_hooks(openbb("http://up"), httpx.AsyncClient()).check_login(form)
@@ -54,10 +60,10 @@ async def test_unknown_user_is_verified_against_dummy_hash(monkeypatch):
         def verify(self, h, p):
             calls.append(h)
             return real.verify(h, p)
+
     monkeypatch.setattr(login, "_HASHER", Recording())
     with pytest.raises(LoginRejected):
-        await build_hooks(openbb("http://up"), httpx.AsyncClient()).check_login(
-            {"user": "nobody", "password": "x"})
+        await build_hooks(openbb("http://up"), httpx.AsyncClient()).check_login({"user": "nobody", "password": "x"})
     assert calls == [login._DUMMY_HASH]
 
 
@@ -79,17 +85,18 @@ async def test_upstream_mode_accepts_and_refuses():
 async def test_upstream_mode_unreachable_is_refused():
     def down(_):
         raise httpx.ConnectError("down")
+
     hooks = build_hooks(opencloud("http://oc"), httpx.AsyncClient(transport=httpx.MockTransport(down)))
     with pytest.raises(LoginRejected, match="unreachable"):
         await hooks.check_login({"user": "alice", "token": "t0k"})
 
 
 async def test_exchange_mode_trilium_example(trilium):
-    url, state = trilium
+    url, _ = trilium
     async with httpx.AsyncClient() as client:
         hooks = build_hooks(trilium_config(url), client)
         assert await hooks.check_login({"password": "pw", "totp": ""}) == {"etapi_token": "etapi-1"}
-        with pytest.raises(LoginRejected, match="^Wrong password.$"):
+        with pytest.raises(LoginRejected, match=r"^Wrong password\.$"):
             await hooks.check_login({"password": "nope", "totp": ""})
 
 
@@ -123,8 +130,7 @@ async def test_static_token_strips_bearer():
 
 
 def test_upstream_headers_rendered_from_grant():
-    assert headers_for(opencloud("http://oc"), {"user": "alice", "token": "t0k"}) == [
-        (b"authorization", BASIC_ALICE.encode())]
+    assert headers_for(opencloud("http://oc"), {"user": "alice", "token": "t0k"}) == [(b"authorization", BASIC_ALICE.encode())]
     assert headers_for(openbb("http://up"), {"user": "marcel"}) == []
     assert headers_for(trilium_config("http://t"), {"etapi_token": "e"}) == [(b"authorization", b"e")]
 
@@ -136,4 +142,5 @@ def test_grant_keeps_only_what_is_used():
 
 
 def trilium_config(url):
+    """The Trilium example, in front of the fake at `url`."""
     return trilium(url)

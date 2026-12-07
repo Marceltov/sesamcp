@@ -22,9 +22,9 @@ import httpx2
 import uvicorn
 from fastmcp import FastMCP
 from fastmcp.server.providers.openapi import OpenAPITool
-from pydantic import AnyHttpUrl
 from mcp.server.auth.routes import validate_issuer_url
 from mcp.types import Icon
+from pydantic import AnyHttpUrl
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 
@@ -37,8 +37,8 @@ from sesamcp.tools.files import MAX_FILE_BYTES, answer_files, file_hook
 from sesamcp.tools.redact import redact_hook
 from sesamcp.tools.refusal import refusal_hook
 from sesamcp.tools.select import select_operations
-from sesamcp.uploads import Uploads
 from sesamcp.tools.upload import MAX_UPLOAD_BYTES, Fetcher, add_create_upload, drop_upload_id, register_upload_route, take_files, takes_upload_id
+from sesamcp.uploads import Uploads
 
 log = logging.getLogger("sesamcp")
 
@@ -53,17 +53,37 @@ FAVICON_PATH = "/favicon.ico"
 DEFAULT_HOST, DEFAULT_PORT, DEFAULT_PATH = "0.0.0.0", 8081, "/mcp"
 
 
-def build_server(*, name: str, service_name: str, spec: dict, headers_for: Callable[[dict], dict[str, str]],
-                 toolsets: set[str] | None, api_url: str | None = None, auth: LoginOAuthProvider | None = None,
-                 static_variable: str | None = None, never_exposed: tuple[str, ...] = (),
-                 toolset_prefix: str = "", guides: Mapping[str, str] = {},
-                 annotation_sets: Mapping[str, Collection[str]] = {}, instructions: str | None = None,
-                 icons: list[Icon] | None = None, favicon: str | None = None,
-                 client: httpx2.AsyncClient | None = None, timeout: float = 60,
-                 permission_hint: str | None = None, max_file_bytes: int = MAX_FILE_BYTES,
-                 max_upload_bytes: int = MAX_UPLOAD_BYTES, uploads_dir: Path | None = None, fetch_hosts: Collection[str] = (),
-                 fetch_private: bool = False, fetch_transport: httpx2.AsyncBaseTransport | None = None,
-                 discovery: bool = False, direct: Collection[str] = (), redact: Collection[str] = (), mask: Mapping[str, tuple[int, int]] = {}) -> FastMCP:
+def build_server(
+    *,
+    name: str,
+    service_name: str,
+    spec: dict,
+    headers_for: Callable[[dict], dict[str, str]],
+    toolsets: set[str] | None,
+    api_url: str | None = None,
+    auth: LoginOAuthProvider | None = None,
+    static_variable: str | None = None,
+    never_exposed: tuple[str, ...] = (),
+    toolset_prefix: str = "",
+    guides: Mapping[str, str] = {},
+    annotation_sets: Mapping[str, Collection[str]] = {},
+    instructions: str | None = None,
+    icons: list[Icon] | None = None,
+    favicon: str | None = None,
+    client: httpx2.AsyncClient | None = None,
+    timeout: float = 60,
+    permission_hint: str | None = None,
+    max_file_bytes: int = MAX_FILE_BYTES,
+    max_upload_bytes: int = MAX_UPLOAD_BYTES,
+    uploads_dir: Path | None = None,
+    fetch_hosts: Collection[str] = (),
+    fetch_private: bool = False,
+    fetch_transport: httpx2.AsyncBaseTransport | None = None,
+    discovery: bool = False,
+    direct: Collection[str] = (),
+    redact: Collection[str] = (),
+    mask: Mapping[str, tuple[int, int]] = {},
+) -> FastMCP:
     """One tool per selected operation (see tools.select), described by tools.describe; every call carries
     `headers_for(grant)` and nothing the client sent. With `discovery`, the client lists the tools of
     tools.discovery instead of the operations, and those `direct` names besides; `redact` and `mask` name fields taken out of every JSON answer
@@ -74,10 +94,15 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
         client = httpx2.AsyncClient(base_url=api_url, timeout=timeout)
     client.auth = GrantAuth(headers_for, static_variable)
     prefix = urlsplit(str(client.base_url)).path.rstrip("/")
-    client.event_hooks = {**client.event_hooks,
-                          "response": [*client.event_hooks["response"], file_hook(max_file_bytes),
-                                       *([redact_hook(redact, mask)] if redact or mask else []),
-                                       refusal_hook(service_name, prefix, permission_hint)]}
+    client.event_hooks = {
+        **client.event_hooks,
+        "response": [
+            *client.event_hooks["response"],
+            file_hook(max_file_bytes),
+            *([redact_hook(redact, mask)] if redact or mask else []),
+            refusal_hook(service_name, prefix, permission_hint),
+        ],
+    }
     describe = describer(guides, **annotation_sets)
 
     uploads: dict = {}
@@ -99,14 +124,18 @@ def build_server(*, name: str, service_name: str, spec: dict, headers_for: Calla
             answer_files(tool)
 
     mcp = FastMCP.from_openapi(
-        openapi_spec=select_operations(spec, toolsets=toolsets, never_exposed=never_exposed,
-                                       prefix=toolset_prefix),
-        client=client, name=name, instructions=instructions, icons=icons, auth=auth,
+        openapi_spec=select_operations(spec, toolsets=toolsets, never_exposed=never_exposed, prefix=toolset_prefix),
+        client=client,
+        name=name,
+        instructions=instructions,
+        icons=icons,
+        auth=auth,
         # APIs don't always match their own spec: return the real answer instead of rejecting it.
         validate_output=False,
         # The client's headers carry the MCP login, never meant for the app.
         forward_client_headers=False,
-        mcp_component_fn=component)
+        mcp_component_fn=component,
+    )
     if by_url and any(map(takes_upload_id, uploads.values())):
         if any(isinstance(t, OpenAPITool) and t.name == "create_upload" for t in generated):
             log.warning("create_upload is an operation of the app: uploads have no URL of their own")
@@ -139,9 +168,10 @@ def build_error_server(name: str, error: BaseException) -> FastMCP:
     """A stand-in that reports a startup failure over a live connection instead of dying opaquely."""
     # Whoever reaches the server may read this: the reason, without credentials and without the stack.
     summary = str(error).strip() or error.__class__.__name__
-    mcp = FastMCP(name=f"{name} (startup failed)",
-                  instructions=(f"This {name} server FAILED TO START and exposes none of its tools.\n\n"
-                                f"Reason: {summary}\n\nFix the configuration and restart."))
+    mcp = FastMCP(
+        name=f"{name} (startup failed)",
+        instructions=(f"This {name} server FAILED TO START and exposes none of its tools.\n\nReason: {summary}\n\nFix the configuration and restart."),
+    )
     register_routes(mcp)
 
     @mcp.tool
@@ -160,8 +190,7 @@ def resolve_auth_mode(env: Mapping[str, str]) -> str:
     missing = [v for v in ("MCP_BASE_URL", "MCP_OAUTH_SECRET") if not env.get(v, "").strip()]
     if not mode:
         if missing:
-            print(f"OAuth disabled: {' and '.join(missing)} not set; accepting the app's own tokens only.",
-                  file=sys.stderr)
+            print(f"OAuth disabled: {' and '.join(missing)} not set; accepting the app's own tokens only.", file=sys.stderr)
             return "token"
         return "both"
     if mode not in AUTH_MODES:
@@ -177,8 +206,7 @@ def validate_base_url(url: str) -> str:
     try:
         validate_issuer_url(AnyHttpUrl(base_url))
     except ValueError as e:
-        raise RuntimeError(f"MCP_BASE_URL={base_url!r} is not a valid OAuth issuer: {e} "
-                           "(plain http is only allowed for localhost).") from e
+        raise RuntimeError(f"MCP_BASE_URL={base_url!r} is not a valid OAuth issuer: {e} (plain http is only allowed for localhost).") from e
     return base_url
 
 
@@ -186,9 +214,16 @@ def validate_base_url(url: str) -> str:
 MODES = ("token", "oauth", "both", "open")
 
 
-def build_http_app(mcp: FastMCP, mode: str, *, path: str = DEFAULT_PATH, allowed_hosts: list[str] | None = None,
-                   health: Callable[[Request], Awaitable[Response]] | None = None,
-                   mounts: Mapping[str, Any] | None = None, **http_app_args):
+def build_http_app(
+    mcp: FastMCP,
+    mode: str,
+    *,
+    path: str = DEFAULT_PATH,
+    allowed_hosts: list[str] | None = None,
+    health: Callable[[Request], Awaitable[Response]] | None = None,
+    mounts: Mapping[str, Any] | None = None,
+    **http_app_args,
+):
     """`health` answers /health in place of "ok"; `mounts` serves ASGI apps next to the MCP endpoint, such as
     the server's own site at `/` (open to everyone, whatever the mode).
 
@@ -222,9 +257,11 @@ class HealthMiddleware:
     the Host allowlist guards the MCP endpoint, not the health check."""
 
     def __init__(self, app, health=None):
+        """`health`, when given, makes the answer; without it /health is a plain 200 "ok"."""
         self.app, self.health = app, health
 
     async def __call__(self, scope, receive, send):
+        """Answer /health here; everything else goes on to the app."""
         if scope["type"] == "http" and scope.get("path") == HEALTH_PATH:
             if self.health is not None:
                 await (await self.health(Request(scope, receive)))(scope, receive, send)
@@ -236,6 +273,7 @@ class HealthMiddleware:
 
 
 def allowed_hosts(env: Mapping[str, str]) -> list[str]:
+    """The extra Host names MCP_ALLOWED_HOSTS lets in, comma-separated; empty when it isn't set."""
     return [h.strip() for h in env.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
 
 
@@ -248,10 +286,14 @@ def run(app, env: Mapping[str, str] = os.environ) -> None:
     """Serve an app on MCP_HOST and MCP_PORT."""
     host, port = env.get("MCP_HOST", DEFAULT_HOST), int(env.get("MCP_PORT", DEFAULT_PORT))
     hosts = allowed_hosts(env)
-    print(f"Serving on http://{host}:{port} (host protection {'ON: ' + ', '.join(hosts) if hosts else 'OFF'})",
-          file=sys.stderr)
-    uvicorn.run(app, host=host, port=port, proxy_headers=False,  # see signin/limit.py
-                access_log=False)  # it would hold the URLs of uploads, which are secrets
+    print(f"Serving on http://{host}:{port} (host protection {'ON: ' + ', '.join(hosts) if hosts else 'OFF'})", file=sys.stderr)
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        proxy_headers=False,  # see signin/limit.py
+        access_log=False,
+    )  # it would hold the URLs of uploads, which are secrets
 
 
 def serve(mcp: FastMCP, mode: str, env: Mapping[str, str] = os.environ) -> None:
