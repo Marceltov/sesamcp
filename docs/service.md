@@ -35,7 +35,7 @@ flowchart LR
 
 The token from the client stops at the gate; only `upstream_headers` go on.
 
-The service exists in Go, Python and TypeScript, and the same file describes it in all three. The image is the Go one ([ADR 11](adr/0011-the-service-in-go.md)): one static binary on an empty image, as a non-root user (UID 10001). The Python and TypeScript ones are the `sesamcp` command of the PyPI and the npm package, with the same settings and `SESAMCP_DATA` for their store; [ADR 1](adr/0001-two-languages-one-contract.md) lists where they differ.
+The service exists in Go, Python and TypeScript, and the same file describes it in all three. The image is the Go one ([ADR 11](https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0011-the-service-in-go.md)): one static binary on an empty image, as a non-root user (UID 10001). The Python and TypeScript ones are the `sesamcp` command of the PyPI and the npm package, with the same settings and `SESAMCP_DATA` for their store; [ADR 1](https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0001-two-languages-one-contract.md) lists where they differ.
 
 ## Commands
 
@@ -76,4 +76,4 @@ Up to 0.5, the image was the Python service; from 0.6.0 it is the Go one. The co
 - **Patterns in `openapi.headers` `match`** are Go's (RE2): no lookarounds or backreferences. `sesamcp check` names a config that used them.
 - **OpenAPI mode has no MCP sessions:** every request stands alone, without an `Mcp-Session-Id`; MCP clients need nothing else.
 
-[ADR 1](adr/0001-two-languages-one-contract.md) lists every difference between the Python and the Go service.
+[ADR 1](https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0001-two-languages-one-contract.md) lists every difference between the Python and the Go service.
