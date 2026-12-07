@@ -5,20 +5,20 @@ from pathlib import Path
 from typing import Literal
 
 from fastmcp import FastMCP
-from starlette.requests import Request
-from starlette.responses import JSONResponse
-
 from sesamcp import server
-from sesamcp.access import Access, API_TOKEN_DAYS
+from sesamcp.access import API_TOKEN_DAYS, Access
 from sesamcp.signin import LoginField, LoginOAuthProvider, LoginRejected, build_store
 from sesamcp.toolkit import Who, add_tool, refuse
 from sesamcp.uploads import UploadError, Uploads, add_create_upload, owner_of
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 BASE = os.environ["PUBLIC_URL"]
 PEOPLE = ("ada@example.com", "anna@example.com")
 
 
 async def check(form: dict) -> dict:
+    """The example's sign-in: the two people, with the password "pw"."""
     if form["email"] not in PEOPLE or form["password"] != "pw":
         raise LoginRejected("Wrong email or password.")
     return {"person": form["email"], "label": form["email"]}
@@ -28,9 +28,16 @@ TTL = float(os.environ.get("UPLOAD_TTL", "900"))
 uploads = Uploads(Path(os.environ["DATA_DIR"]) / "uploads", base_url=BASE, max_bytes=1000, max_total_bytes=2500, per_owner=4, ttl=TTL)
 store = build_store(Path(os.environ["DATA_DIR"]) / "oauth", secret="conformance", salt="conformance")
 access = Access(store, token_prefix="cnf_")
-provider = LoginOAuthProvider(base_url=BASE, store=store, service_name="Conformance", check_login=check, token_prefix="cnfo_",
-                              fields=[LoginField("email", "Email"), LoginField("password", "Password", type="password")],
-                              failed_login_delay=0, access=access)
+provider = LoginOAuthProvider(
+    base_url=BASE,
+    store=store,
+    service_name="Conformance",
+    check_login=check,
+    token_prefix="cnfo_",
+    fields=[LoginField("email", "Email"), LoginField("password", "Password", type="password")],
+    failed_login_delay=0,
+    access=access,
+)
 mcp = FastMCP("conformance", instructions="An example.", auth=provider)
 
 TOKEN = {"id": str, "name": str, "scope": str, "start": str, "created_at": str, "expires_at": str | None, "last_used_at": str | None}
@@ -89,6 +96,7 @@ async def revoke_connection(who: Who, id: str):
 
 @mcp.custom_route("/api/v1/whoami", methods=["GET"])
 async def rest(request: Request):
+    """GET /api/v1/whoami: who an API token acts as, 401 for anything else."""
     caller = await access.rest_caller(request.headers)
     if caller is None:
         return JSONResponse({"error": "sign in"}, status_code=401)

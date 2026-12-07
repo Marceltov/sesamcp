@@ -5,7 +5,6 @@ import threading
 from types import SimpleNamespace
 
 import httpx
-
 from sesamcp import login
 
 

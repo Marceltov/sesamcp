@@ -1,15 +1,22 @@
 """The Origin check on the MCP endpoint, in every way the service is served."""
 
 from fastmcp import FastMCP
+from sesamcp import server
 from starlette.testclient import TestClient
 
-from sesamcp import server
-from tests.test_server import BASE, make, FakeApi, LoginField, LoginOAuthProvider, build_store
+from tests.test_server import BASE, FakeApi, LoginField, LoginOAuthProvider, build_store, make
 
 
 def provider(tmp_path):
-    return LoginOAuthProvider(base_url=BASE, store=build_store(tmp_path, secret="k", salt="t"), service_name="T", token_prefix="t_",
-                              check_login=None, fields=[LoginField("password", "Key", type="password")])
+    """A provider with one form field, for the origin checks."""
+    return LoginOAuthProvider(
+        base_url=BASE,
+        store=build_store(tmp_path, secret="k", salt="t"),
+        service_name="T",
+        token_prefix="t_",
+        check_login=None,
+        fields=[LoginField("password", "Key", type="password")],
+    )
 
 
 def test_both_and_oauth_refuse_another_origin(tmp_path):

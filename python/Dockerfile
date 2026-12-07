@@ -14,7 +14,11 @@ RUN uv sync --frozen --no-dev --no-editable
 
 FROM python:3.12-slim
 ARG APP_VERSION=dev
-RUN useradd --system --uid 10001 --home-dir /app mcp \
+# The Debian security updates the base image does not have yet: it is rebuilt days after them,
+# and the image scan fails on a high one in the meantime.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --home-dir /app mcp \
     && mkdir -p /data && chown mcp /data
 COPY --from=builder /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" \

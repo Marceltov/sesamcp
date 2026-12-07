@@ -2,9 +2,9 @@
 
 import httpx
 import pytest
-
 from sesamcp.signin import LoginRejected
 from sesamcp.signin.oidc import OidcClient
+
 from tests.signin.conftest import FIELDS, REDIRECT, authorize, register
 from tests.signin.fake_oidc import ISSUER, FakeProvider
 from tests.signin.test_oidc import LOGIN
@@ -14,6 +14,7 @@ REVOKED = []
 
 
 async def check_form(form):
+    """The form's check, which records the key: a key starting `key-` is accepted."""
     FORM_CALLS.append(form["password"])
     if form["password"].startswith("key-"):
         return {"credential": form["password"]}
@@ -21,30 +22,33 @@ async def check_form(form):
 
 
 async def needs_link(claims):
+    """The provider sign-in's check: no credential, so the person links a key."""
     return None  # the app has no credential to give for an identity: link one
 
 
 async def on_revoke(grant):
+    """Record a revoked grant."""
     REVOKED.append(grant)
 
 
 @pytest.fixture
 def idp():
+    """The fake provider."""
     return FakeProvider()
 
 
 @pytest.fixture
 def make(app_factory, idp, monkeypatch):
+    """Makes a sign-in app whose provider sign-in links an API key, with any of its settings changed."""
     FORM_CALLS.clear()
     REVOKED.clear()
     real_init = OidcClient.__init__
-    monkeypatch.setattr(OidcClient, "__init__",
-                        lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
+    monkeypatch.setattr(OidcClient, "__init__", lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
 
     def factory(**overrides):
-        args = dict(fields=FIELDS, check_login=check_form, oidc=LOGIN, check_identity=needs_link, link=True,
-                    on_revoke=on_revoke)
+        args = dict(fields=FIELDS, check_login=check_form, oidc=LOGIN, check_identity=needs_link, link=True, on_revoke=on_revoke)
         return app_factory(**{**args, **overrides})
+
     return factory
 
 
@@ -55,17 +59,18 @@ def sign_in(http, idp, relink=False):
     r = http.post("/login", data=data, follow_redirects=False)
     url = httpx.URL(r.headers["location"])
     idp.codes["the-code"] = url.params["nonce"]
-    return http.get("/login/callback", params={"code": "the-code", "state": url.params["state"]},
-                    follow_redirects=False)
+    return http.get("/login/callback", params={"code": "the-code", "state": url.params["state"]}, follow_redirects=False)
 
 
 def link_id(page: str) -> str:
+    """The link form's id on the page."""
     marker = 'name="id" value="'
     start = page.index(marker) + len(marker)
-    return page[start:page.index('"', start)]
+    return page[start : page.index('"', start)]
 
 
 def link(http, page, key):
+    """Send the link form with this key."""
     return http.post("/login/link", data={"id": link_id(page), "password": key}, follow_redirects=False)
 
 
@@ -101,17 +106,26 @@ def test_unlink_forgets(idp, monkeypatch, tmp_path):
     import asyncio
 
     from fastmcp import FastMCP
+    from sesamcp.signin import LoginOAuthProvider, build_store
     from starlette.testclient import TestClient
 
-    from sesamcp.signin import LoginOAuthProvider, build_store
     from tests.signin.conftest import BASE
+
     real_init = OidcClient.__init__
-    monkeypatch.setattr(OidcClient, "__init__",
-                        lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
+    monkeypatch.setattr(OidcClient, "__init__", lambda self, login, transport=None: real_init(self, login, httpx.MockTransport(idp.handler)))
     FORM_CALLS.clear()
-    provider = LoginOAuthProvider(base_url=BASE, store=build_store(tmp_path, secret="k", salt="t"),
-                                  service_name="Test", fields=FIELDS, check_login=check_form, token_prefix="tst_",
-                                  failed_login_delay=0, oidc=LOGIN, check_identity=needs_link, link=True)
+    provider = LoginOAuthProvider(
+        base_url=BASE,
+        store=build_store(tmp_path, secret="k", salt="t"),
+        service_name="Test",
+        fields=FIELDS,
+        check_login=check_form,
+        token_prefix="tst_",
+        failed_login_delay=0,
+        oidc=LOGIN,
+        check_identity=needs_link,
+        link=True,
+    )
     app = FastMCP("t", auth=provider).http_app(path="/mcp", stateless_http=True, host_origin_protection=False)
     with TestClient(app, base_url=BASE) as c:
         link(c, sign_in(c, idp).text, "key-1")
@@ -139,6 +153,7 @@ def test_link_form_rejected_keeps_asking(make, idp):
 def test_identity_grant_skips_link(make, idp):
     async def has_credential(claims):
         return {"credential": "from-provider"}
+
     with make(check_identity=has_credential) as c:
         assert sign_in(c, idp).status_code == 302 and FORM_CALLS == []
 
@@ -157,7 +172,8 @@ def test_linked_grant_is_not_revoked(make, idp):
         idp.codes["the-code"] = url.params["nonce"]
         page = c.get("/login/callback", params={"code": "the-code", "state": url.params["state"]}).text
         code = httpx.URL(link(c, page, "key-1").headers["location"]).params["code"]
-        tokens = c.post("/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT,
-                                        "client_id": client_id, "code_verifier": verifier}).json()
+        tokens = c.post(
+            "/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": client_id, "code_verifier": verifier}
+        ).json()
         assert c.post("/revoke", data={"token": tokens["access_token"], "client_id": client_id}).status_code == 200
         assert REVOKED == []  # a linked key outlives one connector: it is what the next sign-in uses

@@ -2,7 +2,6 @@ import textwrap
 
 import pytest
 from argon2 import PasswordHasher
-
 from sesamcp.config import Config, ConfigError, load_config, parse_users
 
 HASH = PasswordHasher().hash("pw")
@@ -20,11 +19,13 @@ login:
 
 @pytest.fixture
 def env(tmp_path):
+    """Makes the environment for a config file of this YAML, with these variables added."""
+
     def make(yaml: str, **extra) -> dict:
         path = tmp_path / "proxy.yaml"
         path.write_text(textwrap.dedent(yaml))
-        return {"SESAMCP_CONFIG": str(path), "MCP_BASE_URL": "https://proxy.example/", "MCP_OAUTH_SECRET": "s",
-                "USERS": f"marcel:{HASH}", **extra}
+        return {"SESAMCP_CONFIG": str(path), "MCP_BASE_URL": "https://proxy.example/", "MCP_OAUTH_SECRET": "s", "USERS": f"marcel:{HASH}", **extra}
+
     return make
 
 
@@ -39,7 +40,7 @@ def test_minimal_users_config_loads(env):
 def test_mcp_proxy_config_is_ignored(env, monkeypatch):
     e = env(USERS)
     e["MCP_PROXY_CONFIG"] = e.pop("SESAMCP_CONFIG")
-    with pytest.raises(ConfigError, match="/config/sesamcp.yaml"):
+    with pytest.raises(ConfigError, match=r"/config/sesamcp\.yaml"):
         load_config(e)
 
 
@@ -92,7 +93,8 @@ def test_users_mode_can_reference_only_the_user(env):
 
 
 def test_known_placeholders_are_accepted(env):
-    yaml = USERS.replace("users: ${USERS}", "upstream: {}") + textwrap.dedent("""\
+    upstream = USERS.replace("users: ${USERS}", "upstream: {}")
+    yaml = upstream + textwrap.dedent("""\
         vars: {basic: {base64: "{user}:{password}"}}
         upstream_headers: {Authorization: "Basic {basic}"}
         """)
@@ -121,7 +123,7 @@ def test_missing_required_names_it(env, name):
 
 
 def test_missing_config_file_names_it(env, tmp_path):
-    with pytest.raises(ConfigError, match="nothere.yaml"):
+    with pytest.raises(ConfigError, match=r"nothere\.yaml"):
         load_config({**env(USERS), "SESAMCP_CONFIG": str(tmp_path / "nothere.yaml")})
 
 
@@ -158,8 +160,8 @@ def test_theme_and_field_extras_load(env, tmp_path):
     logo = tmp_path / "logo.svg"
     logo.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
     yaml = TOKEN_FORM.replace("LINK", "https://mail.example.org/") + (
-        f"theme: {{light: {{accent: '#5340d6'}}, dark: {{accent: '#9b82ff'}}, logo: {logo}, logo_ratio: 1, "
-        "logo_tint: false, logo_name: true}\n")
+        f"theme: {{light: {{accent: '#5340d6'}}, dark: {{accent: '#9b82ff'}}, logo: {logo}, logo_ratio: 1, logo_tint: false, logo_name: true}}\n"
+    )
     proxy = load_config(env(yaml)).service
     theme = proxy.theme.page_theme
     assert theme.light == {"accent": "#5340d6"} and theme.logo.startswith("data:image/svg+xml;base64,")
@@ -169,12 +171,15 @@ def test_theme_and_field_extras_load(env, tmp_path):
     assert field.path == ("Settings", "Security", "API tokens") and field.bullets == ("Scopes", ("read", "draft"))
 
 
-@pytest.mark.parametrize("extra, match", [
-    ("theme: {light: {accent: 'red;}'}}\n", "accent"),
-    ("theme: {light: {colour: red}}\n", "colour"),
-    ("theme: {logo: /nonexistent/logo.svg, logo_ratio: 1}\n", "logo"),
-    ("theme: {logo: /etc/hostname, logo_ratio: 1}\n", "image"),
-])
+@pytest.mark.parametrize(
+    "extra, match",
+    [
+        ("theme: {light: {accent: 'red;}'}}\n", "accent"),
+        ("theme: {light: {colour: red}}\n", "colour"),
+        ("theme: {logo: /nonexistent/logo.svg, logo_ratio: 1}\n", "logo"),
+        ("theme: {logo: /etc/hostname, logo_ratio: 1}\n", "image"),
+    ],
+)
 def test_bad_theme_is_an_error_at_startup(env, extra, match):
     with pytest.raises(ConfigError, match=match):
         load_config(env(TOKEN_FORM.replace("LINK", "https://mail.example.org/") + extra))

@@ -21,6 +21,7 @@ def _free_port() -> int:
 
 @pytest.fixture(scope="session")
 def fake_server():
+    """The fake Trilium on a free port, for the whole session: its URL, and a box holding the State the current test sees."""
     state_box = {"state": State()}
 
     async def app(scope, receive, send):  # indirection so each test gets a fresh State
@@ -39,6 +40,7 @@ def fake_server():
 
 @pytest.fixture
 def trilium(fake_server):
+    """The fake Trilium with a fresh State: its URL, and the State."""
     url, box = fake_server
     box["state"] = State()
     return url, box["state"]
@@ -48,17 +50,18 @@ class Recorded:
     """The result of one ASGI request: status, headers, body chunks with arrival times."""
 
     def __init__(self):
+        """Nothing received yet."""
         self.status = None
         self.headers: dict[str, str] = {}
         self.chunks: list[tuple[float, bytes]] = []
 
     @property
     def body(self) -> bytes:
+        """The whole body, the chunks put together."""
         return b"".join(c for _, c in self.chunks)
 
 
-async def call(app, method="POST", path="/mcp", body=b"", headers=(), query=b"", grant=None,
-               disconnect_after=None) -> Recorded:
+async def call(app, method="POST", path="/mcp", body=b"", headers=(), query=b"", grant=None, disconnect_after=None) -> Recorded:
     """Run one request through an ASGI app. `grant` sets scope["user"] like the auth middleware does;
     `disconnect_after` sends http.disconnect after that many response body chunks."""
     out = Recorded()
@@ -83,20 +86,31 @@ async def call(app, method="POST", path="/mcp", body=b"", headers=(), query=b"",
             out.chunks.append((time.monotonic(), message.get("body", b"")))
             got_chunk.set()
 
-    scope = {"type": "http", "method": method, "path": path, "raw_path": path.encode(), "query_string": query,
-             "headers": [(k.lower().encode(), v.encode()) for k, v in headers], "scheme": "http",
-             "server": ("proxy", 80), "client": ("127.0.0.1", 1), "root_path": "", "http_version": "1.1",
-             "asgi": {"version": "3.0"}}
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": query,
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers],
+        "scheme": "http",
+        "server": ("proxy", 80),
+        "client": ("127.0.0.1", 1),
+        "root_path": "",
+        "http_version": "1.1",
+        "asgi": {"version": "3.0"},
+    }
     if grant is not None:
-        from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
         from fastmcp.server.auth import AccessToken
-        scope["user"] = AuthenticatedUser(AccessToken(token="tmpx_client", client_id="c", scopes=[],
-                                                      claims={"grant": grant}))
+        from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+
+        scope["user"] = AuthenticatedUser(AccessToken(token="tmpx_client", client_id="c", scopes=[], claims={"grant": grant}))
     await app(scope, receive, send)
     return out
 
 
 @pytest.fixture
 def upstream(trilium):
+    """A client for the fake Trilium that waits as long as a stream takes."""
     url, _ = trilium
     return httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(connect=10, read=None, write=60, pool=10))

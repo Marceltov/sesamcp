@@ -1,0 +1,79 @@
+name: Teamscale coverage
+description: Downloads one test job's LCOV artifact and uploads it into that job's partition, for the commit Teamscale analyzes. A missing artifact, a missing key or an upload error never fails the job; the job summary says how it went.
+
+inputs:
+  partition:
+    description: The Teamscale partition, the name of the test job whose coverage it is.
+    required: true
+  artifact:
+    description: The artifact with that job's lcov.info.
+    required: true
+  user:
+    description: The Teamscale user with the Build role on the project.
+    required: true
+  accesskey:
+    description: The user's access key. Empty (a fork's pull request, or the workflow called from publish.yml) skips the upload.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - id: download
+      continue-on-error: true
+      uses: actions/download-artifact@v5
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/${{ inputs.artifact }}
+
+    # An empty report would replace the partition's coverage with nothing.
+    - id: check
+      if: steps.download.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        REPORT: ${{ runner.temp }}/${{ inputs.artifact }}/lcov.info
+      run: |
+        test -s "$REPORT"
+        echo "files=$(grep -c '^SF:' "$REPORT")" >> "$GITHUB_OUTPUT"
+
+    # A pull request's coverage belongs to its head commit: github.sha is GitHub's merge commit, which Teamscale never sees.
+    - name: Upload to Teamscale
+      id: upload
+      if: inputs.accesskey != '' && steps.check.outcome == 'success'
+      continue-on-error: true
+      uses: cqse/teamscale-upload-action@v2.11.2
+      with:
+        server: https://teamscale.marceltov.de/
+        project: sesamcp
+        user: ${{ inputs.user }}
+        accesskey: ${{ inputs.accesskey }}
+        partition: ${{ inputs.partition }}
+        format: LCOV
+        files: ${{ runner.temp }}/${{ inputs.artifact }}/lcov.info
+        revision: ${{ github.event.pull_request.head.sha || github.sha }}
+        message: "${{ inputs.partition }} coverage from ${{ github.workflow }} run ${{ github.run_id }}"
+
+    - name: Report the upload
+      if: always()
+      shell: bash
+      env:
+        PARTITION: ${{ inputs.partition }}
+        HAS_KEY: ${{ inputs.accesskey != '' }}
+        CHECK: ${{ steps.check.outcome }}
+        UPLOAD: ${{ steps.upload.outcome }}
+        FILES: ${{ steps.check.outputs.files }}
+        REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      run: |
+        if [ "$CHECK" != "success" ]; then
+          line="skipped: no coverage from \"$PARTITION\" (the tests failed or were skipped)"
+        elif [ "$HAS_KEY" != "true" ]; then
+          line="skipped: no TEAMSCALE_ACCESS_KEY (a fork's pull request, or called from another workflow)"
+        elif [ "$UPLOAD" = "success" ]; then
+          line="uploaded: $FILES files for commit \`$REVISION\`"
+        else
+          line="failed: the upload did not go through ($UPLOAD), see the step \"Upload to Teamscale\""
+          echo "::warning title=Teamscale ($PARTITION)::$line"
+        fi
+        echo "### Teamscale coverage, $PARTITION" >> "$GITHUB_STEP_SUMMARY"
+        echo "$line" >> "$GITHUB_STEP_SUMMARY"

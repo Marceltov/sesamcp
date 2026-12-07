@@ -15,8 +15,15 @@ from mcp.types import BlobResourceContents, EmbeddedResource, ImageContent
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 IMAGES = {"image/png", "image/jpeg", "image/gif", "image/webp"}  # what clients show
-TEXT = {"application/json", "application/xml", "application/javascript", "application/yaml", "application/x-yaml",
-        "application/x-ndjson", "application/x-www-form-urlencoded"}
+TEXT = {
+    "application/json",
+    "application/xml",
+    "application/javascript",
+    "application/yaml",
+    "application/x-yaml",
+    "application/x-ndjson",
+    "application/x-www-form-urlencoded",
+}
 
 # set while a generated tool runs: a hand-written tool on the same client reads its answers itself
 _in_tool: contextvars.ContextVar[bool] = contextvars.ContextVar("sesamcp_in_tool", default=False)
@@ -77,6 +84,7 @@ def file_hook(limit: int):
         if data and file:
             raise _FileAnswer(bytes(data), mime, filename_of(response.headers.get("content-disposition", "")))
         response._content = bytes(data)  # the stream is used up
+
     return read_file
 
 
@@ -90,8 +98,9 @@ class _FileTool(OpenAPITool):
             if file.mime in IMAGES:
                 return ToolResult(content=[ImageContent(type="image", data=data, mime_type=file.mime)])
             name = file.name or self.name + (mimetypes.guess_extension(file.mime) or ".bin")
-            return ToolResult(content=[EmbeddedResource(type="resource", resource=BlobResourceContents(
-                uri=f"file:///{quote(name)}", mime_type=file.mime, blob=data))])
+            return ToolResult(
+                content=[EmbeddedResource(type="resource", resource=BlobResourceContents(uri=f"file:///{quote(name)}", mime_type=file.mime, blob=data))]
+            )
         finally:
             _in_tool.reset(token)
 

@@ -21,8 +21,9 @@ def build_store(directory: Path, secret: str, salt: str) -> AsyncKeyValue:
 
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    files = FileTreeStore(data_directory=directory,
-                          key_sanitization_strategy=FileTreeV1KeySanitizationStrategy(directory),
-                          collection_sanitization_strategy=FileTreeV1CollectionSanitizationStrategy(directory))
-    return FernetEncryptionWrapper(key_value=files, source_material=secret, salt=salt,
-                                   raise_on_decryption_error=False)
+    files = FileTreeStore(
+        data_directory=directory,
+        key_sanitization_strategy=FileTreeV1KeySanitizationStrategy(directory),
+        collection_sanitization_strategy=FileTreeV1CollectionSanitizationStrategy(directory),
+    )
+    return FernetEncryptionWrapper(key_value=files, source_material=secret, salt=salt, raise_on_decryption_error=False)
