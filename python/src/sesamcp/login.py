@@ -41,7 +41,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
 from sesamcp.config import Config, Exchange, HttpRequest, ServiceConfig, Verify, form_ways, grant_names, parse_users
-from sesamcp.credentials import compute_vars, headers_for, pick, placeholders, render, render_json
+from sesamcp.credentials import Ambiguous, compute_vars, headers_for, pick, placeholders, render, render_json, take
 from sesamcp.signin import EmailLogin, LoginClient, LoginOAuthProvider, LoginRejected, OidcLogin, build_store
 from sesamcp.signin.app import EXPIRES, REFRESH, AppLogin
 from sesamcp.signin.email import parse_smtp
@@ -222,7 +222,9 @@ def _form_check(proxy: ServiceConfig, client: httpx.AsyncClient, keep: set[str],
             r = await ask(step.request, variables, exchange)
             for name, path in step.take.items():
                 try:
-                    value = pick(r.json(), path)
+                    value = take(r.json(), path)
+                except Ambiguous:
+                    raise LoginRejected(f"The login answer holds more than one entry for {path!r}.") from None
                 except (ValueError, KeyError):
                     value = None
                 if not isinstance(value, (str, int)) or value == "":

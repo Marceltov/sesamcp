@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
-import { has, isObject, placeholders, VAR_FUNCTIONS, type Json } from "./credentials.js";
+import { has, isObject, placeholders, takePath, VAR_FUNCTIONS, type Json } from "./credentials.js";
 import { withoutTrailingSlashes, yamlWhere } from "./urls.js";
 import { allowedEntry, goodFrom, parseSmtp } from "./email.js";
 import { OPEN_API } from "./openapi.js";
@@ -53,7 +53,24 @@ export type HttpRequest = z.infer<typeof HTTP_REQUEST>;
 
 /** The form's values are traded for a credential in one or more requests; each step's variables are there for the next one. */
 const EXCHANGE = z.strictObject({
-  steps: z.array(z.strictObject({ request: HTTP_REQUEST, take: STRINGS })).min(1),
+  steps: z
+    .array(
+      z.strictObject({
+        request: HTTP_REQUEST,
+        // variable -> dotted path; `name[field="value"]` picks the one entry of a list whose field has that value
+        take: STRINGS.superRefine((take, ctx) => {
+          for (const path of Object.values(take)) {
+            try {
+              takePath(path);
+            } catch (e) {
+              ctx.addIssue({ code: "custom", message: (e as Error).message });
+              return;
+            }
+          }
+        }),
+      }),
+    )
+    .min(1),
   fields: LIST,
   optional: LIST,
   error: optional(z.string()),

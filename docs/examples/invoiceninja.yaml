@@ -1,0 +1,29 @@
+# Invoice Ninja's API as tools, for one company, signed in with the person's own email, password and one-time code.
+# POST /api/v1/login answers with one entry per company of the user, each with that company's token; `take` keeps
+# the entry whose company id is this connector's, and refuses the login when none or more than one is. The token
+# is Invoice Ninja's session token: it ends when the person logs out of the web app, and the next call then asks to
+# sign in again. A second connector for another company is the same file with another INVOICENINJA_COMPANY_ID.
+service_name: Invoice Ninja
+openapi:
+  api_url: ${INVOICENINJA_URL}
+  spec: {url: "https://raw.githubusercontent.com/invoiceninja/invoiceninja/v5.14.1/openapi/api-docs.yaml"}
+  # Calling these as tools would end or outlive the connector's own token.
+  never_exposed: [/api/v1/login, /api/v1/logout, /api/v1/refresh, /api/v1/tokens, /api/v1/users, /api/v1/company_users]
+fields:
+  - {name: email, label: Email, type: email, autocomplete: username, required: true, icon: mail}
+  - {name: password, label: Password, type: password, autocomplete: current-password, required: true, icon: lock}
+  - {name: one_time_password, label: One-time code, autocomplete: one-time-code, hint: Only if your account has two-factor authentication.}
+login:
+  exchange:
+    steps:
+      - request:
+          url: ${INVOICENINJA_URL}/api/v1/login?include=company,token,user
+          headers: {X-Requested-With: XMLHttpRequest}
+          json: {email: "{email}", password: "{password}", one_time_password: "{one_time_password}"}
+        take:
+          token: data[company.id="${INVOICENINJA_COMPANY_ID}"].token.token
+          user: data[company.id="${INVOICENINJA_COMPANY_ID}"].user.email
+    reason: [message]
+upstream_headers:
+  X-API-TOKEN: "{token}"
+  X-Requested-With: XMLHttpRequest

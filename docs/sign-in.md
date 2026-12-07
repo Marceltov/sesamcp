@@ -9,7 +9,7 @@ The person types what your app checks: an API key, a user name and password, a 2
 | Check | What happens | Fits |
 |---|---|---|
 | `verify` | one request with the values (e.g. `GET /api/me`); a 2xx accepts them | an API with personal keys |
-| `exchange` | the values are sent to the app's login URL; a token from the answer is kept | an app that mints a token from a password |
+| `exchange` | the values are sent to the app's login URL; a token from the answer is kept, or the one of the right entry when the answer lists several | an app that mints a token from a password |
 | `upstream` | one MCP `initialize` with the values (proxy mode) | an MCP server that checks its own token |
 | `users` | a fixed list of argon2id hashes | a server with no login of its own |
 

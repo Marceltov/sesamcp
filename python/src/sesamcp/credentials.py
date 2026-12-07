@@ -5,6 +5,8 @@ form field left blank is not sent at all.
 """
 
 import base64
+import contextlib
+import re
 import string
 from collections.abc import Mapping
 from typing import Any
@@ -61,6 +63,88 @@ def pick(data: Any, path: str) -> Any:
             data = data[int(part)]
         else:
             raise KeyError(path)
+    return data
+
+
+class Ambiguous(KeyError):
+    """A take path's selector matched more than one entry of the list."""
+
+
+# A part of a take path that picks one entry of a list: `data[company.id="x"]`, the name before it optional.
+_SELECTOR = re.compile(r'([^\[\]"]*)\[([^\[\]"=]+)="([^"]+)"\]')
+_NO_PATH = 'is no path: a list entry is picked with name[field="value"]'
+
+
+def _parts(path: str) -> list[str]:
+    """The path split at the dots that stand outside a selector's brackets and quotes."""
+    parts, part, bracket, quote = [], "", False, False
+    for c in path:
+        if c == "." and not bracket:
+            parts.append(part)
+            part = ""
+            continue
+        if bracket and c == '"':
+            quote = not quote
+        elif c == "[" and not quote:
+            bracket = True
+        elif c == "]" and not quote:
+            bracket = False
+        part += c
+    parts.append(part)
+    return parts
+
+
+def take_path(path: str) -> list[tuple[str, tuple[str, str] | None]]:
+    """A take path's parts: each a name, and the field and value its selector picks a list entry by.
+    ValueError for a selector that isn't `name[field="value"]` with a value."""
+    out: list[tuple[str, tuple[str, str] | None]] = []
+    for part in _parts(path):
+        if not any(c in part for c in '[]"'):
+            out.append((part, None))
+        elif m := _SELECTOR.fullmatch(part):
+            out.append((m[1], (m[2], m[3])))
+        else:
+            raise ValueError(f"{path!r} {_NO_PATH}")
+    return out
+
+
+def _text(value: Any) -> str | None:
+    """A value as a selector compares it: a text, or a whole number."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return None
+
+
+def _matching(data: Any, field: str, value: str) -> list:
+    """The entries of a list whose field is the value; none when data is no list."""
+    found = []
+    for entry in data if isinstance(data, list) else []:
+        with contextlib.suppress(KeyError):
+            if _text(pick(entry, field)) == value:
+                found.append(entry)
+    return found
+
+
+def take(data: Any, path: str) -> Any:
+    """The value at a take path: a dotted path as `pick` follows it, where `name[field="value"]` is the one entry of
+    the list at `name` whose `field` (a dotted path in the entry) is that text or number. KeyError when it isn't
+    there or no entry matches; Ambiguous when more than one does."""
+    for name, select in take_path(path):
+        if name or select is None:
+            try:
+                data = pick(data, name)
+            except KeyError:
+                raise KeyError(path) from None
+        if select is None:
+            continue
+        found = _matching(data, *select)
+        if len(found) > 1:
+            raise Ambiguous(path)
+        if not found:
+            raise KeyError(path)
+        data = found[0]
     return data
 
 
