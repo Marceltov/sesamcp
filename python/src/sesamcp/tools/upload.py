@@ -28,8 +28,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from sesamcp.tools.body import refuse_empty_path
-from sesamcp.signin.provider import STATIC_CLIENT_ID
-from sesamcp.uploads import CREATE_UPLOAD, FILENAME, SIZE, UploadError, Uploads, guidance, owner_of, plain_name
+from sesamcp.uploads import CREATE_UPLOAD, FILENAME, SIZE, UploadError, Uploads, caller, guidance, plain_name
 from sesamcp.tools.files import OverLimit, _FileTool, _in_route, filename_of
 
 log = logging.getLogger("sesamcp")
@@ -41,7 +40,6 @@ INPUTS = {
     "url": {"type": "string", "description": "Where this server downloads the file from instead (https)."}}
 
 UPLOAD_ID = {"type": "string", "description": "The upload_id from create_upload, once its file was sent: instead of content_base64 or url."}
-KEY_ONLY = "Uploads by URL need a sign-in. With the app's own key, send the file to POST /upload/<tool> with that key."
 
 File = tuple[str, bytes]
 _files: ContextVar[list[File]] = ContextVar("sesamcp_files", default=[])
@@ -185,21 +183,10 @@ class Fetcher:
 
 # -- the tool ------------------------------------------------------------------------------------
 
-def _owner() -> str:
-    """Whose uploads these are. Only a sign-in's: an app's own key is checked by the app alone, and anyone can send one that isn't."""
-    access = get_access_token()
-    if access is None or access.client_id == STATIC_CLIENT_ID:
-        raise ToolError(KEY_ONLY)
-    grant = access.claims.get("grant") or {}
-    same = {k: v for k, v in grant.items() if k not in ("connection", "client_name", "linked")}  # over all clients
-    of = same.get("@account") or json.dumps(same, sort_keys=True)  # login.ACCOUNT
-    return owner_of(json.dumps(grant, sort_keys=True), access.client_id, of=of)
-
-
 def add_create_upload(mcp, uploads: Uploads) -> None:
     async def create_upload(filename: FILENAME, size: SIZE = None) -> ToolResult:
         try:
-            made = uploads.create(_owner(), filename, size)
+            made = uploads.create(caller(), filename, size)
         except UploadError as e:
             raise ToolError(str(e)) from None
         result = {**made, "guidance": guidance(made)}
@@ -235,7 +222,7 @@ class _UploadTool(_FileTool):
             if content is not None or url is not None:
                 raise ToolError("Give upload_id without content_base64 or url.")
             try:
-                taken = uploads.take(_owner(), [upload_id])
+                taken = uploads.take(caller(), [upload_id])
             except UploadError as e:
                 raise ToolError(str(e)) from None
             with taken:

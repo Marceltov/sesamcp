@@ -43,7 +43,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from sesamcp.access import Access
+from sesamcp.access import STATIC_CLIENT_ID, Access
 from sesamcp.signin.email import PER_INBOX, PER_SENDER, TTL as CODE_TTL, EmailLogin, code_hash, mail_address, new_code, typed_code
 from sesamcp.signin.limit import HOPS_HINT, PER_ACCOUNT, PER_ADDRESS, Limit, address, too_few_hops
 from sesamcp.signin.app import EARLY, EXPIRES, REFRESH, AppClient, AppLogin, AppRefused
@@ -51,8 +51,6 @@ from sesamcp.signin.oidc import OidcClient, OidcError, OidcLogin, pkce_pair
 from sesamcp.signin.pages import LoginField, PageTheme, code_page, dead_end_page, login_page
 
 log = logging.getLogger("sesamcp")
-
-STATIC_CLIENT_ID = "static"
 
 METADATA_PATH = "/.well-known/oauth-authorization-server"
 

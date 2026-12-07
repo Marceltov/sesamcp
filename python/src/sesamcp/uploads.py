@@ -23,10 +23,12 @@ from pathlib import Path
 from typing import Annotated
 
 from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_access_token
 from pydantic import Field
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 
+from sesamcp.access import STATIC_CLIENT_ID
 from sesamcp.toolkit import Who, add_tool, refuse
 
 PATH = "/uploads"
@@ -98,6 +100,21 @@ def owner_of(person: str, *client: str, of: str | None = None) -> str:
     """Whose an upload is: the person's, through this one client. All of one person's share that person's room; `of` names
     who that is where `person` is only one login."""
     return f"{_hash(of or person)}.{_hash(json.dumps([person, *client]))}"
+
+
+KEY_ONLY = "Uploads by URL need a sign-in. With the app's own key, send the file to POST /upload/<tool> with that key."
+
+
+def caller() -> str:
+    """Whose uploads these are, for the call being served. Only a sign-in's: an app's own key is checked by the app alone, and anyone
+    can send one that isn't."""
+    access = get_access_token()
+    if access is None or access.client_id == STATIC_CLIENT_ID:
+        raise UploadError(KEY_ONLY)
+    grant = access.claims.get("grant") or {}
+    same = {k: v for k, v in grant.items() if k not in ("connection", "client_name", "linked")}  # over all clients
+    of = same.get("@account") or json.dumps(same, sort_keys=True)  # login.ACCOUNT
+    return owner_of(json.dumps(grant, sort_keys=True), access.client_id, of=of)
 
 
 def _person(owner: str) -> str:
