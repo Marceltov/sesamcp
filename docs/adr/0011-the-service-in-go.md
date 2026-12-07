@@ -1,6 +1,6 @@
 # 11. The service in Go
 
-Date: 2026-12-06. Status: accepted.
+Date: 2026-12-06. Status: accepted. Phase 3, the takeover, done on 2026-12-07 (https://github.com/Marceltov/sesamcp/pull/48), decided by the owner once Go passed the suite: the image `ghcr.io/marceltov/sesamcp` (`:main`, and from the next release its version tags and `latest`) is built from `go/`, the `:go` tag is no longer pushed, and the Python image is gone. Python's CLI stays in the PyPI package, unchanged, as the TypeScript one in the npm package.
 
 ## Intent
 

@@ -25,7 +25,7 @@ Check it with `docker run --rm -v ./sesamcp.yaml:/c.yaml ghcr.io/marceltov/sesam
 ```yaml title="compose.yaml"
 services:
   sesamcp:
-    image: ghcr.io/marceltov/sesamcp:0.1
+    image: ghcr.io/marceltov/sesamcp:0.6
     environment:
       MCP_BASE_URL: https://pets-mcp.example.org   # its public URL, the OAuth issuer
       MCP_OAUTH_SECRET: ${MCP_OAUTH_SECRET}        # openssl rand -hex 32

@@ -105,6 +105,18 @@ items:
       - {label: "ADR 0008", url: "https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0008-discovery-calls-by-kind.md"}
       - {label: "V9", url: "https://sesamcp.marceltov.de/values/#v9-tool-hints-a-client-can-trust"}
 
+  - id: go-service-takeover
+    status: done
+    date: 2026-12-07
+    icon: language-go
+    title: The service in Go is the image
+    summary: "`ghcr.io/marceltov/sesamcp` is built from `go/` (ADR 0011, phase 3): `:main`, and from the next release its version tags and `latest`. The Python image is gone; the PyPI and npm packages stay."
+    links:
+      - {label: "PR #48", url: "https://github.com/Marceltov/sesamcp/pull/48"}
+      - {label: "ADR 0011", url: "https://github.com/Marceltov/sesamcp/blob/main/docs/adr/0011-the-service-in-go.md"}
+    details: |
+      The same config, environment, port and volume; `sesamcp version` says which release it is. Moving from the Python image means everyone signs in once again: the Go service keeps its own store in `SESAMCP_DATA/go` ([upgrading](https://sesamcp.marceltov.de/service/#upgrading-from-the-python-image)).
+
   - id: app-login
     status: done
     date: 2026-12-02

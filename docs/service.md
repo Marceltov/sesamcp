@@ -1,6 +1,6 @@
 # The service
 
-The image `ghcr.io/marceltov/sesamcp` serves what one [config file](configuration.md) describes. It has two modes, decided by the file: `openapi` or `upstream`.
+The image `ghcr.io/marceltov/sesamcp`, the service in Go, serves what one [config file](configuration.md) describes. It has two modes, decided by the file: `openapi` or `upstream`.
 
 ## OpenAPI mode
 
@@ -35,7 +35,7 @@ flowchart LR
 
 The token from the client stops at the gate; only `upstream_headers` go on.
 
-The service exists in Python and in TypeScript, and the same file describes it in both. The image is the Python one. The TypeScript one is the `sesamcp` command of the npm package, with the same settings and `SESAMCP_DATA` for its store; [ADR 1](adr/0001-two-languages-one-contract.md) lists where the two differ.
+The service exists in Go, Python and TypeScript, and the same file describes it in all three. The image is the Go one ([ADR 11](adr/0011-the-service-in-go.md)): one static binary on an empty image, as a non-root user (UID 10001). The Python and TypeScript ones are the `sesamcp` command of the PyPI and the npm package, with the same settings and `SESAMCP_DATA` for their store; [ADR 1](adr/0001-two-languages-one-contract.md) lists where they differ.
 
 ## Commands
 
@@ -44,6 +44,10 @@ The service exists in Python and in TypeScript, and the same file describes it i
 | `sesamcp` | serves `SESAMCP_CONFIG` (default `/config/sesamcp.yaml`) |
 | `sesamcp check <file>` | loads a config as the service would, says which mode and which ways in |
 | `sesamcp hash` | asks for a password twice and prints its argon2id hash, for `login.users` |
+| `sesamcp version` | prints the image's version (Go only) |
+| `sesamcp healthcheck` | asks the running service's `/health`, the image's `HEALTHCHECK` (Go only) |
+
+In the image they run as `docker run --rm ghcr.io/marceltov/sesamcp sesamcp version`, or `docker exec <container> sesamcp …`.
 
 ## Guessing
 
@@ -61,3 +65,15 @@ A request to the server behind a proxy-mode service may have 64 MiB.
 | `/health` | no sign-in; in proxy mode with `health` set, it also says whether the upstream answers |
 | `/favicon.ico` | a redirect to `favicon`, so a client shows the app's icon |
 | `/.well-known/…`, `/login`, and the endpoints the metadata names | the OAuth side, found by clients on their own |
+
+## Upgrading from the Python image
+
+Up to 0.5, the image was the Python service; from 0.6.0 it is the Go one. The config file, the environment, the port, the `/data` volume and the user (UID 10001) stay, so a deployment moves by changing the tag. What changes:
+
+- **Everyone signs in once again.** The Go service keeps its own store in `SESAMCP_DATA/go` and does not read the Python one's, so every client has to connect again, once. The Python service's files next to it in `SESAMCP_DATA` are no longer used and can be deleted once the move is done; keeping them lets you go back to an older tag with its logins.
+- **No shell, no Python, no curl in the image.** A `healthcheck` of your own in the compose file that runs `python -c …` or `curl` fails: leave it out (the image's own `HEALTHCHECK` is `sesamcp healthcheck`) or use `["CMD", "sesamcp", "healthcheck"]`.
+- **`LOG_LEVEL`** takes `DEBUG`, `INFO`, `WARNING` (or `WARN`) and `ERROR`.
+- **Patterns in `openapi.headers` `match`** are Go's (RE2): no lookarounds or backreferences. `sesamcp check` names a config that used them.
+- **OpenAPI mode has no MCP sessions:** every request stands alone, without an `Mcp-Session-Id`; MCP clients need nothing else.
+
+[ADR 1](adr/0001-two-languages-one-contract.md) lists every difference between the Python and the Go service.
