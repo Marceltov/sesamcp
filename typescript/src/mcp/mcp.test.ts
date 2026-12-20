@@ -336,8 +336,11 @@ test("extensionsServeAsThePerson", async () => {
     check: async (c, _args, cursor) => ({ events: cursor === null ? [] : [{ eventId: "1", data: { to: c.principal ?? "nobody" } }], cursor: "1" }),
   });
   const withEvents = { ...ctx, extensions: [events] };
-  const ask = async (method: string, params: Record<string, unknown>, c: McpContext) =>
-    (await (await rpc(method, params, ada.auth, c)).json()) as { result?: Record<string, any>; error?: { code: number } };
+  type Answer = { result?: { capabilities: { extensions: object }; events: object[] }; error?: { code: number } };
+  const ask = async (method: string, params: Record<string, unknown>, c: McpContext): Promise<Answer> => {
+    const res = await rpc(method, params, ada.auth, c);
+    return (await res.json()) as Answer;
+  };
   expect((await ask("server/discover", {}, withEvents)).result!.capabilities.extensions).toHaveProperty(["io.modelcontextprotocol/events"]);
   const polled = await ask("events/poll", { name: "greeting", arguments: {}, cursor: "0" }, withEvents);
   expect(polled.result!.events).toMatchObject([{ eventId: "1", data: { to: "ada@example.com via Claude" } }]);
