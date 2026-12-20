@@ -6,7 +6,7 @@
 // always the configured PUBLIC_URL (never taken from request headers). A tool that throws
 // is answered as a tool error saying only "internal error": what it threw (a path, a query, a stack) is for the app's log, not the client.
 import { requireMcpAuth } from "@better-auth/mcp";
-import { McpServer, createMcpHandler, type AuthInfo, type CallToolResult } from "@modelcontextprotocol/server";
+import { McpServer, createMcpHandler, type AuthInfo, type CallToolResult, type McpServerOptions, type ServerContext } from "@modelcontextprotocol/server";
 import type { Auth, SignInSettings } from "../signin/accounts.js";
 import { allowedPerson, type Person } from "../signin/person.js";
 import { clientName, connected, type AnyAuth } from "./connections.js";
@@ -24,6 +24,11 @@ export type McpContext = {
   text?: (result: Record<string, unknown>) => string;
   /** The largest request body, in bytes; default 1 MiB. */
   maxBytes?: number;
+  /**
+   * The MCP SDK's server extensions, such as its EventsExtension; whoOf says who one of their requests acts for. Who may call is checked
+   * when a request arrives: an event stream outlives that, so its event type has to check again before each delivery.
+   */
+  extensions?: McpServerOptions["extensions"];
 } & (
   | { signIn: SignInSettings; person?: undefined }
   // An app with accounts of its own (oauthPlugins): who a token's user id is, null for one who is gone or may no longer sign in.
@@ -52,7 +57,7 @@ function refusedResult(refused: string, guidance: string[]): CallToolResult {
 }
 
 function serverFor(ctx: McpContext, who: Who): McpServer {
-  const s = new McpServer(ctx.serverInfo, { instructions: ctx.instructions });
+  const s = new McpServer(ctx.serverInfo, { instructions: ctx.instructions, extensions: ctx.extensions });
   for (const t of ctx.tools) {
     s.registerTool(
       t.name,
@@ -81,6 +86,9 @@ function serverFor(ctx: McpContext, who: Who): McpServer {
 }
 
 type WhoAuth = AuthInfo & { extra: Who };
+
+/** Who an extension's request acts for, from the SDK's context (an EventsExtension's getPrincipal gets it); null outside mcpAs. */
+export const whoOf = (ctx: ServerContext): Who | null => (ctx.http?.authInfo as WhoAuth | undefined)?.extra ?? null;
 
 // One handler per context: an app passes the same context object on every request. The server itself is built per request, for its caller.
 const HANDLERS = new WeakMap<McpContext, ReturnType<typeof createMcpHandler>>();

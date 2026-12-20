@@ -53,7 +53,7 @@
   },
   "peerDependencies": {
     "@better-auth/core": "1.7.23",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "better-auth": "1.7.23",
     "better-sqlite3": "13.0.3",
     "kysely": "0.29.8",
@@ -83,7 +83,7 @@
   },
   "devDependencies": {
     "@better-auth/core": "1.7.23",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.6",
     "@types/nodemailer": "^8.0.2",
