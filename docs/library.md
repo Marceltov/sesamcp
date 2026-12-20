@@ -172,4 +172,17 @@ session?.user.timeZone; // string | null | undefined
 - An `auth.sqlite` that already has accounts gains the column at the next start; nothing else in it changes.
 - `Auth` alone stands for any instance, whatever its fields, so `personOf`, `sesamcp/tokens` and the rest take one with fields as they are. In tests, `freshAuth` takes the same `userFields`.
 
+An app can also serve the MCP SDK's server extensions, such as [events](https://modelcontextprotocol.io/extensions/events/overview): `extensions` in the context takes them, and `whoOf` says who a request acts for.
+
+```ts
+import { EventsExtension } from "@modelcontextprotocol/server/ext/events";
+import { whoOf } from "sesamcp/mcp";
+
+const events = new EventsExtension({ getPrincipal: c => whoOf(c)?.person ?? null });
+events.registerEvent("box.filled", { payloadSchema, check });
+const ctx = { auth, signIn, tools: [echo], extensions: [events], serverInfo, instructions, log };
+```
+
+The token is checked when the request arrives. An event stream stays open after that, so `check` has to make sure itself that the person, and their connection, are still allowed.
+
 An app that has accounts already keeps them: it adds `oauthPlugins({ baseUrl, pages, api })` to its own Better Auth instance and passes `mcpRoute` a context with `person: (id) => ...`, which says who a token's user is, or null for someone who is gone.

@@ -2,13 +2,15 @@
 // they act, that a revoked connection, a deleted person or an address taken off the list stops at the next call, and that every result
 // carries `guidance`. Better Auth runs for real behind the sign-in test server (../signin/testing.ts), and each client signs in through the
 // whole OAuth dance, so the tokens here are the ones an MCP client holds. Two fixture tools stand in for an app's.
+import type { ServerContext } from "@modelcontextprotocol/server";
+import { EventsExtension } from "@modelcontextprotocol/server/ext/events";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { z } from "zod";
 import { personOf } from "../signin/person.js";
 import { cookieOf, oauthFor, signIn, startHarness, type Harness } from "../signin/testing.js";
 import { createApiToken } from "../tokens/index.js";
 import { callTool } from "../testing/index.js";
-import { connections, defineTool, mcpRoute, refuse, revokeConnection, type McpContext, type Tool, type Who } from "./index.js";
+import { connections, defineTool, mcpRoute, refuse, revokeConnection, whoOf, type McpContext, type Tool, type Who } from "./index.js";
 import { refusalGuidanceOf, refusalOf } from "./tools.js";
 
 const V = "2026-07-28";
@@ -325,4 +327,27 @@ test("refusalOfAnythingElseIsNull", () => {
   for (const r of [null, undefined, "no", 1, { guidance: [] }]) {
     expect(refusalOf(r)).toBeNull();
   }
+});
+
+test("extensionsServeAsThePerson", async () => {
+  const ada = await client();
+  const actorOf = (c: ServerContext) => whoOf(c)?.actor ?? null;
+  const events = new EventsExtension({ getPrincipal: actorOf });
+  events.registerEvent("greeting", {
+    payloadSchema: z.object({ to: z.string() }),
+    check: async (c, _args, cursor) => ({ events: cursor === null ? [] : [{ eventId: "1", data: { to: c.principal ?? "nobody" } }], cursor: "1" }),
+  });
+  const withEvents = { ...ctx, extensions: [events] };
+  /** What these requests answer: a result or an error. */
+  type Answer = { result?: { capabilities: { extensions: object }; events: object[] }; error?: { code: number } };
+  const ask = async (method: string, params: Record<string, unknown>, c: McpContext): Promise<Answer> => {
+    const res = await rpc(method, params, ada.auth, c);
+    return (await res.json()) as Answer;
+  };
+  expect((await ask("server/discover", {}, withEvents)).result!.capabilities.extensions).toHaveProperty(["io.modelcontextprotocol/events"]);
+  const polled = await ask("events/poll", { name: "greeting", arguments: {}, cursor: "0" }, withEvents);
+  expect(polled.result!.events).toMatchObject([{ eventId: "1", data: { to: "ada@example.com via Claude" } }]);
+  // A context without extensions offers none.
+  expect((await ask("events/list", {}, ctx)).error!.code).toBe(-32601);
+  expect((await rpc("events/list", {}, {}, withEvents)).status).toBe(401);
 });
