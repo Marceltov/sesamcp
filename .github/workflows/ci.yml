@@ -52,7 +52,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - run: uv sync --frozen
         working-directory: python
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         if: matrix.target == 'typescript'
         with:
           node-version: 26
@@ -94,7 +94,7 @@ jobs:
         working-directory: typescript
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
       - run: npm ci
